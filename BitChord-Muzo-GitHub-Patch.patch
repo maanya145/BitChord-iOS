@@ -1,0 +1,291 @@
+diff --git a/.github/workflows/build-ipa.yml b/.github/workflows/build-ipa.yml
+new file mode 100644
+index 0000000..2abc156
+--- /dev/null
++++ b/.github/workflows/build-ipa.yml
+@@ -0,0 +1,36 @@
++name: Build BitChord Muzo IPA
++
++on:
++  workflow_dispatch:
++  push:
++    branches: [main]
++
++permissions:
++  contents: read
++
++jobs:
++  build:
++    runs-on: xcode-27
++    timeout-minutes: 90
++
++    steps:
++      - name: Checkout source
++        uses: actions/checkout@v4
++
++      - name: Select Xcode
++        run: |
++          echo "DEVELOPER_DIR=/Applications/Xcode_27.0.app/Contents/Developer" >> "$GITHUB_ENV"
++          xcodebuild -version
++
++      - name: Build IPA
++        run: |
++          chmod +x scripts/make-ipa.sh
++          JOBS=3 scripts/make-ipa.sh
++
++      - name: Upload IPA
++        uses: actions/upload-artifact@v4
++        with:
++          name: BitChord-Muzo-IPA
++          path: build/*.ipa
++          if-no-files-found: error
++          retention-days: 7
+diff --git a/App/BitChord/Features/Settings/SourcesScreen.swift b/App/BitChord/Features/Settings/SourcesScreen.swift
+index 64a87eb..473dacf 100644
+--- a/App/BitChord/Features/Settings/SourcesScreen.swift
++++ b/App/BitChord/Features/Settings/SourcesScreen.swift
+@@ -69,6 +69,16 @@ struct SourcesList: View {
+         let addons = model.addons
+         let fixed = model.fixed
+         List {
++            SettingsGroup(header: "Muzo Data", footer: "Optional lossless upgrade. The API key is stored in the iOS Keychain. BitChord starts YouTube playback first, then verifies a Muzo FLAC stream before switching.") {
++                SecureField("Muzo API key", text: Binding(
++                    get: { settings.muzoApiKey },
++                    set: { settings.setMuzoApiKey($0) }
++                ))
++                .textInputAutocapitalization(.never)
++                .autocorrectionDisabled()
++                .privacySensitive()
++            }
++
+             SettingsGroup(header: L10n.sourcesOrderHeader, footer: model.footer(ceiling: ceiling)) {
+                 // One continuously numbered list: the numbers say what order the sources are tried
+                 // in, and restarting the count under a second heading would break the one thing
+diff --git a/App/BitChord/Services/MuzoStreamResolver.swift b/App/BitChord/Services/MuzoStreamResolver.swift
+new file mode 100644
+index 0000000..f25f8b4
+--- /dev/null
++++ b/App/BitChord/Services/MuzoStreamResolver.swift
+@@ -0,0 +1,89 @@
++import BitChordCore
++import Foundation
++
++/// Resolves a YouTube Music video ID to Muzo's authenticated FLAC CDN stream.
++/// Resolver responses are cached in memory so a track revisit does not spend another daily unit.
++actor MuzoStreamResolver {
++    static let shared = MuzoStreamResolver()
++
++    private struct Cached {
++        let stream: ResolvedStream
++        let apiKey: String
++        let expiresAt: Date
++    }
++
++    private var cache: [String: Cached] = [:]
++    private let session: URLSession
++
++    init(session: URLSession = .shared) { self.session = session }
++
++    func resolve(videoID: String, apiKey: String, durationSeconds: Int?) async -> ResolvedStream? {
++        guard videoID.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil,
++              !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
++        if let cached = cache[videoID], cached.apiKey == apiKey, cached.expiresAt > Date() { return cached.stream }
++
++        // Catalog ingestion is explicitly open and quota-free. It makes an otherwise unknown
++        // YouTube ID eligible for a future FLAC resolver response.
++        await queueCatalog(videoID)
++        guard let payload = await fetchStream(videoID: videoID, apiKey: apiKey) else { return nil }
++        guard payload.format.lowercased() == "flac",
++              let streamURL = URL(string: payload.url),
++              streamURL.scheme?.lowercased() == "https",
++              streamURL.host != nil else { return nil }
++
++        let stream = ResolvedStream(
++            url: streamURL,
++            origin: .addon,
++            mimeType: "audio/flac",
++            format: StreamFormat(codec: "flac"),
++            headers: ["Authorization": "Bearer \(apiKey)"],
++            durationSeconds: durationSeconds,
++            belowRequest: false,
++            sourceConfigId: nil
++        )
++        cache[videoID] = Cached(stream: stream, apiKey: apiKey, expiresAt: Date().addingTimeInterval(3 * 60 * 60))
++        return stream
++    }
++
++    private func queueCatalog(_ videoID: String) async {
++        var components = URLComponents(string: "https://data.kouzu.in/api/v1/stream/add")
++        components?.queryItems = [URLQueryItem(name: "id", value: videoID)]
++        guard let url = components?.url else { return }
++        var request = URLRequest(url: url)
++        request.timeoutInterval = 10
++        _ = try? await session.data(for: request)
++    }
++
++    private func fetchStream(videoID: String, apiKey: String) async -> StreamResponse? {
++        for attempt in 0...1 {
++            var components = URLComponents(string: "https://data.kouzu.in/api/v1/stream/lossless")
++            components?.queryItems = [URLQueryItem(name: "id", value: videoID)]
++            guard let url = components?.url else { return nil }
++            var request = URLRequest(url: url)
++            request.httpMethod = "GET"
++            request.setValue(apiKey, forHTTPHeaderField: "X-API-Key")
++            request.timeoutInterval = 15
++            do {
++                let (data, response) = try await session.data(for: request)
++                guard let http = response as? HTTPURLResponse else { return nil }
++                if http.statusCode == 404, attempt == 0 {
++                    try? await Task.sleep(for: .seconds(2))
++                    continue
++                }
++                guard http.statusCode == 200 else { return nil }
++                return try JSONDecoder().decode(StreamResponse.self, from: data)
++            } catch {
++                return nil
++            }
++        }
++        return nil
++    }
++
++    func clear() { cache.removeAll() }
++
++    private struct StreamResponse: Decodable {
++        let format: String
++        let url: String
++        let cdnBaseUrl: String?
++    }
++}
+diff --git a/App/BitChord/Services/QualityUpgradeController.swift b/App/BitChord/Services/QualityUpgradeController.swift
+index 49394fb..406a2f4 100644
+--- a/App/BitChord/Services/QualityUpgradeController.swift
++++ b/App/BitChord/Services/QualityUpgradeController.swift
+@@ -511,7 +511,20 @@ final class QualityUpgradeController {
+         let searched = ContinuousClock.now
+         // A copy shelved on an earlier visit is proved again (mostly from disk) instead of searched for.
+         var found = upgrade.shelved(song.videoId)
+-        if found == nil { found = await upgrade.lookAgain(song.videoId, playingDurationSec: playingSeconds.map { Int($0.rounded()) }) }
++        // Muzo uses the exact YouTube video ID as its catalogue key, so it can be asked directly
++        // without fuzzy title/artist matching. Its answer is passed through the same quality and
++        // duration checks/state transition as the normal source-search answer.
++        if found == nil, !song.isVideo, !settings.muzoApiKey.isEmpty,
++           let muzo = await MuzoStreamResolver.shared.resolve(
++                videoID: song.videoId,
++                apiKey: settings.muzoApiKey,
++                durationSeconds: QualityUpgrade.Target(song: song).durationSec
++           ) {
++            found = upgrade.acceptExternalAnswer(song.videoId, stream: muzo, playingDurationSec: playingSeconds.map { Int($0.rounded()) })
++        }
++        if found == nil {
++            found = await upgrade.lookAgain(song.videoId, playingDurationSec: playingSeconds.map { Int($0.rounded()) })
++        }
+         guard !Task.isCancelled else { return }
+         Self.log("second look for '\(song.title)' answered in \(TrackLog.ms(since: searched))ms: "
+             + (found.map { "\($0.format.summary) from \($0.sourceConfigId ?? "\($0.origin)")" } ?? "nothing better"), song)
+diff --git a/BitChordKit/Sources/BitChordCore/Settings/AppSettings.swift b/BitChordKit/Sources/BitChordCore/Settings/AppSettings.swift
+index 4155743..64ae011 100644
+--- a/BitChordKit/Sources/BitChordCore/Settings/AppSettings.swift
++++ b/BitChordKit/Sources/BitChordCore/Settings/AppSettings.swift
+@@ -408,6 +408,11 @@ public final class AppSettings {
+         didSet { writeCredential(.paxSenixApiKey, paxSenixApiKey) }
+     }
+ 
++    /// Muzo Data API key. Stored only in the iOS Keychain, never in settings backups.
++    public private(set) var muzoApiKey: String = "" {
++        didSet { writeCredential(.muzoApiKey, muzoApiKey) }
++    }
++
+     // MARK: Library
+ 
+     /// Whether Replay may look up genres by artist name (the one part of Replay that isn't local).
+@@ -731,6 +736,13 @@ public final class AppSettings {
+         paxSenixApiKey = Self.normalizedPaxSenixKey(value)
+     }
+ 
++    /// Stores a Muzo key after stripping whitespace and a pasted Bearer prefix.
++    public func setMuzoApiKey(_ value: String) {
++        var key = value.trimmingCharacters(in: .whitespacesAndNewlines)
++        if key.lowercased().hasPrefix("bearer ") { key = String(key.dropFirst(7)).trimmingCharacters(in: .whitespacesAndNewlines) }
++        muzoApiKey = key
++    }
++
+     /// Puts the lyrics source list, its order and ``prioritizeSyllableSync`` back the way a fresh
+     /// install has them. ``syncedLyrics`` is left alone: this is "start over on *which* lyrics".
+     public func resetLyricsSourceSettings() {
+@@ -947,6 +959,7 @@ public final class AppSettings {
+         lyricsSourceOrder = Self.completedOrder(Self.parseNames(readString(.lyricsSourceOrder)))
+         prioritizeSyllableSync = readBool(.prioritizeSyllableSync, default: false)
+         paxSenixApiKey = readCredential(.paxSenixApiKey)
++        muzoApiKey = readCredential(.muzoApiKey)
+ 
+         replayGenres = readBool(.replayGenres, default: true)
+         localMusicSort = readEnum(.localMusicSort, default: .titleAsc)
+diff --git a/BitChordKit/Sources/BitChordCore/Settings/AppSettingsKeys.swift b/BitChordKit/Sources/BitChordCore/Settings/AppSettingsKeys.swift
+index f887b0d..6c8ab03 100644
+--- a/BitChordKit/Sources/BitChordCore/Settings/AppSettingsKeys.swift
++++ b/BitChordKit/Sources/BitChordCore/Settings/AppSettingsKeys.swift
+@@ -172,6 +172,7 @@ extension AppSettings {
+         case listenBrainzToken = "listenbrainz_token"
+         case spotifySpdcToken = "spotify_spdc_token"
+         case paxSenixApiKey = "paxsenix_api_key"
++        case muzoApiKey = "muzo_api_key"
+         case discordToken = "discord_token"
+         case webdavPassword = "webdav_password"
+         case smbPassword = "smb_password"
+diff --git a/BitChordKit/Sources/PlaybackPolicy/QualityUpgrade.swift b/BitChordKit/Sources/PlaybackPolicy/QualityUpgrade.swift
+index 8f7a51e..caa6a82 100644
+--- a/BitChordKit/Sources/PlaybackPolicy/QualityUpgrade.swift
++++ b/BitChordKit/Sources/PlaybackPolicy/QualityUpgrade.swift
+@@ -567,6 +567,19 @@ public final class QualityUpgrade: @unchecked Sendable {
+         }
+     }
+ 
++    /// Accepts a stream resolved by a provider that keys directly on the playing media ID (for
++    /// example Muzo Data). It uses the same pending target, quality floor and duration guard as the
++    /// ordinary source search, then records the answer through the normal state transition.
++    public func acceptExternalAnswer(_ mediaId: String, stream: ResolvedStream, playingDurationSec: Int?) -> ResolvedStream? {
++        guard let waiting = lock.withLock({ state.pending[mediaId] }) else { return nil }
++        let expectedSec = Self.effectiveTargetDuration(expectedSec: waiting.target.durationSec, playingSec: playingDurationSec)
++        guard Self.worthSwapping(stream.format, over: waiting.playing),
++              Self.sameRecording(candidateSec: stream.durationSeconds, playingSec: expectedSec) else {
++            return nil
++        }
++        return answered(mediaId, with: stream, target: waiting.target.with(durationSec: expectedSec))
++    }
++
+     /// Records a verdict: the question has been asked, whatever the answer. Leaving it pending would
+     /// re-run the whole search on every pause and resume, and leaving it out of `asked` would let
+     /// adoptUnresolved offer it again at the next progress sample. Only a *no* ends the race here.
+diff --git a/MUZO_SETUP.md b/MUZO_SETUP.md
+new file mode 100644
+index 0000000..ac5153f
+--- /dev/null
++++ b/MUZO_SETUP.md
+@@ -0,0 +1,27 @@
++# Muzo Data lossless upgrade (BitChord iOS)
++
++This source modification adds Muzo Data as a direct, optional FLAC provider for BitChord's existing automatic quality-upgrade path.
++
++## Configure
++
++1. Build and install the modified BitChord app from Xcode on a Mac.
++2. Open **Settings → Sources → Muzo Data**.
++3. Paste your Muzo Data API key into **Muzo API key**. It is stored in the iOS Keychain and is not included in settings backups.
++4. Set BitChord's playback quality ceiling to **Lossless** for the active network (Wi-Fi/cellular as appropriate).
++5. Play a normal YouTube Music audio track. BitChord starts its existing YouTube stream immediately; the quality-upgrade pass then asks Muzo for the same 11-character video ID. If Muzo returns a FLAC URL, BitChord opens and verifies it before switching. If Muzo is unavailable, the existing source-upgrade path and YouTube playback remain in place.
++
++## API behaviour implemented
++
++- `GET https://data.kouzu.in/api/v1/stream/add?id={videoId}` queues an uncatalogued ID. The docs specify that this endpoint is open and quota-free.
++- `GET https://data.kouzu.in/api/v1/stream/lossless?id={videoId}` uses `X-API-Key` and resolves the FLAC URL.
++- The CDN request carries `Authorization: Bearer {API_KEY}` and uses `audio/flac`.
++- One 404 is retried after two seconds to allow a newly queued catalogue entry to become available.
++- Successful resolver responses are cached in memory for three hours, per video ID and API key. The API key is never put in a URL or UserDefaults.
++- BitChord's existing upgrade audition/proof and duration check still run before the FLAC stream replaces the playing stream.
++
++## Important limitations / validation
++
++- The Muzo documentation describes resolver requests as quota-limited (100/day on the free tier); media streaming and `/stream/add` are documented as unmetered. A successful FLAC resolution is cached in memory, but the cache is cleared when the app process exits.
++- The Muzo stream response does not provide measured bit depth/sample rate in the documented schema. This integration labels the container as FLAC only; the decoder remains the source of actual format statistics.
++- The supplied repository was modified on a Linux environment. Swift syntax parsing passed for all changed Swift files, but an iOS/Xcode build and on-device playback test could not be run here. Build with Xcode on macOS before installing; do not treat this ZIP as a compiled IPA.
++- Muzo is attempted for ordinary YouTube Music audio IDs. Video items, non-YouTube source IDs, missing API keys, non-FLAC responses, authentication failures, quota errors and missing catalog entries fall through to BitChord's existing behaviour.
