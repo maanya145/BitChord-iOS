@@ -67,6 +67,7 @@ The LGPL-2.1 lets you replace these libraries with a modified version. The full 
 - Project: [onnxruntime-swift-package-manager](https://github.com/microsoft/onnxruntime-swift-package-manager) 1.24.2 by Microsoft, which downloads the prebuilt ONNX Runtime C library (`pod-archive-onnxruntime-c-1.24.2.zip`).
 - Licence: MIT (the package's `LICENSE` file and the `LICENSE` file inside the binary archive).
 - Used in: `Automix`, to run the two models above.
+- Status: not linked at present. The package's repository was removed from GitHub in November 2026, so `BitChordKit/Package.swift` no longer depends on it and Automix runs without the models (see the comment there). Nothing of it ships in the app until it is linked again. How to link it again, and what to verify first: `docs/ONNX-RUNTIME.md`.
 
 ## Code whose logic is ported or followed
 
