@@ -155,6 +155,7 @@ Core features come first. Each item has: what the user can do, the source files,
   - Done: rotating the iPhone shows artwork and lyrics side by side.
   - Tests: BitChordTests/LandscapeLayoutTests.testRotatingShowsTheArtworkBesideTheLyrics, BitChordTests/LandscapeLayoutTests.testASidewaysPhoneGetsTheTwoColumnPlayerAndAnUprightTabletDoesNot
   - Note: The rotation test checks that the two-column view lays out, not where artwork and lyrics sit; the portrait/landscape choice is asserted in the second test.
+  - Note: A deliberate departure from Android: the left column's artwork is the full-bleed banner (`ArtworkShape(dissolves: true)`), cropped to cover and blended into the actions row under it, not Android's square card. `BitChordTests/LandscapeAndStatsTests.testTheArtworkStaysInsideItsColumnAndTheNerdStatsAndActionsSitWhereAndroidPutsThem` checks the new shape (fills the column's width, most of the window's height) in place of the square assertion it had.
 - [x] **Stats for nerds**
   - Shows codec, bitrate, sample rate and bit depth, plus Lossless and Hi-Res badges.
   - Files: `data/NerdStats.kt`, `ui/player/PlayerControls.kt`
@@ -166,6 +167,7 @@ Core features come first. Each item has: what the user can do, the source files,
   - Done: a popular track shows motion artwork on Wi-Fi.
   - Tests: BitChordTests/AnimatedCoverArtTests.testAPopularTrackShowsItsClipOnWiFiAndNothingOnceItIsNotAllowed, BitChordTests/AnimatedCoverArtTests.testTheClipIsOffWhenSwitchedOffAndWiFiOnlyKeepsItOffCellular, CanvasTests/CanvasRepositoryTests.testFirstHitWinsAndHitsAreCached, CanvasTests/CanvasPolicyTests.testCellularNeedsTheOptIn
   - Note: Real clips need the network and the Spotify web login screen has no UI test; the provider logic is tested per provider in `CanvasTests`.
+  - Note: An iOS addition with no Android counterpart: on an iPhone that offers the tall lock-screen key (iOS 26+), a track with no animated cover the lock screen can place gets its still cover as a short 3:4 clip (`StillCoverClip`), so the lock screen draws it full screen as the player's full-bleed banner does. It follows the "Full-screen cover art" setting. Tests: CanvasTests/StillCoverClipTests, BitChordTests/CurrentTrackCanvasTests. Whether the lock screen accepts and draws the clip needs a device.
 
 ### 2.4 Lyrics
 
