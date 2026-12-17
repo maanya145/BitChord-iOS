@@ -77,6 +77,17 @@ final class ProfileSwitchingTests: XCTestCase {
         XCTAssertFalse(TopBarPlacement(tab: .home, route: .discord, path: [.settings, .account, .discord]).showsItems)
     }
 
+    /// Android's update arrow: Home at rest only, not its pages and not another tab.
+    func testTheUpdateArrowIsOnlyOnHomesOwnPage() {
+        XCTAssertTrue(TopBarPlacement(tab: .home, route: nil, path: []).showsUpdate)
+        for tab in AppTab.allCases where tab != .home {
+            XCTAssertFalse(TopBarPlacement(tab: tab, route: nil, path: []).showsUpdate, tab.title)
+        }
+        let album = AppRoute.album(browseId: "MPREb_1", seed: nil)
+        XCTAssertFalse(TopBarPlacement(tab: .home, route: album, path: [album]).showsUpdate)
+        XCTAssertFalse(TopBarPlacement(tab: .home, route: .settings, path: [.settings]).showsUpdate)
+    }
+
     /// Android's bar has the sort left of the photo, on album and playlist pages and "Show all" grids.
     func testTheSortButtonIsTheBarsOnAlbumsPlaylistsAndShowAllOnly() {
         func sort(_ route: AppRoute, path: [AppRoute]? = nil) -> TopBarPlacement.SortButton? {

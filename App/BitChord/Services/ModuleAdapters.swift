@@ -87,6 +87,7 @@ struct InnerTubeSongSearch: YouTubeSongSearching {
 /// AutoPlay and "Start radio" from YouTube Music's `RDAMVM` watch queue.
 struct InnerTubeRadioSource: AutoplayRadioSource {
     let repository: YTMusicRepository
+    var networkBlock: YouTubeNetworkBlock = .shared
 
     /// A source-backed row (`src:<config>::<track>`) has no YouTube id, so it is matched on YouTube
     /// first, as Android's `youtubeSeedFor` did; a file on this device has no station at all.
@@ -96,6 +97,7 @@ struct InnerTubeRadioSource: AutoplayRadioSource {
             return nil
         }
         guard SourceRegistry.parseTrackKey(song.videoId) != nil else { return song.videoId }
+        guard (try? await networkBlock.waitForCooldown()) != nil else { return nil }
         let query = "\(song.title) \(song.primaryArtist)"
         let candidates = (try? await repository.search(query: query, filter: .songs).compactMap(\.song)) ?? []
         let target = TrackMatcher.targetOf(song)

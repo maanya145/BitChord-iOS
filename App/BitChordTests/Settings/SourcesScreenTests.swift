@@ -94,6 +94,15 @@ final class SourcesScreenModelTests: XCTestCase {
         XCTAssertTrue(SourcesModel(registry: makeSettingsTestRegistry()).footer(ceiling: .lossless).hasSuffix(L10n.sourcesNoLossless))
     }
 
+    /// The note's advice is to add an addon, so an addon that is only switched off keeps it away.
+    func testSwitchingOffTheOnlyLosslessAddonDoesNotAskForAnother() {
+        let addon = SourceConfig(id: "a", kind: .addon, label: "A", baseUrl: "https://a.test")
+        let model = SourcesModel(registry: makeSettingsTestRegistry([addon]))
+        XCTAssertFalse(model.setEnabled(addon, false))
+        XCTAssertEqual(model.addons.map(\.enabled), [false])
+        XCTAssertEqual(model.footer(ceiling: .lossless), L10n.sourcesOrderFooter)
+    }
+
     func testAnAddonCanBeSwitchedOffAndYouTubeCannot() {
         let addon = SourceConfig(id: "a", kind: .addon, label: "A", baseUrl: "https://a.test")
         let model = SourcesModel(registry: makeSettingsTestRegistry([addon]))
@@ -141,8 +150,8 @@ final class SourcesScreenModelTests: XCTestCase {
 
     func testServerEditorsOpenOnTheSavedValuesAndSaveTrimmed() {
         let settings = makeSettingsTestSettings()
-        XCTAssertEqual(RemoteLibraryKind.webDAV.summary(settings), L10n.webdavNotConfigured)
-        XCTAssertEqual(RemoteLibraryKind.smb.summary(settings), L10n.smbNotConfigured)
+        XCTAssertEqual(RemoteLibraryKind.webDAV.summary(settings), L10n.notConnected)
+        XCTAssertEqual(RemoteLibraryKind.smb.summary(settings), L10n.notConnected)
 
         XCTAssertFalse(RemoteLibraryKind.smb.canSubmit(["nas.local", "", "", "", ""]))
         XCTAssertTrue(RemoteLibraryKind.smb.canSubmit(["nas.local", "Music", "", "", ""]))

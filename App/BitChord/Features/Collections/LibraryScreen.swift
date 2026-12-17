@@ -7,9 +7,10 @@ import SwiftUI
 /// The Library tab (ports ui/screens/LibraryScreen.kt, placed the way MainActivity.kt places it).
 ///
 /// Top to bottom, as on Android: the page title; Replay — its headline cards once there is
-/// listening to show, a single banner before that; the On device shelf (Downloads, Local music,
-/// WebDAV, SMB, then every playlist downloaded whole); and then, signed out, the sign-in prompt —
-/// or, signed in, the account's shelves: Playlists (always drawn, led by the New playlist tile,
+/// listening to show, a single banner before that; the Spotify link while signed in to Spotify; the On device shelf (Downloads, Local music,
+/// WebDAV, SMB, then every playlist downloaded whole, then every one kept on this device); and
+/// then, signed out, Playlists (Import Spotify and the playlists kept on this device) above the
+/// sign-in prompt — or, signed in, the account's shelves: Playlists (always drawn, with the New playlist and Import Spotify tiles,
 /// pinned playlists first — Liked Music is one of its cards), Albums, Artists, Subscriptions… Each
 /// row stops at five cards with "Show all" opening the rest as a grid. Holding a card opens its
 /// menu; pull to refresh fetches the feed again. The History button, the download manager and the
@@ -17,6 +18,7 @@ import SwiftUI
 struct LibraryScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(AppSettings.self) private var settings
+    @State private var importingSpotify = false
 
     private var store: CollectionsStore { CollectionsStore.shared(for: model) }
 
@@ -31,11 +33,21 @@ struct LibraryScreen: View {
                     // Collections report: `.replay(landing: page)`.
                     model.router.open(.replay)
                 }
-                let onDevice = LibraryShelves.onDevice(settings: settings, downloadedPlaylists: store.service.downloadedPlaylists)
-                LibraryGridShelf(shelf: onDevice, onOpen: open, onLongPress: longPress) {
+                if let spotify = LibraryShelves.spotifyLink(settings: settings) {
+                    LibraryLinkRow(item: spotify, logo: "SpotifyLogo") { open(spotify) }
+                }
+                let onDevice = LibraryShelves.onDevice(settings: settings, downloadedPlaylists: store.service.downloadedPlaylists,
+                                                       devicePlaylists: store.devicePlaylists.playlists)
+                LibraryGridShelf(shelf: onDevice, onOpen: open) {
                     showAll(onDevice)
                 }
                 if !store.service.isSignedIn {
+                    // As LibraryScreen.kt, the Playlists shelf still leads. Unlike Android it holds
+                    // the playlists an import saved on this device: the On device row's five fixed
+                    // tiles leave them no room. Its Show all lists them alone.
+                    playlistShelf(HomeShelf(title: YTMusicRepository.playlistsShelfTitle,
+                                            items: LibraryShelves.cards(store.devicePlaylists.playlists)),
+                                  pinned: [])
                     MessageState(message: L10n.librarySignInDescription, actionLabel: L10n.signIn) {
                         model.router.present(.googleSignIn)
                     }
@@ -66,6 +78,9 @@ struct LibraryScreen: View {
             await store.libraryShown()
         }
         .task { await store.loadReplay() }
+        .sheet(isPresented: $importingSpotify) {
+            SpotifyImportSheet().inAppLayoutDirection()
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("screen.library")
     }
@@ -84,16 +99,27 @@ struct LibraryScreen: View {
             if shelf.title == playlistsTitle {
                 playlistShelf(shelf.pinnedFirst(pinned), pinned: pinned)
             } else {
-                LibraryGridShelf(shelf: shelf, onOpen: open, onLongPress: longPress) { showAll(shelf) }
+                LibraryGridShelf(shelf: shelf, onOpen: open) { showAll(shelf) }
             }
         }
     }
 
-    /// The one shelf that can be written to: it leads with the tile that creates a playlist.
+    /// The one shelf that can be written to: the tiles that create a playlist lead it while it is
+    /// empty and follow its playlists once it has some (Android's PlaylistShelf). Signed out only
+    /// Import Spotify is drawn, always first: Android's New playlist makes nothing then.
     private func playlistShelf(_ shelf: HomeShelf, pinned: [String]) -> some View {
-        LibraryGridShelf(shelf: shelf, pinned: pinned, onOpen: open, onLongPress: longPress, leading: {
-            NewShelfCard(label: L10n.newPlaylist, subtitle: L10n.savedToYoutubeMusic) {
-                model.router.present(.playlistPicker([]))
+        LibraryGridShelf(shelf: shelf, pinned: pinned, onOpen: open,
+                         cardsPlacement: store.service.isSignedIn ? PlaylistShelfCards.placement(in: shelf) : .leading, cards: {
+            HStack(alignment: .top, spacing: CollectionsMetrics.gridSpacing) {
+                if store.service.isSignedIn {
+                    NewShelfCard(label: L10n.newPlaylist, subtitle: L10n.savedToYoutubeMusic) {
+                        model.router.present(.playlistPicker([]))
+                    }
+                }
+                NewShelfCard(label: L10n.importSpotify, subtitle: L10n.importSpotifySubtitle, symbol: AppSymbol.download,
+                             logo: "SpotifyLogo", identifier: "library.importSpotifyCard") {
+                    importingSpotify = true
+                }
             }
         }, onShowAll: { showAll(shelf) })
     }
@@ -101,14 +127,6 @@ struct LibraryScreen: View {
     private func open(_ item: ShelfItem) {
         guard let browse = item.asBrowseItem() else { return }
         model.router.open(AppRoute.browse(browse.browseId, seed: browse))
-    }
-
-    /// Holding a card (MainActivity's `onBrowseLongPress`): the album or playlist menu. An artist is a
-    /// selection of work rather than a running order, so holding one does nothing.
-    private func longPress(_ item: ShelfItem) {
-        guard let browse = item.asBrowseItem(), browse.type != .artist, browse.browseId != LocalBrowseID.offlineBackup else { return }
-        Haptics.shared.play(.tap)
-        model.router.present(.browseActions(browse))
     }
 
     private func showAll(_ shelf: HomeShelf) {
@@ -124,18 +142,35 @@ enum LibraryShelves {
 
     static func key(for shelf: HomeShelf) -> String { keyPrefix + shelf.title }
 
-    /// The On device shelf (LibraryScreen.kt): the two device folders, the two network shares
-    /// (saying whether they are set up), then each playlist downloaded whole — billed with the
-    /// credit it was downloaded with, which is also what its page reads its header from.
+    /// The link that opens the connected Spotify account (LibraryPhoneParts.kt's
+    /// SPOTIFY_BROWSE_ID); `AppRoute.browse` maps it to `.spotify`, not a browse page.
+    static let spotifyBrowseID = "app:spotify"
+
+    /// Android's Spotify link under Replay (LibraryPhoneParts.kt), only while signed in to Spotify.
     @MainActor
-    static func onDevice(settings: AppSettings, downloadedPlaylists: [SavedCollection]) -> HomeShelf {
+    static func spotifyLink(settings: AppSettings) -> ShelfItem? {
+        guard SpotifyAccount.isConnected(settings) else { return nil }
+        return ShelfItem(title: L10n.spotify, subtitle: L10n.spotifyLibrarySubtitle, thumbnailUrl: nil, videoId: nil,
+                         browseId: spotifyBrowseID)
+    }
+
+    /// The On device shelf (LibraryScreen.kt): the two device folders, the two network shares
+    /// (saying whether they are set up), each playlist downloaded whole — billed with the credit it
+    /// was downloaded with, which is also what its page reads its header from — then each playlist
+    /// kept on this device, newest first (MainActivity's `localPlaylistItems`). "Download all" on a
+    /// kept playlist files a second copy under its page id; only the kept card, which can be renamed
+    /// and deleted, shows while it exists.
+    @MainActor
+    static func onDevice(settings: AppSettings, downloadedPlaylists: [SavedCollection],
+                         devicePlaylists: [DevicePlaylist] = []) -> HomeShelf {
         let remotes: [ShelfItem] = [
             ShelfItem(title: L10n.webdav, subtitle: settings.webdavUrl.isEmpty ? L10n.webdavNotConfigured : L10n.webdavSubtitle,
                       thumbnailUrl: nil, videoId: nil, browseId: LocalBrowseID.webDAV),
             ShelfItem(title: L10n.smb, subtitle: settings.smbHost.isEmpty || settings.smbShare.isEmpty ? L10n.smbNotConfigured : L10n.smbSubtitle,
                       thumbnailUrl: nil, videoId: nil, browseId: LocalBrowseID.smb),
         ]
-        let playlists = downloadedPlaylists.map { playlist in
+        let kept = Set(devicePlaylists.map(\.browseId))
+        let playlists = downloadedPlaylists.filter { !kept.contains($0.id) }.map { playlist in
             ShelfItem(title: playlist.title, subtitle: playlist.subtitle.isEmpty ? L10n.downloadedPlaylist : playlist.subtitle,
                       thumbnailUrl: playlist.thumbnailUrl, videoId: nil, browseId: LocalBrowseID.playlistPrefix + playlist.id)
         }
@@ -144,46 +179,55 @@ enum LibraryShelves {
             ShelfItem(title: L10n.localMusic, subtitle: L10n.audioFilesOnDevice, thumbnailUrl: nil, videoId: nil, browseId: LocalBrowseID.all),
             ShelfItem(title: DownloadsText.offlineBackup, subtitle: DownloadsText.offlineBackupSubtitle, thumbnailUrl: nil, videoId: nil,
                       browseId: LocalBrowseID.offlineBackup),
-        ] + remotes + playlists)
+        ] + remotes + playlists + cards(devicePlaylists))
+    }
+
+    /// A card for each playlist kept on this device, in the store's order: newest first.
+    static func cards(_ devicePlaylists: [DevicePlaylist]) -> [ShelfItem] {
+        devicePlaylists.map(\.browseItem).map { card in
+            ShelfItem(title: card.title, subtitle: card.subtitle, thumbnailUrl: card.thumbnailUrl, videoId: nil, browseId: card.browseId)
+        }
     }
 }
 
 /// A Library shelf (LibraryScreen.kt's LibraryGridShelf): the heading with "Show all" when more
-/// than five slots' worth is there, and a sideways row of at most five cards — a leading card
+/// than five slots' worth is there, and a sideways row of at most five cards — a slot of tiles
 /// counting against the cap.
-struct LibraryGridShelf<Leading: View>: View {
+struct LibraryGridShelf<Cards: View>: View {
     let shelf: HomeShelf
     var pinned: [String] = []
     let onOpen: (ShelfItem) -> Void
-    let onLongPress: (ShelfItem) -> Void
-    let leading: Leading?
+    /// Tiles that aren't the shelf's own items; they take one of the row's slots.
+    let cards: Cards?
+    var cardsPlacement: PlaylistShelfCards.Placement = .leading
     let onShowAll: () -> Void
 
-    init(shelf: HomeShelf, pinned: [String] = [], onOpen: @escaping (ShelfItem) -> Void, onLongPress: @escaping (ShelfItem) -> Void,
-         @ViewBuilder leading: () -> Leading, onShowAll: @escaping () -> Void) {
+    init(shelf: HomeShelf, pinned: [String] = [], onOpen: @escaping (ShelfItem) -> Void,
+         cardsPlacement: PlaylistShelfCards.Placement, @ViewBuilder cards: () -> Cards, onShowAll: @escaping () -> Void) {
         self.shelf = shelf
         self.pinned = pinned
         self.onOpen = onOpen
-        self.onLongPress = onLongPress
-        self.leading = leading()
+        self.cards = cards()
+        self.cardsPlacement = cardsPlacement
         self.onShowAll = onShowAll
     }
 
     var body: some View {
-        let row = shelf.libraryRow(hasLeadingCard: leading != nil)
+        let row = shelf.libraryRow(hasLeadingCard: cards != nil)
         VStack(alignment: .leading, spacing: 0) {
             CollectionsSectionHeader(title: localizedLibraryShelfTitle(shelf.title), subtitle: shelf.subtitle,
                                      onShowAll: row.showsShowAll ? onShowAll : nil)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: CollectionsMetrics.gridSpacing) {
-                    if let leading { leading }
+                    if cardsPlacement == .leading, let cards { cards }
                     ForEach(Array(row.items.enumerated()), id: \.offset) { _, item in
                         LibraryShelfCard(item: item, isPinned: item.browseId.map(pinned.contains) ?? false)
                             .onTapGesture { onOpen(item) }
-                            .onLongPressGesture(minimumDuration: 0.4) { onLongPress(item) }
+                            .shelfCardContextMenu(item)
                             .accessibilityAddTraits(.isButton)
                             .accessibilityIdentifier("libraryCard")
                     }
+                    if cardsPlacement == .trailing, let cards { cards }
                 }
                 .padding(.horizontal, CollectionsMetrics.gutter)
             }
@@ -196,14 +240,60 @@ struct LibraryGridShelf<Leading: View>: View {
     }
 }
 
-extension LibraryGridShelf where Leading == EmptyView {
-    init(shelf: HomeShelf, pinned: [String] = [], onOpen: @escaping (ShelfItem) -> Void, onLongPress: @escaping (ShelfItem) -> Void,
+extension LibraryGridShelf where Cards == EmptyView {
+    init(shelf: HomeShelf, pinned: [String] = [], onOpen: @escaping (ShelfItem) -> Void,
          onShowAll: @escaping () -> Void) {
         self.shelf = shelf
         self.pinned = pinned
         self.onOpen = onOpen
-        self.onLongPress = onLongPress
-        self.leading = nil
+        self.cards = nil
         self.onShowAll = onShowAll
+    }
+}
+
+/// Where the Playlists shelf's creation tiles go (Android 400ca7031): first on an empty shelf, so
+/// they are what a new account sees, and after the playlists once there are some.
+enum PlaylistShelfCards {
+    enum Placement { case leading, trailing }
+
+    static func placement(in shelf: HomeShelf) -> Placement {
+        shelf.items.isEmpty ? .leading : .trailing
+    }
+}
+
+/// One of Android's Library links (LibraryScreen.kt's LibraryLinkList): a service's mark in the
+/// text colour, its name and a chevron, under the Replay cards.
+private struct LibraryLinkRow: View {
+    let item: ShelfItem
+    let logo: String
+    let action: () -> Void
+    @ScaledMetric(relativeTo: .body) private var iconSize: CGFloat = 24
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 16) {
+                Image(logo)
+                    .renderingMode(.template)
+                    .resizable()
+                    .scaledToFit()
+                    .foregroundStyle(Color(.label))
+                    .frame(width: iconSize, height: iconSize)
+                    .accessibilityHidden(true)
+                Text(item.title)
+                    .font(.body)
+                    .foregroundStyle(Color(.label))
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                SettingsChevron()
+            }
+            .frame(minHeight: 54)
+            .padding(.horizontal, CollectionsMetrics.gutter)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 4)
+        .padding(.bottom, 22)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("library.spotify")
     }
 }

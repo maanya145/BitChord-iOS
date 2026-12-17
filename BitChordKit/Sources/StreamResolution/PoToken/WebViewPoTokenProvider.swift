@@ -105,12 +105,10 @@ public final class WebViewPoTokenProvider: StreamPoTokenProvider {
             streamLog.warning("PoToken mint failed; recreating the web view")
             return try await mint(videoId: videoId, sessionId: sessionId, forceRecreate: true)
         }
-        // The binding mirrors Android's `PoTokenGenerator` exactly: the session-bound token
-        // (minted against the visitor id) goes in the player request, the video-bound token on
-        // the media URL as `pot`. (NewPipe/yt-dlp document it the other way round; measured
-        // 2026-09-26 googlevideo served WEB_REMIX URLs in full with either token, no token, or
-        // a garbage one, so the measurement cannot settle it and consistency with the shipped
-        // Android app wins.)
+        // The video-bound token goes on the media URL as `pot`, as Android's `webGvsRequired`
+        // rule does. The session-bound token is still minted once per visitor id (the same work
+        // `prewarm` does) but is not sent: Android's WEB_REMIX rule is `webPlayerNotRequired`,
+        // so its player request carries no `serviceIntegrityDimensions`.
         return StreamPoToken(playerRequestToken: streaming, streamingDataToken: videoToken)
     }
 

@@ -1,3 +1,4 @@
+import BitChordCore
 import Foundation
 
 // MARK: - Background vocals (Android: BackgroundVocals.kt)
@@ -57,6 +58,107 @@ extension Array where Element == LyricLine {
 
 /// Shorter instrumental breaks aren't worth interrupting the line for.
 let lyricMinGapMs = 4_000
+
+// MARK: - Last words of start-only timings
+
+extension Array where Element == LyricLine {
+    /// Ends each line's last word where its singing plausibly stops, for the formats that
+    /// write down only when each word starts.
+    ///
+    /// Those leave a line's last word nothing to end on but the next line's stamp, which
+    /// stretches it over whatever silence follows: its sweep crawls through the break, and a
+    /// word sung in a beat swells and glows as a note held for seconds. The line's own pace
+    /// is the better guess. The last word is the one a singer holds, so it may take three
+    /// times the line's time per letter, and never less than the longest word already sung
+    /// in the line. A one-word line has no pace of its own and borrows the song's.
+    ///
+    /// Each last word must arrive ending at the parser's stretched guess; this only ever
+    /// brings that end in. It runs after the breaks are placed: the end is a guess, and a
+    /// note really held into a long silence would otherwise be cut off by the break's row
+    /// while it is still being sung.
+    func endingLastWordsAtLinePace(parser: String) -> [LyricLine] {
+        let songPace = Self.medianPace(flatMap { $0.words.dropLast() })
+        var ended = 0
+        var sungLines = 0
+        var largestCutMs = 0
+        let out = map { line -> LyricLine in
+            guard let last = line.words.last else { return line }
+            sungLines += 1
+            guard let allowance = Self.lastWordAllowance(line, songPace: songPace) else { return line }
+            let end = last.startMs + allowance
+            if end >= last.endMs { return line }
+            ended += 1
+            largestCutMs = Swift.max(largestCutMs, last.endMs - end)
+            var copy = line
+            copy.words[copy.words.count - 1].endMs = end
+            return copy
+        }
+        if sungLines > 0 {
+            DebugLog.d("Lyrics", "\(parser): \(ended) of \(sungLines) last words ended at the line's pace, the most by \(largestCutMs) ms")
+        }
+        return out
+    }
+
+    /// Gives a line's last word a length where its timing gives it none. Machine-timed
+    /// documents stamp when a line's last word starts and end it 20 to 40 ms later, however
+    /// long it is held, so its sweep would cross it in one frame and it would barely rise.
+    /// Such a word is given `lastWordAllowance`, up to the next sung line. A break placed at
+    /// the old end starts at the new one instead, and goes if what is left is too short to be
+    /// one. Running it twice changes nothing.
+    func holdingClippedLastWords() -> [LyricLine] {
+        let songPace = Self.medianPace(flatMap { $0.words.dropLast() })
+        var out = self
+        var moved = Set<Int>()
+        for index in out.indices {
+            guard let last = out[index].words.last, last.endMs - last.startMs < Self.clippedWordMs,
+                  let allowance = Self.lastWordAllowance(out[index], songPace: songPace) else { continue }
+            let next = out[(index + 1)...].first { !$0.isGap && $0.timeMs > last.startMs }?.timeMs
+            let end = Swift.min(last.startMs + allowance, next ?? .max)
+            if end <= last.endMs { continue }
+            out[index].words[out[index].words.count - 1].endMs = end
+            for gap in out.indices.dropFirst(index + 1) where out[gap].isGap && out[gap].timeMs < end {
+                out[gap].timeMs = end
+                moved.insert(gap)
+            }
+        }
+        return out.indices.filter { index in
+            guard moved.contains(index) else { return true }
+            let next = out[(index + 1)...].first { !$0.isGap }?.timeMs ?? .max
+            return next - out[index].timeMs >= lyricMinGapMs
+        }.map { out[$0] }
+    }
+
+    /// How long a line's last word may plausibly be held. The last word is the one a singer
+    /// holds, so it may take three times the line's time per letter, and never less than the
+    /// longest word already sung in the line or `shortestLastWordMs`. A one-word line has no
+    /// pace of its own and borrows the song's.
+    private static func lastWordAllowance(_ line: LyricLine, songPace: Double?) -> Int? {
+        guard let last = line.words.last else { return nil }
+        let earlier = line.words.dropLast()
+        guard let pace = medianPace(earlier) ?? songPace else { return nil }
+        let longest = earlier.map { $0.endMs - $0.startMs }.max() ?? 0
+        return Swift.max(Int((3 * pace * Double(Swift.max(last.text.kLength, 1))).rounded()), longest, shortestLastWordMs)
+    }
+
+    /// Below this a last word was most likely stamped rather than measured. A real one this
+    /// short is rare, and the next line's start bounds what a wrong guess costs.
+    private static var clippedWordMs: Int { 100 }
+
+    /// The least a last word is given. Some files stamp their words a few milliseconds apart,
+    /// which is no pace at all: by it the last word would light the instant it started.
+    private static var shortestLastWordMs: Int { 400 }
+
+    /// Median time per letter (UTF-16 unit) of `words`, each taken as running until it ends.
+    /// Words that share a stamp with the next one take no time and say nothing about pace.
+    private static func medianPace(_ words: some Sequence<LyricWord>) -> Double? {
+        let paces = words.filter { $0.endMs > $0.startMs }
+            .map { Double($0.endMs - $0.startMs) / Double(Swift.max($0.text.kLength, 1)) }
+            .sorted()
+        if paces.isEmpty { return nil }
+        let middle = paces.count / 2
+        return paces.count.isMultiple(of: 2) ? (paces[middle - 1] + paces[middle]) / 2 : paces[middle]
+    }
+}
 
 extension LyricLine {
     fileprivate func splittingTrailingBracket() -> LyricLine {

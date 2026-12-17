@@ -18,8 +18,8 @@ import Observation
 /// Values are normalised on assignment (clamped ranges, dependent switches), so read the property
 /// back rather than assuming what you wrote stuck.
 ///
-/// Credentials (scrobbler keys and tokens, the Discord token, WebDAV/SMB passwords, the PaxSenix
-/// key, Spotify's sp_dc) are exposed here like any other setting but stored in the Keychain, which
+/// Credentials (scrobbler keys and tokens, the Discord token, WebDAV/SMB passwords, Spotify's
+/// sp_dc) are exposed here like any other setting but stored in the Keychain, which
 /// keeps them out of ``exportPrefs()``.
 ///
 /// Main-actor isolated: other actors read with `await settings.x`.
@@ -33,6 +33,8 @@ public final class AppSettings {
 
     nonisolated public static let defaultAudioCacheLimitBytes: Int64 = 512 * 1_024 * 1_024
     nonisolated public static let maxAudioCacheLimitBytes: Int64 = 10 * 1_024 * 1_024 * 1_024
+    /// The cache limit meaning "Unlimited": only free storage bounds the cache.
+    nonisolated public static let unlimitedAudioCacheLimitBytes: Int64 = .max
     nonisolated public static let lyricsOffsetRangeMs: ClosedRange<Int> = -5_000...5_000
     nonisolated public static let defaultUpgradeLengthSlackSeconds = 3
     nonisolated public static let upgradeLengthSlackRange: ClosedRange<Int> = 0...10
@@ -197,10 +199,18 @@ public final class AppSettings {
         didSet { write(.smartVersionAlignment, smartVersionAlignment) }
     }
 
-    /// Disk budget for cached audio, clamped to default…10 GB (the floor is the default, not zero).
+    /// Show the Best Part pill over player artwork when a heatmap peak or chorus is known.
+    public var showBestPart: Bool = true {
+        didSet { write(.showBestPart, showBestPart) }
+    }
+
+    /// Disk budget for cached audio, clamped to default…10 GB (the floor is the default, not zero),
+    /// or exactly ``unlimitedAudioCacheLimitBytes``.
     public var audioCacheLimitBytes: Int64 = AppSettings.defaultAudioCacheLimitBytes {
         didSet {
-            let clamped = audioCacheLimitBytes.clamped(to: Self.defaultAudioCacheLimitBytes...Self.maxAudioCacheLimitBytes)
+            let clamped = audioCacheLimitBytes == Self.unlimitedAudioCacheLimitBytes
+                ? audioCacheLimitBytes
+                : audioCacheLimitBytes.clamped(to: Self.defaultAudioCacheLimitBytes...Self.maxAudioCacheLimitBytes)
             if clamped != audioCacheLimitBytes { audioCacheLimitBytes = clamped; return }
             write(.audioCacheLimitBytes, audioCacheLimitBytes)
         }
@@ -274,6 +284,11 @@ public final class AppSettings {
     /// Put the playing track's codec, bitrate and sample rate on the player.
     public var showNerdStats: Bool = false {
         didSet { write(.showNerdStats, showNerdStats) }
+    }
+
+    /// Whether crashes are sent to us. Off until the listener says yes.
+    public var sendCrashReports: Bool = false {
+        didSet { write(.sendCrashReports, sendCrashReports) }
     }
 
     /// Keep a log file on this device (``DiagnosticLog``). On by default; off deletes it.
@@ -376,22 +391,22 @@ public final class AppSettings {
 
     /// The databases ``syncedLyrics`` may ask. Empty is the same as off. A source added by an
     /// upgrade is enabled rather than treated as switched off (see `lyrics_sources_seen`).
-    public var lyricsSources: Set<LyricsSource> = Set(LyricsSource.allCases) {
+    public var lyricsSources: Set<LyricsSource> = Set(LyricsSource.offered) {
         didSet {
-            write(.lyricsSources, Self.joinNames(LyricsSource.allCases.filter(lyricsSources.contains)))
+            write(.lyricsSources, Self.joinNames(LyricsSource.offered.filter(lyricsSources.contains)))
             // Everything on the list this choice was made from, so a later build can tell a source
             // the user turned off from one they have never been shown.
-            write(.lyricsSourcesSeen, Self.joinNames(LyricsSource.allCases))
+            write(.lyricsSourcesSeen, Self.joinNames(LyricsSource.offered))
         }
     }
 
     /// The order ``lyricsSources`` are asked in: every enabled source is asked at once, but a
     /// higher one still pending is never pre-empted by a lower one that answered first. Always a
-    /// full permutation of ``LyricsSource/allCases`` (enabling and ordering are independent).
-    public var lyricsSourceOrder: [LyricsSource] = LyricsSource.allCases {
+    /// full permutation of ``LyricsSource/offered`` (enabling and ordering are independent).
+    public var lyricsSourceOrder: [LyricsSource] = LyricsSource.offered {
         didSet {
-            let normalized = Self.completedOrder(lyricsSourceOrder)
-            if normalized != lyricsSourceOrder { lyricsSourceOrder = normalized; return }
+            let normalized = LyricsSource.ordered(lyricsSourceOrder)
+            if normalized != lyricsSourceOrder { lyricsSourceOrder = normalized }
             write(.lyricsSourceOrder, Self.joinNames(lyricsSourceOrder))
         }
     }
@@ -400,12 +415,6 @@ public final class AppSettings {
     /// a fallback while the rest are checked for a word-synced one.
     public var prioritizeSyllableSync: Bool = false {
         didSet { write(.prioritizeSyllableSync, prioritizeSyllableSync) }
-    }
-
-    /// User-issued credential for api.paxsenix.org (Keychain). Set with ``setPaxSenixApiKey(_:)``,
-    /// which strips a pasted "Bearer " prefix.
-    public private(set) var paxSenixApiKey: String = "" {
-        didSet { writeCredential(.paxSenixApiKey, paxSenixApiKey) }
     }
 
     // MARK: Library
@@ -726,16 +735,11 @@ public final class AppSettings {
 
     // MARK: Actions
 
-    /// Stores the PaxSenix key, trimmed and without a pasted `Bearer ` prefix.
-    public func setPaxSenixApiKey(_ value: String) {
-        paxSenixApiKey = Self.normalizedPaxSenixKey(value)
-    }
-
     /// Puts the lyrics source list, its order and ``prioritizeSyllableSync`` back the way a fresh
     /// install has them. ``syncedLyrics`` is left alone: this is "start over on *which* lyrics".
     public func resetLyricsSourceSettings() {
-        lyricsSources = Set(LyricsSource.allCases)
-        lyricsSourceOrder = LyricsSource.allCases
+        lyricsSources = Set(LyricsSource.offered)
+        lyricsSourceOrder = LyricsSource.offered
         prioritizeSyllableSync = false
     }
 
@@ -820,6 +824,12 @@ public final class AppSettings {
     /// that may fail halfway and must run again next launch: record only once it has finished.
     public func isVersionUpdate(currentVersionCode: Int) -> Bool {
         (defaults.object(forKey: Key.lastVersionCode.rawValue) as? NSNumber)?.intValue != currentVersionCode
+    }
+
+    /// Whether any build has recorded itself here: false only on a fresh install, so a caller
+    /// that runs before the first launch's record can tell new from updated.
+    public var hasRecordedVersion: Bool {
+        defaults.object(forKey: Key.lastVersionCode.rawValue) != nil
     }
 
     public func recordVersionCode(_ currentVersionCode: Int) {
@@ -907,6 +917,7 @@ public final class AppSettings {
         dontRepeatSuggestions = readBool(.dontRepeatSuggestions, default: false)
         preferMusicOnly = readBool(.preferMusicOnly, default: false)
         smartVersionAlignment = readBool(.smartVersionAlignment, default: true)
+        showBestPart = readBool(.showBestPart, default: true)
         audioCacheLimitBytes = readInt64(.audioCacheLimitBytes, default: Self.defaultAudioCacheLimitBytes)
 
         equalizerEnabled = readBool(.equalizerEnabled, default: false)
@@ -925,6 +936,7 @@ public final class AppSettings {
         themeMode = readEnum(.themeMode, default: .dark)
         showNerdStats = readBool(.showNerdStats, default: false)
         keepDiagnosticLog = readBool(.keepDiagnosticLog, default: true)
+        sendCrashReports = readBool(.sendCrashReports, default: false)
         reduceAnimation = readBool(.reduceAnimation, default: false)
         reduceDynamicBlur = readBool(.reduceDynamicBlur, default: false)
         hideVolumeBar = readBool(.hideVolumeBar, default: false)
@@ -944,9 +956,8 @@ public final class AppSettings {
         lyricsOffsetMs = readInt(.lyricsOffsetMs, default: 0)
         translationLanguage = readString(.translationLanguage) ?? ""
         lyricsSources = readLyricsSources()
-        lyricsSourceOrder = Self.completedOrder(Self.parseNames(readString(.lyricsSourceOrder)))
+        lyricsSourceOrder = LyricsSource.ordered(Self.parseNames(readString(.lyricsSourceOrder)))
         prioritizeSyllableSync = readBool(.prioritizeSyllableSync, default: false)
-        paxSenixApiKey = readCredential(.paxSenixApiKey)
 
         replayGenres = readBool(.replayGenres, default: true)
         localMusicSort = readEnum(.localMusicSort, default: .titleAsc)
@@ -1030,13 +1041,16 @@ public final class AppSettings {
 
     /// A stored list is a decision only about the sources it was chosen from. A source added since
     /// (absent from `lyrics_sources_seen`, or from the legacy list when that key predates it) is
-    /// enabled rather than silently off. Names that no longer exist fall out.
+    /// enabled rather than silently off. Names that no longer exist, or are hidden, fall out; a
+    /// choice left with nothing in it is read as every source, since the list never lets the last
+    /// one be unticked, and not as only the sources added since.
     private func readLyricsSources() -> Set<LyricsSource> {
-        guard let stored = readString(.lyricsSources) else { return Set(LyricsSource.allCases) }
-        let chosen = Set(Self.parseNames(stored) as [LyricsSource])
+        guard let stored = readString(.lyricsSources) else { return Set(LyricsSource.offered) }
+        let chosen = Set(Self.parseNames(stored) as [LyricsSource]).filter { !$0.hidden }
+        if chosen.isEmpty { return Set(LyricsSource.offered) }
         let seen = readString(.lyricsSourcesSeen).map { Set(Self.parseNames($0) as [LyricsSource]) }
             ?? LyricsSource.legacySources
-        return chosen.union(LyricsSource.allCases.filter { !seen.contains($0) })
+        return chosen.union(LyricsSource.offered.filter { !seen.contains($0) })
     }
 
     private func readDetailSongSorts() -> [String: SongSort] {
@@ -1109,29 +1123,12 @@ public final class AppSettings {
         }
     }
 
-    /// The saved order, with names that no longer exist dropped and new sources appended in
-    /// declaration order, so a fresh install and an upgraded one agree on where a new one lands.
-    nonisolated static func completedOrder(_ saved: [LyricsSource]) -> [LyricsSource] {
-        var seen = Set<LyricsSource>()
-        let unique = saved.filter { seen.insert($0).inserted }
-        return unique + LyricsSource.allCases.filter { !seen.contains($0) }
-    }
-
     nonisolated static func parseNames<E: RawRepresentable>(_ joined: String?) -> [E] where E.RawValue == String {
         (joined ?? "").split(separator: ",").compactMap { E(rawValue: String($0)) }
     }
 
     nonisolated static func joinNames<E: RawRepresentable>(_ values: [E]) -> String where E.RawValue == String {
         values.map(\.rawValue).joined(separator: ",")
-    }
-
-    /// PaxSenix keys are sometimes pasted with the HTTP scheme attached.
-    nonisolated static func normalizedPaxSenixKey(_ value: String) -> String {
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.lowercased().hasPrefix("bearer "), let space = trimmed.firstIndex(of: " ") else {
-            return trimmed
-        }
-        return trimmed[trimmed.index(after: space)...].trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     nonisolated static func trimSlashes(_ value: String) -> String {

@@ -69,10 +69,72 @@ final class DeepLinkRoutingTests: XCTestCase {
         let harness = PlayerHarness(test: self)
         let song = try harness.song("lllllllllll")
         let router = AppRouter()
+        router.present(.downloadManager)
         router.handle(.track(videoId: song.videoId), player: harness.player) { _ in song }
+        XCTAssertNil(router.sheet, "the player can't open under a sheet")
         await waitUntil("the linked track plays") { harness.player.currentSong?.videoId == song.videoId }
         XCTAssertTrue(router.nowPlaying.isPresented)
         XCTAssertEqual(harness.player.currentSong?.playbackSourceType, .sharedLink)
+    }
+
+    /// The cover is presented by the same host as any sheet, and SwiftUI presents one thing at a
+    /// time: a link that opens the player must clear an open sheet first, or the player waits
+    /// behind it.
+    func testPlayerAndTrackLinksClearAnOpenSheet() async throws {
+        let harness = PlayerHarness(test: self)
+        let song = try harness.song("sheetsong001", seconds: 8)
+        let router = AppRouter()
+        harness.player.play([song], startAt: 0)
+        await waitUntil("a song is current") { harness.player.currentSong != nil }
+
+        router.present(.downloadManager)
+        router.handle(.player, player: harness.player) { _ in nil }
+        XCTAssertNil(router.sheet, "the widget's player link clears the sheet it would be presented over")
+        XCTAssertTrue(router.nowPlaying.isPresented)
+
+        router.present(.songActions(song))
+        router.handle(.track(videoId: song.videoId), player: harness.player) { _ in song }
+        await waitUntil("a track link clears the sheet and opens the player") {
+            router.sheet == nil && router.nowPlaying.isPresented
+        }
+
+        // Nothing playing: the link has nothing to put up, so the sheet is the listener's to keep.
+        let idle = AppRouter()
+        idle.present(.downloadManager)
+        idle.handle(.player, player: nil) { _ in nil }
+        XCTAssertNotNil(idle.sheet)
+        XCTAssertFalse(idle.nowPlaying.isPresented)
+    }
+
+    /// A screen link (`bitchord://downloads` from Shortcuts) arriving while its page is already on
+    /// top goes nowhere: a second copy would stack over the first.
+    func testAScreenLinkDoesNotStackASecondCopyOfThePageOnTop() throws {
+        let router = AppRouter()
+        let downloads = try XCTUnwrap(DeepLink.parse(URL(string: "bitchord://downloads")!))
+        router.handle(downloads, player: nil) { _ in nil }
+        router.handle(downloads, player: nil) { _ in nil }
+        XCTAssertEqual(router.path(for: .home), [.downloads])
+
+        router.handle(try XCTUnwrap(DeepLink.parse(URL(string: "bitchord://settings")!)), player: nil) { _ in nil }
+        XCTAssertEqual(router.path(for: .home), [.downloads, .settings], "a different page still pushes")
+    }
+
+    /// A cold launch can hand the app its first link (the widget's `bitchord://player`) before the
+    /// UI's task has started it, and the queue the link opens on is only restored by ``start()``:
+    /// handling a link starts the app first. The queue it restores comes from a store of the
+    /// test's own, so nothing the app on this device saved is touched.
+    func testAPlayerLinkThatArrivesBeforeTheAppStartedStillOpensThePlayer() throws {
+        let song = Song(videoId: "coldstart001", title: "Cold Start", artist: "Artist", durationText: "0:08")
+        let lastPlayed = LastPlayedStore(store: JSONFileStore(directory: makeTemporaryDirectory(self)))
+        lastPlayed.saveQueueImmediately([song], index: 0, positionMs: 0)
+
+        let app = makeAppModel(self, restoresQueue: true, lastPlayed: lastPlayed)
+        XCTAssertNil(app.player.currentSong, "nothing is restored before the app starts")
+
+        app.open(URL(string: "bitchord://player")!)
+
+        XCTAssertEqual(app.player.currentSong?.videoId, song.videoId)
+        XCTAssertTrue(app.router.nowPlaying.isPresented)
     }
 }
 
@@ -157,7 +219,7 @@ final class TabNavigationTests: XCTestCase {
         XCTAssertEqual(router.path(for: .home).count, 2, "further back in the tab: popped back to it")
     }
 
-    func testEveryRouteAndSheetHasAScreen() {
+    func testEveryRouteAndSheetHasAScreen() throws {
         let routes: [AppRoute] = [
             .album(browseId: "MPREb", seed: nil), .playlist(browseId: "VLPL", seed: nil), .artist(browseId: "UC", seed: nil),
             .moodGenre(MoodGenre(title: "Chill", browseId: "FEmusic_moods", params: "p", thumbnailUrl: nil)), .history, .downloads,
@@ -168,9 +230,11 @@ final class TabNavigationTests: XCTestCase {
         for route in routes { _ = RouteDestination(route: route).body }
         let song = Song(videoId: "v", title: "t", artist: "a")
         let item = BrowseItem(browseId: "MPREb", title: "t", subtitle: "s", thumbnailUrl: nil, type: .album)
+        let update = try JSONDecoder().decode(
+            AppUpdate.self, from: Data(#"{"version":"1.0.2","buildVersion":"9","localizedDescription":"Fixes"}"#.utf8))
         let sheets: [AppSheet] = [.songActions(song), .browseActions(item), .playlistPicker([song]), .downloadManager, .lyricsSources,
                                   .lyricsProvider, .lyricsOffset, .translationLanguage, .profileSwitcher, .googleSignIn,
-                                  .partyInvite(code: "ABC234", server: nil)]
+                                  .partyInvite(code: "ABC234", server: nil), .update(update)]
         for sheet in sheets { _ = SheetDestination(sheet: sheet).body }
         XCTAssertEqual(Set(sheets.map(\.id)).count, sheets.count, "sheet ids are distinct")
     }
@@ -221,11 +285,12 @@ final class MiniPlayerTests: XCTestCase {
 
     /// The tab shell with a song loaded, hosted on the app's scene, and the mini player's
     /// accessibility element once it is drawn: the one that holds its "Next" button.
-    private func shellWithMiniPlayer() async throws -> (host: UIViewController, router: AppRouter, mini: NSObject) {
+    private func shellWithMiniPlayer() async throws -> (host: UIViewController, router: AppRouter, mini: NSObject, song: Song) {
         await enableAccessibilityTree()
         let harness = PlayerHarness(test: self)
         let app = makeAppModel(self, settings: harness.settings)
-        harness.player.play([try harness.song("miniShell001")], startAt: 0)
+        let song = try harness.song("miniShell001")
+        harness.player.play([song], startAt: 0)
         let host = hostInScene(RootTabView().nowPlayingEnvironment(app: app, harness: harness), test: self)
         var mini: NSObject?
         await waitUntil("the mini player is drawn") {
@@ -235,7 +300,20 @@ final class MiniPlayerTests: XCTestCase {
         if mini == nil {
             XCTFail("labels on screen: \(host.view.renderedLabels)")
         }
-        return (host, app.router, try XCTUnwrap(mini))
+        return (host, app.router, try XCTUnwrap(mini), song)
+    }
+
+    /// The root's sheets are see-through and, on iPad, narrower than the mini player, so it leaves
+    /// while one is up and comes back when it closes.
+    func testTheMiniPlayerLeavesWhileASheetIsUp() async throws {
+        let shell = try await shellWithMiniPlayer()
+
+        shell.router.sheet = .songActions(shell.song)
+        await waitUntil("the sheet is on screen") { shell.host.presentedViewController != nil }
+        await waitUntil("the mini player is gone") { shell.host.view.accessibilityParent(ofLabel: L10n.widgetNext) == nil }
+
+        shell.router.sheet = nil
+        await waitUntil("the mini player is back") { shell.host.view.accessibilityParent(ofLabel: L10n.widgetNext) != nil }
     }
 
     /// A tap can't be sent to a SwiftUI gesture from a test, so this fires the mini player's

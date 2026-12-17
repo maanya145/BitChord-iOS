@@ -9,18 +9,22 @@ struct LyricsProviderRowState: Equatable {
         case check
         case cross
         case search
+        case automatic
     }
 
     let source: LyricsSource
     let state: LyricsProviderState
     let current: Bool
+    /// Remembered for this song: picked here before, and shown first whenever it plays.
+    var chosen = false
 
-    /// A running automatic request can still be picked — it's applied when that call completes —
-    /// but the current provider and a known miss can't.
-    var enabled: Bool { !current && state != .notFound }
+    /// A running automatic request can still be picked, applied when that call completes. The
+    /// provider showing now can be picked to keep it for the song, unless it already is; a known
+    /// miss can't be picked.
+    var enabled: Bool { !(current && chosen) && state != .notFound }
 
     var status: String {
-        if current { return L10n.lyricsProviderCurrent }
+        if current { return chosen ? L10n.lyricsProviderChosen : L10n.lyricsProviderCurrent }
         switch state {
         case .found: return L10n.lyricsProviderFound
         case .notFound: return L10n.lyricsProviderNotFound
@@ -35,17 +39,13 @@ struct LyricsProviderRowState: Equatable {
         if state == .notFound { return .cross }
         return .search
     }
-
-    /// Every provider, in the listener's saved priority order, then any the order doesn't name.
-    static func orderedSources(_ savedOrder: [LyricsSource]) -> [LyricsSource] {
-        savedOrder + LyricsSource.allCases.filter { !savedOrder.contains($0) }
-    }
 }
 
 /// The picker behind "Change" on the lyrics status line (ports ui/player/LyricsProviderSheet.kt):
 /// every provider with where it stands for this track. A provider the automatic lookup already
 /// found switches at once and closes the sheet; one not yet asked is asked now, and the sheet
-/// closes when its lyrics arrive; a miss can't be asked twice.
+/// closes when its lyrics arrive; a miss can't be asked twice. A pick is remembered for the song,
+/// and while one is, "Automatic" heads the list to forget it.
 ///
 /// A player drawer on Android, so dark over the player whatever the app theme; the system sheet
 /// supplies the handle and the drag to dismiss.
@@ -74,11 +74,19 @@ struct LyricsProviderSheet: View {
                 .accessibilityAddTraits(.isHeader)
             ScrollView {
                 VStack(spacing: 6) {
-                    ForEach(LyricsProviderRowState.orderedSources(settings.lyricsSourceOrder), id: \.self) { source in
+                    if session.chosenSource != nil {
+                        LyricsProviderRow(title: L10n.lyricsProviderAutomatic, status: L10n.lyricsProviderAutomaticSubtitle,
+                                          mark: .automatic, current: false, enabled: true, identifier: "lyricsProvider.automatic") {
+                            session.forgetChoice()
+                            dismiss()
+                        }
+                    }
+                    ForEach(settings.lyricsSourceOrder, id: \.self) { source in
                         let row = LyricsProviderRowState(
                             source: source,
                             state: session.providerStates[source] ?? .notFetched,
-                            current: source == session.source
+                            current: source == session.source,
+                            chosen: source == session.chosenSource
                         )
                         LyricsProviderRow(row: row) { select(row) }
                     }
@@ -109,26 +117,31 @@ struct LyricsProviderSheet: View {
 }
 
 private struct LyricsProviderRow: View {
-    let row: LyricsProviderRowState
+    let title: String
+    let status: String
+    let mark: LyricsProviderRowState.Mark
+    let current: Bool
+    let enabled: Bool
+    let identifier: String
     let action: () -> Void
 
     var body: some View {
         Button {
             // Not `.disabled`: that would wash the row out on top of the row's own alphas.
-            guard row.enabled else { return }
+            guard enabled else { return }
             Haptics.shared.play(.select)
             action()
         } label: {
             HStack(spacing: 13) {
                 ZStack {
-                    Circle().fill(.white.opacity(row.current ? 0.16 : 0.08))
-                    switch row.mark {
+                    Circle().fill(.white.opacity(current ? 0.16 : 0.08))
+                    switch mark {
                     case .spinner:
                         ProgressView().controlSize(.small).tint(.white.opacity(0.8))
                     case .check:
                         Image(systemName: "checkmark")
                             .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.white.opacity(row.current ? 1 : 0.75))
+                            .foregroundStyle(.white.opacity(current ? 1 : 0.75))
                     case .cross:
                         Image(systemName: "xmark")
                             .font(.system(size: 15, weight: .semibold))
@@ -137,31 +150,42 @@ private struct LyricsProviderRow: View {
                         Image(systemName: "magnifyingglass")
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.7))
+                    case .automatic:
+                        Image(systemName: "arrow.uturn.backward")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.7))
                     }
                 }
                 .frame(width: 40, height: 40)
                 .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(row.source.label)
-                        .font(.body.weight(row.current ? .semibold : .regular))
-                        .foregroundStyle(.white.opacity(row.current ? 1 : 0.85))
+                    Text(title)
+                        .font(.body.weight(current ? .semibold : .regular))
+                        .foregroundStyle(.white.opacity(current ? 1 : 0.85))
                         .lineLimit(1)
-                    Text(row.status)
+                    Text(status)
                         .font(.caption.weight(.medium))
-                        .foregroundStyle(.white.opacity(row.current ? 0.7 : 0.5))
+                        .foregroundStyle(.white.opacity(current ? 0.7 : 0.5))
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
-            .background(.white.opacity(row.current ? 0.10 : 0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(.white.opacity(current ? 0.10 : 0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
-        .accessibilityRemoveTraits(row.enabled ? [] : .isButton)
-        .accessibilityAddTraits(row.current ? .isSelected : [])
-        .accessibilityIdentifier("lyricsProvider.\(row.source.rawValue)")
+        .accessibilityRemoveTraits(enabled ? [] : .isButton)
+        .accessibilityAddTraits(current ? .isSelected : [])
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+extension LyricsProviderRow {
+    init(row: LyricsProviderRowState, action: @escaping () -> Void) {
+        self.init(title: row.source.label, status: row.status, mark: row.mark, current: row.current, enabled: row.enabled,
+                  identifier: "lyricsProvider.\(row.source.rawValue)", action: action)
     }
 }

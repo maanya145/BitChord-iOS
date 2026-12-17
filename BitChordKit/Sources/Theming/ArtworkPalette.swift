@@ -197,6 +197,11 @@ public struct ArtworkSeed: Hashable, Sendable {
 
     /// The finished page colours for this sleeve in a dark or light theme.
     public func palette(dark: Bool) -> ArtworkPalette {
+        // The quantiser counts in steps of 8, so a black cover can come out as (0, 8, 8): one rounding
+        // step, which HSL calls full turquoise. Android tints the page with it.
+        let argb = self.dominant.argb
+        let isBlack = max(redOf(argb), greenOf(argb), blueOf(argb)) <= 8
+        let dominant = isBlack ? self.dominant.withHSL(saturation: { _ in 0 }) : self.dominant
         if dark {
             return ArtworkPalette(
                 // Deep enough that white body text clears contrast on any sleeve, but

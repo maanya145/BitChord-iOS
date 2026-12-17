@@ -12,20 +12,26 @@ import UniformTypeIdentifiers
 
 /// The song cache limit slider (SettingsSheet.kt `SliderRow` over `audioCacheLimitBytes`).
 ///
-/// 512 MB to 10 GB in 20 positions (Android's `steps = 18`), so each notch is 512 MB.
+/// 512 MB to 10 GB in 20 positions, so each notch is 512 MB, then one more: "Unlimited"
+/// (Android's `steps = 19`).
 enum SongCacheLimit {
     static let bytesPerMB: Int64 = 1_024 * 1_024
     static var minMB: Int { Int(AppSettings.defaultAudioCacheLimitBytes / bytesPerMB) }
     static var maxMB: Int { Int(AppSettings.maxAudioCacheLimitBytes / bytesPerMB) }
-    /// Android's slider has 18 steps between its ends: 20 positions.
+    /// The fixed sizes are 20 positions.
     static var stepMB: Int { (maxMB - minMB) / 19 }
     /// Above this the subtitle warns rather than reassures (Android `CACHE_WARNING_MB`).
     static let warningMB = 2_048
+    /// The slider's last position, one notch past the largest fixed size.
+    static var unlimitedStopMB: Int { maxMB + stepMB }
 
-    static func megabytes(ofBytes bytes: Int64) -> Int { Int(bytes / bytesPerMB) }
+    static func megabytes(ofBytes bytes: Int64) -> Int {
+        bytes == AppSettings.unlimitedAudioCacheLimitBytes ? unlimitedStopMB : Int(bytes / bytesPerMB)
+    }
 
     static func bytes(ofMegabytes mb: Int) -> Int64 {
-        Int64(min(max(mb, minMB), maxMB)) * bytesPerMB
+        if mb == unlimitedStopMB { return AppSettings.unlimitedAudioCacheLimitBytes }
+        return Int64(min(max(mb, minMB), maxMB)) * bytesPerMB
     }
 
     /// "512 MB", "2 GB", "2.5 GB" — whichever reads more naturally at that size.
@@ -36,9 +42,15 @@ enum SongCacheLimit {
         return String(format: "%.1f GB", locale: Locale(identifier: "en_US_POSIX"), gb)
     }
 
+    /// The row's value label.
+    static func label(megabytes mb: Int) -> String {
+        mb == unlimitedStopMB ? L10n.songCacheUnlimited : format(megabytes: mb)
+    }
+
     /// The row's subtitle: a warning once the limit is large enough to crowd a phone.
     static func subtitle(megabytes mb: Int) -> String {
-        mb > warningMB ? L10n.songCacheLargeSubtitle(format(megabytes: mb)) : L10n.songCacheLimitSubtitle
+        if mb == unlimitedStopMB { return L10n.songCacheUnlimitedSubtitle }
+        return mb > warningMB ? L10n.songCacheLargeSubtitle(format(megabytes: mb)) : L10n.songCacheLimitSubtitle
     }
 }
 

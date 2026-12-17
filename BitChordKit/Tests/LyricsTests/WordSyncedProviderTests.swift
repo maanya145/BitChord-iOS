@@ -4,9 +4,9 @@ import XCTest
 /// The wire formats the smaller providers use (ported from Android's `ProviderLyricsTest`).
 final class ProviderLyricsFormatTests: XCTestCase {
 
-    func testAllSixteenProvidersAreExposed() {
-        XCTAssertEqual(LyricsSource.allCases.count, 16)
-        for source in [LyricsSource.betterLyricsPortato, .megalobiz, .paxSenixSpotify, .paxSenixMusixmatch, .youtubeTranscript, .youtubeMusic] {
+    func testAllThirteenProvidersAreExposed() {
+        XCTAssertEqual(LyricsSource.allCases.count, 13)
+        for source in [LyricsSource.lrcRed, .betterLyricsPortato, .megalobiz, .youtubeTranscript, .youtubeMusic] {
             XCTAssertTrue(LyricsSource.allCases.contains(source))
         }
     }
@@ -40,52 +40,34 @@ final class ProviderLyricsFormatTests: XCTestCase {
         XCTAssertEqual(line.words.count, 2)
     }
 
-    func testStructuredPaxSenixAppleResponseKeepsWordTiming() throws {
-        let raw = """
-        {"type":"Word","content":[
-          {"timestamp":1000,"text":[{"text":"sing","timestamp":1000},{"text":"along","timestamp":1400}]},
-          {"timestamp":2200,"text":[{"text":"again","timestamp":2200}]}
-        ]}
-        """
-        let lines = try XCTUnwrap(PaxSenixProvider.parseTimedApple(raw)).sung
-        XCTAssertEqual(lines.first?.text, "sing along")
-        XCTAssertEqual(lines.first?.words[1].startMs, 1_400)
-        XCTAssertEqual(lines.first?.words[1].endMs, 2_200)
+    // MARK: Syllables written without a space
+
+    func testYRCGluesSyllablesWrittenWithoutASpaceIntoOneWord() throws {
+        let line = try XCTUnwrap(KaraokeLRC.parse("[31000,1600](31000,839,0)glass (31839,157,0)lan(31996,533,0)tern").sung.first)
+        XCTAssertEqual(line.text, "glass lantern")
+        XCTAssertEqual(line.words, [
+            LyricWord(startMs: 31_000, endMs: 31_839, text: "glass"),
+            LyricWord(startMs: 31_839, endMs: 32_529, text: "lantern"),
+        ])
     }
 
-    func testPaxSenixAcceptsBareAndBearerPrefixedAPIKeys() {
-        XCTAssertEqual(PaxSenixProvider.normalizeAPIKey(" secret "), "secret")
-        XCTAssertEqual(PaxSenixProvider.normalizeAPIKey("Bearer secret"), "secret")
-        XCTAssertEqual(PaxSenixProvider.normalizeAPIKey("bearer   secret "), "secret")
+    func testQRCInAScriptWithoutSpacesKeepsAWordPerStamp() throws {
+        // The space before the last stamp would glue the three before it, were they Latin.
+        let line = try XCTUnwrap(KaraokeLRC.parse("[1000,1200]山(1000,300,0)水(1300,300,0)花(1600,300,0) 月(1900,300,0)").sung.first)
+        XCTAssertEqual(line.words.map(\.text), ["山", "水", "花", "月"])
     }
 
-    func testPaxSenixGeneralFallbackSelectsOneCandidateInsteadOfRepeatingAll() throws {
-        let raw = """
-        {"lyrics":[
-          {"id":"wrong","trackName":"Out of Touch","artistName":"Other","duration":201,
-           "syncedLyrics":"[00:01.00]wrong line\\n[00:02.00]wrong again"},
-          {"id":"right","trackName":"Out of Time","artistName":"The Weeknd","duration":201,
-           "syncedLyrics":"[00:01.00]first line\\n[00:02.00]second line"},
-          {"id":"duplicate","trackName":"Out of Time (Remix)","artistName":"The Weeknd","duration":240,
-           "syncedLyrics":"[00:01.00]first line\\n[00:02.00]second line"}
-        ]}
-        """
-        let lines = try XCTUnwrap(PaxSenixProvider.parseLrcGet(raw, title: "Out of Time", artist: "The Weeknd", durationMs: 201_000)).sung
-        XCTAssertEqual(lines.map(\.text), ["first line", "second line"])
-        XCTAssertEqual(lines.map(\.timeMs), [1_000, 2_000])
+    func testEnhancedLRCGluesSyllablesInsteadOfSpacingThemApart() throws {
+        let line = try XCTUnwrap(EnhancedLRC.parse("[00:30.18]<00:30.189>glass <00:31.839>lan<00:31.996>tern<00:32.529>").sung.first)
+        XCTAssertEqual(line.text, "glass lantern")
+        XCTAssertEqual(line.words.map(\.text), ["glass", "lantern"])
+        XCTAssertEqual(line.words.map(\.startMs), [30_189, 31_839])
     }
 
-    func testPaxSenixGeneralFallbackTreatsStringArrayEntriesAsSeparateLRCDocuments() throws {
-        let raw = """
-        {"lyrics":[
-          "[00:01.00]wrong first\\n[00:40.00]wrong last",
-          "[00:01.00]right first\\n[03:19.00]right last",
-          "[00:01.00]right first\\n[03:19.00]right last"
-        ]}
-        """
-        let lines = try XCTUnwrap(PaxSenixProvider.parseLrcGet(raw, title: "Song", artist: "Artist", durationMs: 200_000)).sung
-        XCTAssertEqual(lines.map(\.text), ["right first", "right last"])
-        XCTAssertEqual(lines.map(\.timeMs), [1_000, 199_000])
+    func testEnhancedLRCWithNoSpacesAnywhereKeepsAWordPerStamp() throws {
+        let line = try XCTUnwrap(EnhancedLRC.parse("[00:01.00]<00:01.00>we<00:01.20>row<00:01.50>home<00:02.00>").sung.first)
+        XCTAssertEqual(line.words.map(\.text), ["we", "row", "home"])
+        XCTAssertEqual(line.text, "we row home")
     }
 
     func testYouTubeNestedTextObjectsAreTraversedWithoutCrashing() throws {
@@ -141,12 +123,14 @@ final class AppleCatalogueProviderTests: XCTestCase {
     }
 
     func testReadsABiniLyricsSearchHit() throws {
-        let hit = try XCTUnwrap(BiniLyricsProvider.firstHit(Fixture.text("binilyrics-search-get-lucky.json")))
+        let hits = BiniLyricsProvider.hits(try Fixture.text("binilyrics-search-get-lucky.json"))
+        XCTAssertEqual(hits.count, 20)
+        let hit = try XCTUnwrap(hits.first)
         XCTAssertEqual(hit.isrc, "USQX91300809")
         XCTAssertEqual(hit.timingType, "word")
         XCTAssertEqual(hit.duration, 248)
         XCTAssertEqual(hit.lyricsURL, "https://lrc.red/s/USQX91300809.ttml")
-        XCTAssertNil(BiniLyricsProvider.firstHit(#"{"total":0}"#))
+        XCTAssertTrue(BiniLyricsProvider.hits(#"{"total":0}"#).isEmpty)
     }
 
     func testBiniLyricsIdentifiesOnceAndReusesTheHitForTheWords() async throws {
@@ -156,7 +140,7 @@ final class AppleCatalogueProviderTests: XCTestCase {
             request.url?.host == "lrc.red" ? .ok(ttml) : .ok(search)
         }
         let bini = BiniLyricsProvider(session: session)
-        let request = LyricsProviderRequest(videoId: "4D7u5KF7SP8", title: "Get Lucky", artist: "Daft Punk", durationMs: 248_000)
+        let request = LyricsProviderRequest(videoId: "4D7u5KF7SP8", title: "Get Lucky (Radio Edit)", artist: "Daft Punk", durationMs: 248_000)
         let isrc = try await bini.identify(request)
         XCTAssertEqual(isrc, "USQX91300809")
         var withISRC = request
@@ -178,33 +162,218 @@ final class AppleCatalogueProviderTests: XCTestCase {
         XCTAssertNil(sent.query("track"))
     }
 
-    func testPaxSenixPicksTheAppleCandidateByTitleArtistAndLength() throws {
-        let root = try XCTUnwrap(LyricsJSON.parse(Fixture.text("paxsenix-apple-search-get-lucky.json")))
-        // Title-exact album cut and length-exact radio edit tie; the first listed wins, as on Android.
-        XCTAssertEqual(PaxSenixProvider.bestCandidate(root, title: "Get Lucky", artist: "Daft Punk", durationMs: 248_000)?.id, "617154366")
-        XCTAssertEqual(PaxSenixProvider.bestCandidate(root, title: "Get Lucky (Radio Edit)", artist: "Daft Punk", durationMs: 248_000)?.id, "1459540658")
-        XCTAssertNil(PaxSenixProvider.bestCandidate(root, title: "Something Else Entirely", artist: "Nobody", durationMs: 1_000))
+    /// A name search whose results lead with recordings that are not this one: a medley, a
+    /// remix, a longer cut and a namesake by someone else.
+    private static func biniSearch(including match: Bool) -> String {
+        var results = [
+            #"{"track_name":"Paper Lanterns / Night Ferry (Mixed)","artist_name":"Club Atlas, Juniper Vale","duration":118,"isrc":"QZAAA2600001","lyricsUrl":"https://lrc.red/s/QZAAA2600001.ttml"}"#,
+            #"{"track_name":"Paper Lanterns (Remix)","artist_name":"Juniper Vale","duration":201,"isrc":"QZAAA2600002","lyricsUrl":"https://lrc.red/s/QZAAA2600002.ttml"}"#,
+            #"{"track_name":"Paper Lanterns","artist_name":"Juniper Vale","duration":262,"isrc":"QZAAA2600003","lyricsUrl":"https://lrc.red/s/QZAAA2600003.ttml"}"#,
+            #"{"track_name":"Paper Lanterns","artist_name":"Harbour Lights","duration":201,"isrc":"QZAAA2600004","lyricsUrl":"https://lrc.red/s/QZAAA2600004.ttml"}"#,
+        ]
+        if match {
+            results.append(#"{"track_name":"Paper Lanterns (feat. Ola Brisk) - 2019 Remaster","artist_name":"Juniper Vale, Ola Brisk","duration":201,"isrc":"QZAAA2600005","lyricsUrl":"https://lrc.red/s/QZAAA2600005.ttml"}"#)
+        }
+        return #"{"total":\#(results.count),"results":["# + results.joined(separator: ",") + "]}"
     }
 
-    func testPaxSenixAppleLyricsAreWordTimedTTML() throws {
-        let lines = try XCTUnwrap(PaxSenixProvider.parseResponse(Fixture.text("paxsenix-apple-lyrics-1459540658.json")))
-        XCTAssertGreaterThan(lines.sung.count, 40)
-        XCTAssertTrue(lines.sung.allSatisfy(\.isWordSynced))
+    private static let inventedTTML = #"<tt><body><div><p begin="1.0" end="2.0"><span begin="1.0" end="1.4">paper </span><span begin="1.4" end="2.0">lanterns</span></p></div></body></tt>"#
+
+    private static let paperLanterns = LyricsProviderRequest(videoId: "v1", title: "Paper Lanterns", artist: "Juniper Vale", durationMs: 200_500)
+
+    func testBiniLyricsPassesOverHitsForOtherRecordingsToTheOneThatMatches() async throws {
+        let search = Self.biniSearch(including: true)
+        let ttml = Self.inventedTTML
+        let (session, id) = StubURLProtocol.session { request in
+            request.url?.host == "lrc.red" ? .ok(ttml) : .ok(search)
+        }
+        let bini = BiniLyricsProvider(session: session)
+        let isrc = try await bini.identify(Self.paperLanterns)
+        XCTAssertEqual(isrc, "QZAAA2600005")
+        let answer = try await XCTUnwrapAsync(try await bini.lyrics(for: Self.paperLanterns))
+        XCTAssertEqual(answer.isrc, "QZAAA2600005")
+        XCTAssertEqual(StubURLProtocol.requests(id).last?.url?.lastPathComponent, "QZAAA2600005.ttml")
     }
 
-    func testPaxSenixAuthenticatedRoutesStayQuietWithoutAKey() async throws {
-        let (session, id) = StubURLProtocol.session { _ in .ok("{}") }
-        let pax = PaxSenixProvider(session: session)
-        let spotify = await pax.spotifyLyrics(title: "Get Lucky", artist: "Daft Punk", durationMs: 248_000)
-        XCTAssertNil(spotify)
-        XCTAssertTrue(StubURLProtocol.requests(id).isEmpty, "no key, no request")
+    func testBiniLyricsNameSearchWithNoMatchingHitIsAMiss() async throws {
+        let search = Self.biniSearch(including: false)
+        let ttml = Self.inventedTTML
+        let (session, id) = StubURLProtocol.session { request in
+            request.url?.host == "lrc.red" ? .ok(ttml) : .ok(search)
+        }
+        let bini = BiniLyricsProvider(session: session)
+        let isrc = try await bini.identify(Self.paperLanterns)
+        XCTAssertNil(isrc)
+        let answer = try await bini.lyrics(for: Self.paperLanterns)
+        XCTAssertNil(answer)
+        XCTAssertFalse(StubURLProtocol.requests(id).contains { $0.url?.host == "lrc.red" }, "no document fetched for a hit that is not this recording")
+        XCTAssertEqual(StubURLProtocol.requests(id).count, 1, "the words are not searched for again after identify missed")
+    }
 
-        pax.setAPIKey("Bearer abc123")
-        _ = await pax.musixmatchLyrics(title: "Get Lucky", artist: "Daft Punk", durationMs: 248_000)
-        let sent = try XCTUnwrap(StubURLProtocol.requests(id).first)
-        XCTAssertEqual(sent.value(forHTTPHeaderField: "Authorization"), "Bearer abc123")
-        XCTAssertEqual(sent.url?.path, "/lyrics/musixmatch")
-        XCTAssertEqual(sent.query("d"), "248")
+    func testBiniLyricsSearchByISRCStillTakesTheFirstHit() async throws {
+        let search = Self.biniSearch(including: false)
+        let ttml = Self.inventedTTML
+        let (session, id) = StubURLProtocol.session { request in
+            request.url?.host == "lrc.red" ? .ok(ttml) : .ok(search)
+        }
+        var request = Self.paperLanterns
+        request.isrc = "QZAAA2600001"
+        let answer = try await XCTUnwrapAsync(try await BiniLyricsProvider(session: session).lyrics(for: request))
+        XCTAssertEqual(answer.isrc, "QZAAA2600001")
+        XCTAssertEqual(StubURLProtocol.requests(id).last?.url?.lastPathComponent, "QZAAA2600001.ttml")
+    }
+
+    /// An lrc.red search page in the shape the host answers with, leading with the same
+    /// recordings that are not this one.
+    private static func lrcRedSearch(including match: Bool) -> String {
+        var hits = [
+            #"{"isrc":"QZAAA2600001","title":"Paper Lanterns / Night Ferry (Mixed)","artist":"Club Atlas, Juniper Vale","duration":118.204}"#,
+            #"{"isrc":"QZAAA2600002","title":"Paper Lanterns (Remix)","artist":"Juniper Vale","duration":201.4}"#,
+            #"{"isrc":"QZAAA2600003","title":"Paper Lanterns","artist":"Juniper Vale","duration":262.071}"#,
+            #"{"isrc":"QZAAA2600004","title":"Paper Lanterns","artist":"Harbour Lights","duration":200.9}"#,
+        ]
+        if match {
+            hits.append(#"{"isrc":"QZAAA2600005","title":"Paper Lanterns (Remastered 2019)","artist":"Juniper Vale","album":"Lanterns","year":2019,"duration":201.312}"#)
+        }
+        return #"{"hits":["# + hits.joined(separator: ",") + #"],"next":null}"#
+    }
+
+    func testLrcRedFetchesAKnownRecordingsDocumentWithoutSearching() async throws {
+        let ttml = Self.inventedTTML
+        let (session, id) = StubURLProtocol.session { request in
+            request.url?.path == "/s/QZAAA2600005.ttml" ? .ok(ttml) : .status(404)
+        }
+        var request = Self.paperLanterns
+        request.isrc = " qz-aaa-26-00005 "
+        let answer = try await XCTUnwrapAsync(try await LrcRedProvider(session: session).lyrics(for: request))
+        XCTAssertEqual(answer.lines.sung.first?.isWordSynced, true)
+        XCTAssertEqual(StubURLProtocol.requests(id).map { $0.url?.absoluteString }, ["https://lrc.red/s/QZAAA2600005.ttml"])
+    }
+
+    /// A source that loses the race is cancelled while waiting on a download another source
+    /// shares; it stops waiting at once, since the lookup waits for it, and the other source still
+    /// gets the document from the one download.
+    func testACancelledSourceStopsWaitingWhileTheSharedDownloadCarriesOn() async throws {
+        let ttml = Self.inventedTTML
+        let (session, id) = StubURLProtocol.session { request in
+            request.url?.path == "/s/QZAAA2600005.ttml" ? .ok(ttml, delay: 1) : .status(404)
+        }
+        let lrcRed = LrcRedProvider(session: session, documents: LyricsDocuments(session: session))
+        var request = Self.paperLanterns
+        request.isrc = "QZAAA2600005"
+        let loser = Task { try await lrcRed.lyrics(for: request) }
+        let winner = Task { try await lrcRed.lyrics(for: request) }
+        try await Task.sleep(for: .milliseconds(200))
+        let cancelled = Date()
+        loser.cancel()
+        _ = try? await loser.value
+        XCTAssertLessThan(Date().timeIntervalSince(cancelled), 0.4)
+        let answer = try await winner.value
+        XCTAssertEqual(answer?.lines.sung.first?.isWordSynced, true)
+        XCTAssertEqual(StubURLProtocol.requests(id).filter { $0.url?.path == "/s/QZAAA2600005.ttml" }.count, 1)
+    }
+
+    /// A download every source has stopped waiting for is called off, so skipping through songs
+    /// leaves nothing running; the next lookup for that song starts a fresh one.
+    func testADownloadNobodyWaitsForIsCalledOff() async throws {
+        let ttml = Self.inventedTTML
+        let (session, id) = StubURLProtocol.session { request in
+            request.url?.path == "/s/QZAAA2600005.ttml" ? .ok(ttml, delay: 1) : .status(404)
+        }
+        let lrcRed = LrcRedProvider(session: session, documents: LyricsDocuments(session: session))
+        var request = Self.paperLanterns
+        request.isrc = "QZAAA2600005"
+        let skipped = Task { try await lrcRed.lyrics(for: request) }
+        try await Task.sleep(for: .milliseconds(200))
+        skipped.cancel()
+        _ = try? await skipped.value
+        let again = try await lrcRed.lyrics(for: request)
+        XCTAssertEqual(again?.lines.sung.first?.isWordSynced, true)
+        XCTAssertEqual(StubURLProtocol.cancelledRequests(id).map { $0.url?.path }, ["/s/QZAAA2600005.ttml"])
+        XCTAssertEqual(StubURLProtocol.requests(id).filter { $0.url?.path == "/s/QZAAA2600005.ttml" }.count, 2,
+                       "the abandoned download is not handed to the next lookup")
+    }
+
+    /// Skipping through more songs than are remembered still calls off each abandoned download,
+    /// the earliest included.
+    func testAnAbandonedDownloadIsCalledOffWhenMoreSongsHaveStartedSince() async throws {
+        let ttml = Self.inventedTTML
+        let (session, id) = StubURLProtocol.session { _ in .ok(ttml, delay: 1) }
+        let lrcRed = LrcRedProvider(session: session, documents: LyricsDocuments(session: session))
+        let codes = (1...5).map { String(format: "QZAAA260001%d", $0) }
+        let lookups = codes.map { code in
+            var request = Self.paperLanterns
+            request.isrc = code
+            return Task { try await lrcRed.lyrics(for: request) }
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        lookups[0].cancel()
+        _ = try? await lookups[0].value
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(StubURLProtocol.cancelledRequests(id).map { $0.url?.path }, ["/s/QZAAA2600011.ttml"])
+        for lookup in lookups.dropFirst() { lookup.cancel() }
+    }
+
+    /// A download that failed is not kept, so the next lookup for that song asks again.
+    func testAFailedSharedDownloadIsAskedForAgain() async throws {
+        let ttml = Self.inventedTTML
+        let failures = LockedBox(1)
+        let (session, _) = StubURLProtocol.session { request in
+            guard request.url?.path == "/s/QZAAA2600005.ttml" else { return .status(404) }
+            if failures.value > 0 { failures.set(failures.value - 1); return .status(503) }
+            return .ok(ttml)
+        }
+        let lrcRed = LrcRedProvider(session: session, documents: LyricsDocuments(session: session))
+        var request = Self.paperLanterns
+        request.isrc = "QZAAA2600005"
+        let first = try await lrcRed.lyrics(for: request)
+        XCTAssertNil(first)
+        let again = try await lrcRed.lyrics(for: request)
+        XCTAssertEqual(again?.lines.sung.first?.isWordSynced, true)
+    }
+
+    /// A recording lrc.red has no document for is looked for by name, and the match found under
+    /// another code is fetched instead.
+    func testLrcRedSearchesByNameWhenItLacksTheKnownRecording() async throws {
+        let search = Self.lrcRedSearch(including: true)
+        let ttml = Self.inventedTTML
+        let (session, id) = StubURLProtocol.session { request in
+            switch request.url?.path {
+            case "/search.json": return .ok(search)
+            case "/s/QZAAA2600005.ttml": return .ok(ttml)
+            default: return .status(404)
+            }
+        }
+        var request = Self.paperLanterns
+        request.isrc = "QZAAA2600009"
+        let answer = try await XCTUnwrapAsync(try await LrcRedProvider(session: session).lyrics(for: request))
+        XCTAssertEqual(answer.lines.sung.first?.isWordSynced, true)
+        let sent = StubURLProtocol.requests(id)
+        XCTAssertEqual(sent.map { $0.url?.path }, ["/s/QZAAA2600009.ttml", "/search.json", "/s/QZAAA2600005.ttml"])
+        XCTAssertEqual(sent.first { $0.url?.path == "/search.json" }?.query("q"), "Paper Lanterns Juniper Vale")
+    }
+
+    func testLrcRedDoesNotAskTwiceForADocumentItLacks() async throws {
+        let search = Self.lrcRedSearch(including: true)
+        let (session, id) = StubURLProtocol.session { request in
+            request.url?.path == "/search.json" ? .ok(search) : .status(404)
+        }
+        var request = Self.paperLanterns
+        request.isrc = "QZAAA2600005"
+        let answer = try await LrcRedProvider(session: session).lyrics(for: request)
+        XCTAssertNil(answer)
+        XCTAssertEqual(StubURLProtocol.requests(id).map { $0.url?.path }, ["/s/QZAAA2600005.ttml", "/search.json"])
+    }
+
+    func testLrcRedNameSearchWithNoMatchingHitIsAMiss() async throws {
+        let search = Self.lrcRedSearch(including: false)
+        let ttml = Self.inventedTTML
+        let (session, id) = StubURLProtocol.session { request in
+            request.url?.path == "/search.json" ? .ok(search) : .ok(ttml)
+        }
+        let answer = try await LrcRedProvider(session: session).lyrics(for: Self.paperLanterns)
+        XCTAssertNil(answer)
+        XCTAssertEqual(StubURLProtocol.requests(id).map { $0.url?.path }, ["/search.json"], "no document fetched for a hit that is not this recording")
     }
 
     func testReadsTheRealLyricsPlusAnswer() throws {

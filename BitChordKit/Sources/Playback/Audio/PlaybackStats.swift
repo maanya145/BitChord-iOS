@@ -72,9 +72,14 @@ enum PlaybackStatsSampler {
     @MainActor
     static func sample(itemID: String, playerItem: AVPlayerItem, declared: StreamFormat?) async -> PlaybackStats {
         var stats = PlaybackStats(itemID: itemID, declared: declared)
+        // `tracks` and `accessLog()` copy out of the player's own queue and wait for it; on the
+        // main actor that was a 60 ms stall on an iPad, right after a quality swap. Read off it.
+        let (itemTracks, accessEvent) = await Task.detached(priority: .utility) {
+            (playerItem.tracks, playerItem.accessLog()?.events.last)
+        }.value
         // An HLS asset has no asset-level tracks; its variant's track shows up on the player item.
         let assetTrack = try? await playerItem.asset.loadTracks(withMediaType: .audio).first
-        let itemTrack = playerItem.tracks.lazy.compactMap(\.assetTrack).first { $0.mediaType == .audio }
+        let itemTrack = itemTracks.lazy.compactMap(\.assetTrack).first { $0.mediaType == .audio }
         if let track = assetTrack ?? itemTrack {
             if let descriptions = try? await track.load(.formatDescriptions),
                let description = descriptions.first,
@@ -88,7 +93,7 @@ enum PlaybackStatsSampler {
                 stats.estimatedBitrateKbps = Int((Double(rate) / 1_000).rounded())
             }
         }
-        if let event = playerItem.accessLog()?.events.last {
+        if let event = accessEvent {
             if event.indicatedBitrate > 0 { stats.indicatedBitrateKbps = Int((event.indicatedBitrate / 1_000).rounded()) }
             if event.observedBitrate > 0 { stats.observedBitrateKbps = Int((event.observedBitrate / 1_000).rounded()) }
             if event.numberOfBytesTransferred > 0 { stats.bytesTransferred = event.numberOfBytesTransferred }

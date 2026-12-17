@@ -567,6 +567,30 @@ final class SourceResolverTests: XCTestCase {
         XCTAssertEqual(stream.sourceConfigId, "addon")
     }
 
+    @MainActor
+    func testNetworkBlockStartsFullAddonLookupEvenWhenTheNormalLadderWouldNot() async throws {
+        let addon = FakeSource("addon", after: 0, format: StreamFormat(codec: "aac", kbps: 128), kind: .addon)
+        let block = YouTubeNetworkError.blocked(retryAt: Date().addingTimeInterval(30))
+        let (resolver, registry) = resolver([addon], youTube: FakeYouTubeResolver(delay: 0, block: block))
+        seed(registry, [addon])
+        let stream = try await resolver.resolveStream(for: song(raceTitle, raceArtist, "2:00", id: "yt123"), request: .playback(.medium))
+        XCTAssertTrue(addon.asked)
+        XCTAssertEqual(stream.sourceConfigId, "addon")
+        XCTAssertEqual(stream.origin, .addon)
+    }
+
+    @MainActor
+    func testNetworkBlockWithNoAddonCopyPreservesTheCooldownForPlayback() async throws {
+        let block = YouTubeNetworkError.blocked(retryAt: Date().addingTimeInterval(30))
+        let (resolver, _) = resolver(youTube: FakeYouTubeResolver(delay: 0, block: block))
+        do {
+            _ = try await resolver.resolveStream(for: song(raceTitle, raceArtist, "2:00", id: "yt123"), request: .playback(.medium))
+            XCTFail("expected playback to wait on the block")
+        } catch let actual as YouTubeNetworkError {
+            XCTAssertEqual(actual, block)
+        }
+    }
+
     /// Medium quality permits YouTube alone, so no source is raced at all.
     @MainActor
     func testResolveStreamUnderMediumQualityGoesStraightToYouTube() async throws {
@@ -696,6 +720,90 @@ final class SourceResolverTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(started), 15, "the second look waited out the dead add-on")
     }
 
+    // MARK: The immersive-only look
+
+    /// The look a lossless copy earns while the immersive mix is preferred takes the mix alone: a
+    /// quicker lossless answer neither wins it nor ends it while a slower source may hold the mix.
+    @MainActor
+    func testAnAtmosOnlyLookIsNotEndedByALosslessAnswer() async throws {
+        let quickFlac = FakeSource("flac-addon", after: 5, format: StreamFormat(codec: "flac"), kind: .addon)
+        let slowMix = FakeSource("atmos-addon", after: 300, format: StreamFormat(codec: "eac3-joc"), kind: .addon)
+        let (resolver, _) = resolver()
+        let found = try await resolver.bestAcross(
+            [quickFlac, slowMix], raceTarget(), .lossless,
+            waitForAll: true, strictLength: true, requireSharedArtist: true,
+            patience: 0.05, atmosOnly: true
+        )
+        XCTAssertEqual(found?.1.format.isDolbyAtmos, true, "the mix answered, not the lossless copy")
+        XCTAssertFalse(slowMix.cancelled, "the look was not cut short ahead of the mix")
+    }
+
+    /// The source serving the lossless copy may hold the mix too: a look for the mix asks it.
+    @MainActor
+    func testAnAtmosOnlyLookAsksTheSourceServingTheLosslessCopy() async throws {
+        let serving = FakeSource("serving", after: 0, format: StreamFormat(codec: "eac3-joc"), kind: .addon)
+        let (resolver, registry) = resolver([serving])
+        seed(registry, [serving])
+        let found = try await resolver.upgradeFor(raceTarget(), playing: StreamFormat(codec: "flac"), servedBy: "serving", atmosOnly: true, request: .playback(.lossless))
+        XCTAssertEqual(found?.format.isDolbyAtmos, true)
+    }
+
+    /// Sources that all answered, none with the mix: that is the verdict — nil, which the caller
+    /// keeps for the rest of the session.
+    @MainActor
+    func testAnAtmosOnlyLookAnswersNilWhenEverySourceAnsweredWithoutTheMix() async throws {
+        let flac = FakeSource("flac-addon", after: 0, format: StreamFormat(codec: "flac"), kind: .addon)
+        let (resolver, registry) = resolver([flac])
+        seed(registry, [flac])
+        let found = try await resolver.upgradeFor(raceTarget(), playing: StreamFormat(codec: "flac"), atmosOnly: true, request: .playback(.lossless))
+        XCTAssertNil(found)
+    }
+
+    /// A search in which a source failed (offline, a dead server) is not a verdict that no
+    /// immersive copy exists: it throws, so the question stays open for a later start.
+    @MainActor
+    func testAnAtmosOnlyLookThrowsWhenASourceFailsRatherThanAnswering() async throws {
+        let offline = FakeSource("offline-addon", after: 0, format: StreamFormat(codec: "eac3-joc"), kind: .addon)
+        offline.searchError = URLError(.notConnectedToInternet)
+        let (resolver, registry) = resolver([offline])
+        seed(registry, [offline])
+        do {
+            _ = try await resolver.upgradeFor(raceTarget(), playing: StreamFormat(codec: "flac"), atmosOnly: true, request: .playback(.lossless))
+            XCTFail("a source that failed is not an answer; the look throws")
+        } catch let error as URLError {
+            XCTAssertEqual(error.code, .notConnectedToInternet)
+        }
+    }
+
+    /// One source answered without the mix and one failed: the failed one may have been holding
+    /// it, so that is not a verdict either.
+    @MainActor
+    func testAnAtmosOnlyLookWithOneFailedSourceIsNotAVerdictEither() async throws {
+        let flac = FakeSource("flac-addon", after: 0, format: StreamFormat(codec: "flac"), kind: .addon)
+        let down = FakeSource("down-addon", after: 0, format: nil, kind: .addon)
+        down.searchError = URLError(.timedOut)
+        let (resolver, registry) = resolver([flac, down])
+        seed(registry, [flac, down])
+        do {
+            _ = try await resolver.upgradeFor(raceTarget(), playing: StreamFormat(codec: "flac"), atmosOnly: true, request: .playback(.lossless))
+            XCTFail("a look one of its sources failed to answer is not a verdict")
+        } catch is URLError { }
+    }
+
+    /// The mix was found but its server answered it with a 502: a dead server, so the look throws
+    /// rather than settling that the song has no immersive mix.
+    @MainActor
+    func testAnAtmosOnlyLookWhoseMixWontPlayIsNotAVerdict() async throws {
+        let mix = FakeSource("mix-addon", after: 0, format: StreamFormat(codec: "eac3-joc"), kind: .addon)
+        media.register(host: "mix-addon") { _ in .status(502) }
+        let (resolver, registry) = resolver([mix])
+        seed(registry, [mix])
+        do {
+            _ = try await resolver.upgradeFor(raceTarget(), playing: StreamFormat(codec: "flac"), atmosOnly: true, request: .playback(.lossless))
+            XCTFail("a mix whose server sent nothing is not a verdict that none exists")
+        } catch is URLError { }
+    }
+
     @MainActor
     func testCanSubstituteForYouTubeOnlyWhenSomethingOutranksIt() {
         let addon = FakeSource("addon", after: 0, format: nil, kind: .addon)
@@ -735,6 +843,12 @@ final class FakeSource: MusicSource, @unchecked Sendable {
     private var _asked = false
     private var _cancelled = false
     private var _streamed: [String] = []
+    private var _searchError: Error?
+    /// Thrown by `search`, standing in for a source that is offline or whose server errors.
+    var searchError: Error? {
+        get { lock.withLock { _searchError } }
+        set { lock.withLock { _searchError = newValue } }
+    }
 
     init(_ name: String, after milliseconds: UInt64, format: StreamFormat?, kind: SourceKind = .jioSaavn,
          candidates: [Song]? = nil, formats: [String: StreamFormat] = [:], config: SourceConfig? = nil) {
@@ -755,7 +869,7 @@ final class FakeSource: MusicSource, @unchecked Sendable {
     func health() async -> SourceHealth { .ok() }
 
     func search(_ query: String, limit: Int, waitForAll: Bool, tier: StreamRequest.Tier?) async throws -> [Song] {
-        lock.withLock { _asked = true }
+        if let searchError = lock.withLock({ _asked = true; return _searchError }) { throw searchError }
         do {
             try await Task.sleep(nanoseconds: delay * 1_000_000)
         } catch {
@@ -779,9 +893,11 @@ final class FakeSource: MusicSource, @unchecked Sendable {
 struct FakeYouTubeResolver: StreamResolving {
     let delay: UInt64
     var fails = false
+    var block: YouTubeNetworkError?
 
     func resolveStream(for song: Song, request: StreamRequest) async throws -> ResolvedStream {
         try await Task.sleep(nanoseconds: delay * 1_000_000)
+        if let block { throw block }
         if fails { throw URLError(.resourceUnavailable) }
         return ResolvedStream(url: URL(string: "https://rr1.googlevideo.com/videoplayback?id=\(song.videoId)")!, origin: .youtube,
                               mimeType: "audio/mp4", format: StreamFormat(codec: "aac", kbps: 128))

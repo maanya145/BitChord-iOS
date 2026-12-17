@@ -182,6 +182,10 @@ final class CurrentTrackLyricsTests: XCTestCase {
         XCTAssertNotEqual(base, CurrentTrackLyrics.key(song: song, playerDuration: 0, settings: settings))
         settings.syncedLyrics = true
         settings.lyricsSourceOrder = settings.lyricsSourceOrder.reversed()
-        XCTAssertEqual(base, CurrentTrackLyrics.key(song: song, playerDuration: 0, settings: settings), "the order isn't in Android's key")
+        XCTAssertNotEqual(base, CurrentTrackLyrics.key(song: song, playerDuration: 0, settings: settings), "a new order picks a new answer")
+        settings.lyricsSourceOrder = settings.lyricsSourceOrder.reversed()
+        XCTAssertEqual(base, CurrentTrackLyrics.key(song: song, playerDuration: 0, settings: settings))
+        settings.prioritizeSyllableSync.toggle()
+        XCTAssertNotEqual(base, CurrentTrackLyrics.key(song: song, playerDuration: 0, settings: settings), "so does the syllable preference")
     }
 }

@@ -245,7 +245,40 @@ private struct RecentTrackRow: View {
     let onOpen: (ShelfItem) -> Void
     var onMenu: ((ShelfItem) -> Void)?
 
+    /// Set when the hold opened the sheet: the fill clears and the release isn't a tap. A new touch
+    /// clears it, and so does the button when it skips (Search's `holdWithoutTap`).
+    @State private var held = false
+
     var body: some View {
+        // A button, so the row lights under the finger and clears on a scroll, as Search's rows
+        // do. The More button sits over the row rather than in its label, a button of its own.
+        Button {
+            if held { held = false } else { onOpen(item) }
+        } label: {
+            row.contentShape(Rectangle())
+        }
+        .buttonStyle(SwipeableRowButtonStyle(swiping: held))
+        .simultaneousGesture(
+            LongPressGesture(minimumDuration: 0.4)
+                .onChanged { _ in held = false }
+                .onEnded { _ in
+                    held = true
+                    onMenu?(item)
+                }
+        )
+        .overlay(alignment: .trailing) { if onMenu != nil { moreButton } }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { onOpen(item) }
+        .accessibilityActions {
+            if let onMenu, item.hasCardMenu {
+                Button(L10n.more) { onMenu(item) }
+            }
+        }
+        .accessibilityIdentifier("recentTrack")
+    }
+
+    private var row: some View {
         HStack(spacing: 12) {
             CroppedArtwork(raw: item.thumbnailUrl, pixels: ArtworkSize.row, width: 48, cornerRadius: 7)
             VStack(alignment: .leading, spacing: 0) {
@@ -259,51 +292,110 @@ private struct RecentTrackRow: View {
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if let onMenu {
-                Button {
-                    onMenu(item)
-                } label: {
-                    Image(systemName: AppSymbol.more)
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 36, height: 36)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L10n.more)
+            if onMenu != nil {
+                moreButton.hidden().accessibilityHidden(true)
             }
         }
         .padding(.vertical, 4)
-        .contentShape(Rectangle())
-        .onTapGesture { onOpen(item) }
-        .onLongPressGesture(minimumDuration: 0.4) { onMenu?(item) }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { onOpen(item) }
-        .accessibilityActions {
-            if let onMenu, item.hasCardMenu {
-                Button(L10n.more) { onMenu(item) }
-            }
+    }
+
+    private var moreButton: some View {
+        Button {
+            onMenu?(item)
+        } label: {
+            Image(systemName: AppSymbol.more)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 36, height: 36)
+                .contentShape(Circle())
         }
-        .accessibilityIdentifier("recentTrack")
+        .buttonStyle(.plain)
+        .accessibilityLabel(L10n.more)
     }
 }
 
 extension View {
     /// Tap opens a card; holding it (Android's `combinedClickable` long click) opens its menu.
     func cardGestures(item: ShelfItem, onOpen: @escaping (ShelfItem) -> Void, onMenu: ((ShelfItem) -> Void)?) -> some View {
-        self
-            .contentShape(Rectangle())
-            .onTapGesture { onOpen(item) }
-            .onLongPressGesture(minimumDuration: 0.4) { onMenu?(item) }
-            .accessibilityAction { onOpen(item) }
-            .accessibilityActions {
-                // Only where holding the card opens something: not on a mood page's cards, and
-                // not on an artist (MainActivity's onBrowseLongPress skips artists).
-                if let onMenu, item.hasCardMenu {
-                    Button(L10n.more) { onMenu(item) }
-                }
+        modifier(CardGestures(item: item, onOpen: onOpen, onMenu: onMenu))
+    }
+}
+
+/// A card's tap and hold. A tap shows nothing; a hold that opens a menu grows the card
+/// (`CardHold`) until the sheet opens, then it settles back.
+private struct CardGestures: ViewModifier {
+    let item: ShelfItem
+    let onOpen: (ShelfItem) -> Void
+    let onMenu: ((ShelfItem) -> Void)?
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pressedAt: Date?
+    /// When the press ended; the card holds the size it had then until it settles.
+    @State private var releasedAt: Date?
+
+    func body(content: Content) -> some View {
+        // The timeline only runs while the card grows; a resting card draws once.
+        TimelineView(.animation(paused: pressedAt == nil || releasedAt != nil || reduceMotion)) { context in
+            content.scaleEffect(scale(at: context.date))
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { onOpen(item) }
+        // The hold the card already had: pressing adds no gesture, so a scroll starts as before
+        // and ends the press.
+        .onLongPressGesture(minimumDuration: 0.4) {
+            release()
+            onMenu?(item)
+        } onPressingChanged: { pressing in
+            guard onMenu != nil, item.hasCardMenu else { return }
+            if pressing {
+                pressedAt = .now
+                releasedAt = nil
+            } else {
+                release()
             }
+        }
+        .accessibilityAction { onOpen(item) }
+        .accessibilityActions {
+            // Only where holding the card opens something: not on a mood page's cards, and
+            // not on an artist (MainActivity's onBrowseLongPress skips artists).
+            if let onMenu, item.hasCardMenu {
+                Button(L10n.more) { onMenu(item) }
+            }
+        }
+    }
+
+    private func scale(at date: Date) -> CGFloat {
+        guard let pressedAt else { return 1 }
+        return CardHold.scale(after: (releasedAt ?? date).timeIntervalSince(pressedAt), reduceMotion: reduceMotion)
+    }
+
+    private func release() {
+        guard pressedAt != nil, releasedAt == nil else { return }
+        releasedAt = .now
+        // Settle on the next turn of the main loop: presenting the sheet holds it for a moment
+        // (about 0.3 s on the iPad simulator), and a settle started now would be over, a jump,
+        // by the time the card drew again.
+        Task {
+            withAnimation(.easeOut(duration: CardHold.settle)) { pressedAt = nil }
+        }
+    }
+}
+
+/// How much a held card has grown. iOS lifts a card only for its own menu and Home keeps its sheet,
+/// so this follows the Library tile's lift as measured on the iPad (150 to 162 pt): nothing for the
+/// first 0.1 s, so a tap or the start of a scroll shows nothing, then +3% at 0.2 s, +6% at 0.33 s,
+/// +8% at 0.54 s. The sheet opens at 0.4 s and the card settles back over `settle`. Reduce Motion
+/// keeps the card still.
+enum CardHold {
+    static let delay: TimeInterval = 0.1
+    static let rise: TimeInterval = 0.44
+    static let settle: TimeInterval = 0.2
+    static let growth: CGFloat = 0.08
+
+    static func scale(after elapsed: TimeInterval, reduceMotion: Bool) -> CGFloat {
+        guard !reduceMotion else { return 1 }
+        let x = CGFloat(min(max((elapsed - delay) / rise, 0), 1))
+        return 1 + growth * (1 - (1 - x) * (1 - x))
     }
 }
 

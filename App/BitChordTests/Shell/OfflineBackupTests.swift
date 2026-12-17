@@ -1,6 +1,7 @@
 import AudioCache
 import BitChordCore
 import Playback
+import Sources
 import XCTest
 @testable import BitChord
 
@@ -29,7 +30,7 @@ final class OfflineBackupTests: XCTestCase {
                               range: 0..<100_000)
         await fill(cache, .youtube(videoId: "neverNoted1"))
 
-        let listed = await backup.songs().map(\.videoId)
+        let listed = await backup.songs(kindOfConfig: { _ in nil }).map(\.videoId)
         XCTAssertEqual(listed, ["newWhole001", "readAhead01", "oldWhole001"],
                        "whole copies of any rendition, newest first; a partial track and one nobody named are left out")
     }
@@ -45,7 +46,7 @@ final class OfflineBackupTests: XCTestCase {
         backup.note([song("dlEntryOnly")])
         await fill(cache, .youtube(videoId: "dlEntryOnly", rendition: "download"))
 
-        let listed = await backup.songs().map(\.videoId)
+        let listed = await backup.songs(kindOfConfig: { _ in nil }).map(\.videoId)
         XCTAssertEqual(listed, ["streamed001"])
     }
 
@@ -60,7 +61,7 @@ final class OfflineBackupTests: XCTestCase {
         await fill(cache, .youtube(videoId: "pinnedOwn01"))
         await fill(cache, .substitute(videoId: "freeSubst01", atmosAllowed: true))
 
-        let listed = await backup.songs().map(\.videoId)
+        let listed = await backup.songs(kindOfConfig: { _ in nil }).map(\.videoId)
         XCTAssertEqual(listed, ["pinnedOwn01", "freeSubst01"])
     }
 
@@ -77,10 +78,10 @@ final class OfflineBackupTests: XCTestCase {
         await fill(cache, AudioCacheKey(trackID: "freeHifi001", rendition: "hifi-2"))
         await fill(cache, .youtube(videoId: "ownCopy0001"))
 
-        let withAtmos = await backup.songs().map(\.videoId)
+        let withAtmos = await backup.songs(kindOfConfig: { _ in nil }).map(\.videoId)
         XCTAssertEqual(withAtmos, ["freeHifi001", "ownCopy0001"], "the pinned row's upgrade copy isn't offered")
         atmos = false
-        let withoutAtmos = await backup.songs().map(\.videoId)
+        let withoutAtmos = await backup.songs(kindOfConfig: { _ in nil }).map(\.videoId)
         XCTAssertEqual(withoutAtmos, ["ownCopy0001"], "with Atmos off, no upgrade copy is")
     }
 
@@ -100,7 +101,7 @@ final class OfflineBackupTests: XCTestCase {
         backup.note([video], at: now)
         for id in ["twinVideo01", "twinAudio01", "otherSong01"] { await fill(cache, .youtube(videoId: id)) }
 
-        let listed = await backup.songs().map(\.videoId)
+        let listed = await backup.songs(kindOfConfig: { _ in nil }).map(\.videoId)
         XCTAssertEqual(listed, ["twinAudio01", "otherSong01"])
     }
 
@@ -120,7 +121,7 @@ final class OfflineBackupTests: XCTestCase {
         backup.note([video], at: now)
         for id in ["savedVideo1", "otherSong02"] { await fill(cache, .youtube(videoId: id)) }
 
-        let listed = await backup.songs().map(\.videoId)
+        let listed = await backup.songs(kindOfConfig: { _ in nil }).map(\.videoId)
         XCTAssertEqual(listed, ["otherSong02"])
     }
 
@@ -143,7 +144,7 @@ final class OfflineBackupTests: XCTestCase {
         backup.note([audio], at: now)
         for id in ["sameAlbum01", "sameLive001", "pairVideo01", "pairAudio01"] { await fill(cache, .youtube(videoId: id)) }
 
-        let listed = await backup.songs().map(\.videoId)
+        let listed = await backup.songs(kindOfConfig: { _ in nil }).map(\.videoId)
         XCTAssertEqual(listed, ["pairAudio01", "sameAlbum01", "sameLive001"])
     }
 
@@ -205,7 +206,7 @@ final class OfflineBackupTests: XCTestCase {
         await fill(cache, .youtube(videoId: "relaunch001"))
 
         let relaunched = OfflineBackup(cache: cache, file: file)
-        let listed = await relaunched.songs()
+        let listed = await relaunched.songs(kindOfConfig: { _ in nil })
         XCTAssertEqual(listed.map(\.title), ["Title relaunch001"], "titles come back with the tracks")
     }
 
@@ -218,7 +219,7 @@ final class OfflineBackupTests: XCTestCase {
         await fill(cache, .youtube(videoId: "playedLast1"))
         await fill(cache, .youtube(videoId: "otherTrack1"))
 
-        let listed = await backup.songs().map(\.videoId)
+        let listed = await backup.songs(kindOfConfig: { _ in nil }).map(\.videoId)
         XCTAssertEqual(listed, ["playedLast1", "otherTrack1"])
     }
 
@@ -318,5 +319,94 @@ final class OfflineBackupTests: XCTestCase {
         XCTAssertEqual(PlaybackSourceFactory.cachedCopy(among: [fetchedWithAtmos, rendition(free)], videoId: "v", pinned: false, wantsLossless: true,
                                                         atmosAllowed: false, offline: true),
                        free)
+    }
+
+    // MARK: The rows' second line
+
+    /// Whose whole copy it was: YouTube Music for YouTube's own (plain, a revert to it, or an itag
+    /// pinned before resolving), the source's own name for a track played straight from that
+    /// source, and Addon for a substitute,
+    /// a quality upgrade (of a YouTube row or of a source track), or a source this install no
+    /// longer knows.
+    func testTheSecondLineNamesWhoseCopyItWas() {
+        let jio: @MainActor (String) -> SourceKind? = { $0 == "cfgJio000001" ? .jioSaavn : nil }
+        XCTAssertEqual(OfflineBackup.sourceLabel(for: .youtube(videoId: "ytVideo001"), kindOfConfig: jio), SourceKind.youtube.label)
+        XCTAssertEqual(OfflineBackup.sourceLabel(for: .youtube(videoId: "ytVideo001", rendition: "original"), kindOfConfig: jio), SourceKind.youtube.label)
+        XCTAssertEqual(OfflineBackup.sourceLabel(for: .youtube(videoId: "ytVideo001", rendition: "251"), kindOfConfig: jio),
+                       SourceKind.youtube.label, "an itag pinned before resolving is YouTube's own copy, as AudioCacheKey.youtube documents")
+        XCTAssertEqual(OfflineBackup.sourceLabel(for: .youtube(videoId: "ytVideo001", rendition: "watch"), kindOfConfig: jio),
+                       SourceKind.addon.label, "an unrecognised rendition stays an addon")
+        XCTAssertEqual(OfflineBackup.sourceLabel(for: .youtube(videoId: "ytVideo001", rendition: "٢٥١"), kindOfConfig: jio),
+                       SourceKind.addon.label, "Arabic-Indic digits are not an itag")
+        XCTAssertEqual(OfflineBackup.sourceLabel(for: AudioCacheKey.source("cfgJio000001", track: "saavn001"), kindOfConfig: jio), SourceKind.jioSaavn.label)
+        XCTAssertEqual(OfflineBackup.sourceLabel(for: AudioCacheKey.source("cfgJio000001", track: "saavn001", rendition: "251"), kindOfConfig: jio),
+                       SourceKind.jioSaavn.label, "a source takes precedence over the YouTube numeric rendition rule")
+        XCTAssertEqual(OfflineBackup.sourceLabel(for: AudioCacheKey.source("somewhereElse", track: "saavn002"), kindOfConfig: jio),
+                       SourceKind.addon.label, "a source this install doesn't know is an addon")
+        XCTAssertEqual(OfflineBackup.sourceLabel(for: .substitute(videoId: "ytVideo001", atmosAllowed: true), kindOfConfig: jio), SourceKind.addon.label)
+        XCTAssertEqual(OfflineBackup.sourceLabel(for: .youtube(videoId: "ytVideo001", rendition: "hifi"), kindOfConfig: jio),
+                       SourceKind.addon.label, "a quality upgrade")
+        XCTAssertEqual(OfflineBackup.sourceLabel(for: AudioCacheKey.source("cfgJio000001", track: "saavn001", rendition: "hifi"), kindOfConfig: jio),
+                       SourceKind.addon.label, "an upgrade of a source track is still the upgrade's copy")
+    }
+
+    /// The rows carry the second line off the page's listing, joined to the artist by the row
+    /// view. Sizes are the Downloads page's decimal figures, so 5_200_000 bytes reads "5.2 MB".
+    func testTheRowsComeBackWithTheirSecondLine() async throws {
+        let cache = try makeTestCache(in: makeTemporaryDirectory(self))
+        let backup = OfflineBackup(cache: cache, file: nil)
+        backup.isPinned = { _ in false }
+        let jioId = SourceRegistry.trackKey(configId: "cfgJio000001", trackId: "saavn001")
+        backup.note([Song(videoId: "ytWholeLine1", title: "Whole YouTube", artist: "YT")], at: Date().addingTimeInterval(-20))
+        backup.note([Song(videoId: jioId, title: "Whole Jio", artist: "JIO")], at: Date().addingTimeInterval(-10))
+        backup.note([Song(videoId: "subWhole001", title: "Whole substitute", artist: "ALT")], at: Date())
+        await fill(cache, .youtube(videoId: "ytWholeLine1"), bytes: 5_200_000)
+        await fill(cache, AudioCacheKey.source("cfgJio000001", track: "saavn001"), bytes: 2_600_000)
+        await fill(cache, .substitute(videoId: "subWhole001", atmosAllowed: true), bytes: 3_100_000)
+
+        let listed = await backup.songs(kindOfConfig: { $0 == "cfgJio000001" ? .jioSaavn : nil })
+        XCTAssertEqual(listed.map(\.videoId), ["subWhole001", jioId, "ytWholeLine1"], "newest first, as before")
+        XCTAssertEqual(listed.first { $0.videoId == "ytWholeLine1" }?.downloadFormat, "YouTube Music · 5.2 MB")
+        XCTAssertEqual(listed.first { $0.videoId == jioId }?.downloadFormat, "JioSaavn · 2.6 MB")
+        XCTAssertEqual(listed.first { $0.videoId == "subWhole001" }?.downloadFormat, "Addon · 3.1 MB")
+    }
+
+    /// Two whole copies of one track: the bytes are summed, and the larger copy names the row —
+    /// here the substitute, so the plain YouTube copy doesn't lend it its name. Row order stays
+    /// by recency, not by size.
+    func testTwoWholeCopiesAreSummedAndTheLargerOneNamesTheRow() async throws {
+        let cache = try makeTestCache(in: makeTemporaryDirectory(self))
+        let backup = OfflineBackup(cache: cache, file: nil)
+        backup.isPinned = { _ in false }
+        backup.note([song("plainOnly01")], at: Date().addingTimeInterval(-20))
+        backup.note([song("twoCopies01")], at: Date())
+        await fill(cache, .youtube(videoId: "twoCopies01"), bytes: 2_600_000)
+        await fill(cache, .substitute(videoId: "twoCopies01", atmosAllowed: true), bytes: 5_200_000)
+        await fill(cache, .youtube(videoId: "plainOnly01"), bytes: 9_900_000)
+
+        let listed = await backup.songs(kindOfConfig: { _ in nil })
+        XCTAssertEqual(listed.map(\.videoId), ["twoCopies01", "plainOnly01"])
+        XCTAssertEqual(listed.first { $0.videoId == "twoCopies01" }?.downloadFormat, "Addon · 7.8 MB", "2.6 MB + 5.2 MB, named by the larger copy")
+        XCTAssertEqual(listed.first { $0.videoId == "plainOnly01" }?.downloadFormat, "YouTube Music · 9.9 MB")
+    }
+
+    /// An incomplete copy changes nothing: not the summed size, not the label (even when the
+    /// partial copy is nominally the larger one), and not the row order.
+    func testAnIncompleteCopyDoesNotChangeTheSecondLineOrTheOrder() async throws {
+        let cache = try makeTestCache(in: makeTemporaryDirectory(self))
+        let backup = OfflineBackup(cache: cache, file: nil)
+        backup.isPinned = { _ in false }
+        backup.note([song("otherCopy01")], at: Date().addingTimeInterval(-20))
+        backup.note([song("mixedCopy01")], at: Date())
+        await fill(cache, .youtube(videoId: "mixedCopy01"), bytes: 2_600_000)
+        await cache.warmRange(AudioCacheKey(trackID: "mixedCopy01", rendition: "hifi"),
+                              source: InMemoryAudioSource(data: Data(repeating: 7, count: 9_900_000), mimeType: "audio/mp4"),
+                              range: 0..<100_000)
+        await fill(cache, .youtube(videoId: "otherCopy01"), bytes: 5_200_000)
+
+        let listed = await backup.songs(kindOfConfig: { _ in nil })
+        XCTAssertEqual(listed.map(\.videoId), ["mixedCopy01", "otherCopy01"])
+        XCTAssertEqual(listed.first { $0.videoId == "mixedCopy01" }?.downloadFormat, "YouTube Music · 2.6 MB")
+        XCTAssertEqual(listed.first { $0.videoId == "otherCopy01" }?.downloadFormat, "YouTube Music · 5.2 MB")
     }
 }

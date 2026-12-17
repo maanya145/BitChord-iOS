@@ -42,9 +42,10 @@ struct SearchScreen: View {
                     content
                         .padding(.bottom, 16)
                 }
-                // Android keeps the keyboard up while the list under it changes (recent searches
-                // give way to completions as you type); it never drops on a scroll or a content
-                // swap, so neither does this.
+                // Scrolling the suggestions or results puts the keyboard away, the standard iOS
+                // behaviour. The field keeps the query, so tapping it brings the keyboard back.
+                .scrollDismissesKeyboard(.immediately)
+                // A new query starts at the top; that reset itself leaves the keyboard alone.
                 .onChange(of: search.scrollResetTrigger) { _, _ in proxy.scrollTo(Self.topAnchor, anchor: .top) }
             }
         }

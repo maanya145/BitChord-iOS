@@ -26,13 +26,12 @@ final class PlaylistsVerifyTests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 30), "no song row 30 s after searching")
         capture(app, "2-results")
 
+        // Holding the row opens the system context menu; its rows are matched by their English
+        // label, so this drive runs in English.
         row.press(forDuration: 0.8)
-        let actions = app.descendants(matching: .any).matching(identifier: "sheet.songActions").firstMatch
-        XCTAssertTrue(actions.waitForExistence(timeout: 10), "the song menu did not open")
+        let addToPlaylist = app.buttons["Add to playlist"].firstMatch
+        XCTAssertTrue(addToPlaylist.waitForExistence(timeout: 10), "the song's context menu has no Add to playlist row")
         capture(app, "3-song-menu")
-
-        let addToPlaylist = app.descendants(matching: .any).matching(identifier: "songActions.addToPlaylist").firstMatch
-        XCTAssertTrue(addToPlaylist.waitForExistence(timeout: 10), "no Add to playlist row")
         addToPlaylist.tap()
 
         let picker = app.descendants(matching: .any).matching(identifier: "sheet.playlistPicker").firstMatch

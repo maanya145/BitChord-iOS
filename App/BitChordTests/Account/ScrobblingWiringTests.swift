@@ -3,34 +3,46 @@ import Integrations
 import XCTest
 @testable import BitChord
 
-/// PORTING §2.9 "Scrobbling": the Last.fm password login, and what a played track sends to
+/// PORTING §2.9 "Scrobbling": the Last.fm web sign-in, and what a played track sends to
 /// Last.fm and ListenBrainz.
 @MainActor
 final class ScrobblingWiringTests: XCTestCase {
     /// The sign-in the Account screen runs (`AccountScrobbling.liveLastfmSignIn`), against a server
-    /// standing in for Last.fm at the endpoint Settings names: a signed mobile-session request,
-    /// and the session it answers with.
-    func testThePasswordLoginSendsASignedMobileSessionRequestAndReturnsTheSession() async throws {
-        let server = try LoopbackHTTPServer { _ in .json(#"{"session":{"name":"maya","key":"sk-live","subscriber":0}}"#) }
+    /// standing in for Last.fm at the endpoint Settings names: a signed token request, the approval
+    /// page opened with that token, and the session it is traded for.
+    func testTheWebSignInRequestsATokenThenTradesItForTheSession() async throws {
+        let server = try LoopbackHTTPServer { request in
+            request.form["method"] == "auth.getToken"
+                ? .json(#"{"token":"tok-1"}"#)
+                : .json(#"{"session":{"name":"maya","key":"sk-live","subscriber":0}}"#)
+        }
         try await server.start(for: self)
         let settings = makeTestSettings()
         settings.lastfmApiKey = "api-key"
         settings.lastfmSecret = "api-secret"
         settings.lastfmEndpoint = server.baseURL.appending(path: "2.0/").absoluteString
+        let page = RecordingLastfmPage()
+        let finished = AccountTally()
+        let signIn = AccountScrobbling.liveLastfmSignIn(settings: settings, finish: { finished.next() }, page: page)
 
-        let session = try await AccountScrobbling.liveLastfmSignIn(settings: settings)("maya", "hunter2")
+        signIn.signIn()
 
-        XCTAssertEqual(session, LastFMSessionInfo(username: "maya", sessionKey: "sk-live"))
-        let request = try XCTUnwrap(server.requests.first)
-        XCTAssertEqual(request.method, "POST")
-        var fields = request.form
-        XCTAssertEqual(fields["method"], "auth.getMobileSession")
-        XCTAssertEqual(fields["username"], "maya")
-        XCTAssertEqual(fields["password"], "hunter2")
-        XCTAssertEqual(fields["api_key"], "api-key")
-        let signature = fields.removeValue(forKey: "api_sig")
-        fields.removeValue(forKey: "format")
-        XCTAssertEqual(signature, LastFMSignature.signature(params: fields, secret: "api-secret"), "signed over every field, with the secret")
+        await waitUntil("the token is traded for a session") { settings.lastfmSessionKey == "sk-live" }
+        XCTAssertEqual(settings.lastfmUsername, "maya")
+        XCTAssertTrue(settings.lastfmEnabled, "a signed-in Last.fm is switched on")
+        XCTAssertEqual(page.openedTokens, ["tok-1"], "the approval page is opened with the token")
+        XCTAssertTrue(page.closed, "the page is closed once the session arrives")
+        XCTAssertEqual(finished.count, 1, "the alert is closed")
+        XCTAssertEqual(server.requests.map { $0.form["method"] }, ["auth.getToken", "auth.getSession"])
+        for request in server.requests {
+            var fields = request.form
+            XCTAssertEqual(fields["api_key"], "api-key")
+            let signature = fields.removeValue(forKey: "api_sig")
+            fields.removeValue(forKey: "format")
+            XCTAssertEqual(signature, LastFMSignature.signature(params: fields, secret: "api-secret"),
+                           "signed over every field, with the secret")
+        }
+        XCTAssertEqual(server.requests.last?.form["token"], "tok-1")
     }
 
     /// A play, through the observer the app registers for it: Last.fm hears "now playing" at the
@@ -49,7 +61,7 @@ final class ScrobblingWiringTests: XCTestCase {
         // A six-second track, scrobbled after a tenth of it.
         settings.scrobbleMinDuration = 1
         settings.scrobbleDelayPercent = 0.1
-        harness.player.addObserver(ScrobblingObserver(settings: settings, session: http.session))
+        harness.player.addObserver(ScrobblingObserver(settings: settings, session: http.session, queue: ScrobbleQueue(fileURL: makeTemporaryDirectory(self).appending(path: "queue.json"))))
         let song = try harness.song("scrobble001", seconds: 6)
 
         harness.player.play([song], startAt: 0)
@@ -76,7 +88,7 @@ final class ScrobblingWiringTests: XCTestCase {
         let settings = harness.settings
         settings.listenBrainzEnabled = true
         settings.listenBrainzToken = "lb-token"
-        harness.player.addObserver(ScrobblingObserver(settings: settings, session: http.session))
+        harness.player.addObserver(ScrobblingObserver(settings: settings, session: http.session, queue: ScrobbleQueue(fileURL: makeTemporaryDirectory(self).appending(path: "queue.json"))))
         let first = try harness.song("brainz00001", seconds: 6)
         let second = try harness.song("brainz00002", seconds: 6)
 
@@ -101,7 +113,7 @@ final class ScrobblingWiringTests: XCTestCase {
         let settings = makeTestSettings()
         settings.listenBrainzEnabled = true
         settings.listenBrainzToken = "lb-token"
-        let observer = ScrobblingObserver(settings: settings, session: http.session)
+        let observer = ScrobblingObserver(settings: settings, session: http.session, queue: ScrobbleQueue(fileURL: makeTemporaryDirectory(self).appending(path: "queue.json")))
         let first = Song(videoId: "brainz00003", title: "Restored", artist: "A", durationText: "3:00")
         let second = Song(videoId: "brainz00004", title: "Next", artist: "B", durationText: "3:00")
 
@@ -119,9 +131,88 @@ final class ScrobblingWiringTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(startMs, pressedPlayMs, "started at the play, not 300 ms earlier at the restore")
     }
 
+    func testAFailedFinishedListenIsQueuedAndRetriedWhenConnectivityReturns() async throws {
+        let network = FakeNetworkStatusProvider(.offline)
+        let http = HTTPRecordingStub { _ in
+            network.status.isOnline ? .json(#"{"status":"ok"}"#) : .status(503)
+        }
+        let settings = makeTestSettings()
+        settings.listenBrainzEnabled = true
+        settings.listenBrainzToken = "fake-token"
+        let file = makeTemporaryDirectory(self).appending(path: "scrobbles.json")
+        let queue = ScrobbleQueue(fileURL: file)
+        let observer = ScrobblingObserver(settings: settings, session: http.session, network: network, queue: queue)
+        let first = Song(videoId: "offline", title: "Offline listen", artist: "Artist", durationText: "3:00")
+        let next = Song(videoId: "next", title: "Next", artist: "Artist")
+        observer.playback(didStart: first, durationMs: 180_000, isPlaying: true, previous: nil, previousListened: false, previousPositionMs: 0)
+        observer.playback(didStart: next, durationMs: 180_000, isPlaying: false, previous: first, previousListened: true, previousPositionMs: 180_000)
+        await waitUntil("the failed finished listen is on disk") {
+            (try? JSONDecoder().decode([PendingScrobble].self, from: Data(contentsOf: file)).count) == 1
+        }
+        network.send(.wifi)
+        await waitUntil("connectivity sends and removes the queued listen") {
+            (try? JSONDecoder().decode([PendingScrobble].self, from: Data(contentsOf: file)).isEmpty) == true
+        }
+        let finished = http.requests.filter { $0.json["listen_type"] as? String == "single" }
+        XCTAssertGreaterThanOrEqual(finished.count, 2)
+        let retry = try XCTUnwrap(finished.last)
+        let metadata = (retry.json["payload"] as? [[String: Any]])?.first?["track_metadata"] as? [String: Any]
+        XCTAssertEqual(metadata?["track_name"] as? String, "Offline listen")
+        withExtendedLifetime(observer) {}
+    }
+
+    func testLaunchRetriesBothServicesFromDiskWithoutPlayback() async throws {
+        let file = makeTemporaryDirectory(self).appending(path: "scrobbles.json")
+        let queue = ScrobbleQueue(fileURL: file)
+        for service in [PendingScrobble.Service.lastFM, .listenBrainz] {
+            await queue.enqueue(PendingScrobble(service: service, artist: "Artist", title: "Queued", timestamp: 1_700_000_000))
+        }
+        let settings = makeTestSettings()
+        settings.lastfmEnabled = true
+        settings.lastfmScrobbleEnabled = true
+        settings.lastfmApiKey = "fake-key"
+        settings.lastfmSecret = "fake-secret"
+        settings.lastfmSessionKey = "fake-session"
+        settings.listenBrainzEnabled = true
+        settings.listenBrainzToken = "fake-token"
+        let http = scrobblerStub()
+        let observer = ScrobblingObserver(settings: settings, session: http.session, queue: ScrobbleQueue(fileURL: file))
+        await waitUntil("launch drains the persisted queue") {
+            (try? JSONDecoder().decode([PendingScrobble].self, from: Data(contentsOf: file)).isEmpty) == true
+        }
+        XCTAssertEqual(http.requests.count, 2)
+        XCTAssertEqual(http.requests.first { $0.form["method"] == "track.scrobble" }?.form["timestamp[0]"], "1700000000")
+        withExtendedLifetime(observer) {}
+    }
+
+    func testChangingCredentialsClearsOnlyThatServicesQueuedListens() async throws {
+        let file = makeTemporaryDirectory(self).appending(path: "scrobbles.json")
+        let queue = ScrobbleQueue(fileURL: file)
+        for service in [PendingScrobble.Service.lastFM, .listenBrainz] {
+            await queue.enqueue(PendingScrobble(service: service, artist: "Artist", title: "Old account", timestamp: 1_700_000_000))
+        }
+        let settings = makeTestSettings()
+        settings.lastfmSessionKey = "old-session"
+        settings.listenBrainzToken = "old-token"
+        settings.lastfmEnabled = false
+        settings.listenBrainzEnabled = false
+        let http = scrobblerStub()
+        let observer = ScrobblingObserver(settings: settings, session: http.session, queue: queue)
+        settings.lastfmSessionKey = ""
+        await waitUntil("sign-out clears only Last.fm") {
+            (try? JSONDecoder().decode([PendingScrobble].self, from: Data(contentsOf: file)).map(\.service)) == [.listenBrainz]
+        }
+        settings.listenBrainzToken = "different-account-token"
+        await waitUntil("replacing the ListenBrainz token clears its old listens") {
+            (try? JSONDecoder().decode([PendingScrobble].self, from: Data(contentsOf: file)).isEmpty) == true
+        }
+        XCTAssertTrue(http.requests.isEmpty)
+        withExtendedLifetime(observer) {}
+    }
+
     private func scrobblerStub() -> HTTPRecordingStub {
         HTTPRecordingStub { request in
-            request.url.host == "api.listenbrainz.org" ? .json(#"{"status":"ok"}"#) : .json("{}")
+            request.url.host == "api.listenbrainz.org" ? .json(#"{"status":"ok"}"#) : .json(#"{"scrobbles":{"@attr":{"accepted":1,"ignored":0}}}"#)
         }
     }
 }

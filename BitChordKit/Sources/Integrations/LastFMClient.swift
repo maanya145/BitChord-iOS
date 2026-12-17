@@ -52,6 +52,17 @@ public struct LastFMConfiguration: Hashable, Sendable {
     /// Whether API calls can be signed: both the key and the secret are present.
     public var isConfigured: Bool { !apiKey.isEmpty && !secret.isEmpty }
 
+    /// The approval page for a token: Last.fm's, or Libre.fm's when the endpoint is Libre.fm's.
+    public func authorizationURL(for token: String) -> URL? {
+        let base = endpoint == Self.libreFmEndpoint ? "https://libre.fm/api/auth" : "https://www.last.fm/api/auth/"
+        var components = URLComponents(string: base)
+        components?.queryItems = [
+            URLQueryItem(name: "api_key", value: apiKey),
+            URLQueryItem(name: "token", value: token),
+        ]
+        return components?.url
+    }
+
     /// Normalises a user-supplied endpoint the way `LastFM.normalizeEndpoint`
     /// does: requires http/https with a host and no query/fragment, drops a
     /// bare `/` path in favour of `/2.0`, and guarantees a trailing slash.
@@ -114,6 +125,24 @@ public struct LastFMError: Error, Hashable, Sendable {
     public static var missingSession: LastFMError {
         LastFMError(code: 9, message: "Session key missing")
     }
+
+    /// `auth.getSession` while the token has not been approved on the page yet.
+    public static let tokenUnauthorizedCode = 14
+
+    /// A token past its hour, or the web sign-in's own time limit: start over with a new token.
+    public static let tokenExpiredCode = 15
+
+    /// Transient service/rate-limit/server errors that can succeed on retry later.
+    public var isRetryable: Bool {
+        switch code {
+        case 8, 11, 16, 29, 429:
+            return true
+        case 500 ... 599:
+            return true
+        default:
+            return false
+        }
+    }
 }
 
 private struct LastFMErrorBody: Decodable {
@@ -148,10 +177,10 @@ public struct LastFMSessionInfo: Hashable, Sendable {
 /// Last.fm / Libre.fm API client (ports `LastFM.kt`).
 ///
 /// Browser login is `requestToken()`, then the user approves
-/// `authorizationURL(for:)` in a browser, then `fetchSession(token:)`; the
-/// username/password path is `fetchMobileSession(username:password:)`.
-/// `updateNowPlaying` / `scrobble` require a session key and throw
-/// `LastFMError.missingSession` without one, mirroring `requireSessionKey()`.
+/// `authorizationURL(for:)` in a browser, then `awaitSession(token:)` polls
+/// `auth.getSession` until they have. `updateNowPlaying` / `scrobble` require a
+/// session key and throw `LastFMError.missingSession` without one, mirroring
+/// `requireSessionKey()`.
 public actor LastFMClient {
     public static let userAgent = "BitChord (https://github.com/kushagrasinghx/BitChord)"
 
@@ -187,15 +216,7 @@ public actor LastFMClient {
 
     /// The URL the user approves the token at (Last.fm or Libre.fm variant).
     public func authorizationURL(for token: String) -> URL? {
-        let base = configuration.endpoint == LastFMConfiguration.libreFmEndpoint
-            ? "https://libre.fm/api/auth"
-            : "https://www.last.fm/api/auth/"
-        var components = URLComponents(string: base)
-        components?.queryItems = [
-            URLQueryItem(name: "api_key", value: configuration.apiKey),
-            URLQueryItem(name: "token", value: token),
-        ]
-        return components?.url
+        configuration.authorizationURL(for: token)
     }
 
     /// `auth.getSession` — the second step of browser login.
@@ -205,14 +226,44 @@ public actor LastFMClient {
         return LastFMSessionInfo(username: auth.session.name, sessionKey: auth.session.key)
     }
 
-    /// `auth.getMobileSession` — username/password login.
-    public func fetchMobileSession(username: String, password: String) async throws -> LastFMSessionInfo {
-        guard configuration.isConfigured else { throw LastFMError.missingCredentials }
-        let auth: LastFMAuthentication = try await postAndDecode(
-            method: "auth.getMobileSession",
-            extra: ["username": username, "password": password]
-        )
-        return LastFMSessionInfo(username: auth.session.name, sessionKey: auth.session.key)
+    /// Waits for the person to approve `token` on the page `authorizationURL(for:)` opened, asking
+    /// `auth.getSession` every `pollGap` until it is approved, for up to `timeLimit` (ports
+    /// `LastFM.awaitSession`). Last.fm has no way to tell the app the page was approved, so it has
+    /// to be asked; until then `auth.getSession` answers error 14. Cancelling the task stops the
+    /// asking without counting as an answer.
+    public func awaitSession(
+        token: String,
+        pollGap: Duration = .seconds(2.5),
+        timeLimit: Duration = .seconds(600),
+        ask: (@Sendable (String) async throws -> LastFMSessionInfo)? = nil
+    ) async throws -> LastFMSessionInfo {
+        let ask = ask ?? { try await self.fetchSession(token: $0) }
+        let deadline = ContinuousClock.now + timeLimit
+        while true {
+            do {
+                return try await ask(token)
+            } catch {
+                if !Self.isAwaitingApproval(error) { throw error }
+            }
+            if ContinuousClock.now + pollGap > deadline {
+                throw LastFMError(code: LastFMError.tokenExpiredCode, message: "Sign-in timed out")
+            }
+            try await Task.sleep(for: pollGap)
+        }
+    }
+
+    /// Whether a `getSession` answer means "not approved yet" rather than an outcome (ports
+    /// `LastFM.isAwaitingApproval`): error 14, Last.fm's transient errors (8, 11, 16, HTTP 5xx) or
+    /// a network failure, which is exactly what switching between the page and the app causes.
+    public static func isAwaitingApproval(_ error: Error?) -> Bool {
+        guard let error else { return false }
+        guard let lastfm = error as? LastFMError else { return true }
+        switch lastfm.code {
+        case LastFMError.tokenUnauthorizedCode, 8, 11, 16, 500 ... 599:
+            return true
+        default:
+            return false
+        }
     }
 
     // MARK: - Scrobbling
@@ -241,13 +292,55 @@ public actor LastFMClient {
         trackNumber: Int? = nil,
         durationSeconds: Int? = nil
     ) async throws {
+        _ = try await scrobbleResponse(
+            artist: artist, track: track, timestamp: timestamp, album: album,
+            trackNumber: trackNumber, durationSeconds: durationSeconds
+        )
+    }
+
+    private func scrobbleResponse(
+        artist: String,
+        track: String,
+        timestamp: Int64,
+        album: String? = nil,
+        trackNumber: Int? = nil,
+        durationSeconds: Int? = nil
+    ) async throws -> String {
         guard configuration.isConfigured else { throw LastFMError.missingCredentials }
         guard configuration.sessionKey != nil else { throw LastFMError.missingSession }
         var extra = ["artist[0]": artist, "track[0]": track, "timestamp[0]": String(timestamp)]
         if let album { extra["album[0]"] = album }
         if let trackNumber { extra["trackNumber[0]"] = String(trackNumber) }
         if let durationSeconds { extra["duration[0]"] = String(durationSeconds) }
-        _ = try await postRaw(method: "track.scrobble", extra: extra)
+        return try await postRaw(method: "track.scrobble", extra: extra)
+    }
+
+    /// Attempts a scrobble and classifies offline/transient errors separately from permanent
+    /// credential or parameter rejections so failed scrobbles can be safely queued offline.
+    public func scrobbleOutcome(
+        artist: String,
+        track: String,
+        timestamp: Int64,
+        album: String? = nil,
+        trackNumber: Int? = nil,
+        durationSeconds: Int? = nil
+    ) async -> ScrobbleSubmissionOutcome {
+        do {
+            let data = try await scrobbleResponse(
+                artist: artist,
+                track: track,
+                timestamp: timestamp,
+                album: album,
+                trackNumber: trackNumber,
+                durationSeconds: durationSeconds
+            )
+            let receipt = try JSONDecoder().decode(ScrobbleReceipt.self, from: Data(data.utf8))
+            return receipt.scrobbles.attributes.accepted == 1 ? .sent : .rejectedPermanent
+        } catch let error as LastFMError {
+            return error.isRetryable ? .retryLater : .rejectedPermanent
+        } catch {
+            return .retryLater
+        }
     }
 
     // MARK: - Request building (public for tests)
@@ -328,4 +421,25 @@ public actor LastFMClient {
         }
         return text
     }
+}
+
+private struct ScrobbleReceipt: Decodable {
+    struct Scrobbles: Decodable {
+        struct Attributes: Decodable {
+            let accepted: Int
+            enum CodingKeys: String, CodingKey { case accepted }
+
+            init(from decoder: Decoder) throws {
+                let values = try decoder.container(keyedBy: CodingKeys.self)
+                if let count = try? values.decode(Int.self, forKey: .accepted) {
+                    accepted = count
+                } else {
+                    accepted = Int(try values.decode(String.self, forKey: .accepted)) ?? 0
+                }
+            }
+        }
+        let attributes: Attributes
+        enum CodingKeys: String, CodingKey { case attributes = "@attr" }
+    }
+    let scrobbles: Scrobbles
 }

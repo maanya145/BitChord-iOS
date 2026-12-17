@@ -99,6 +99,105 @@ final class LocalLibraryListingTests: XCTestCase {
 /// Deleting, pruning and the storage report.
 @MainActor
 final class DownloadLibraryStorageTests: XCTestCase {
+    func testATemporaryReadFailureKeepsTheLibraryAndMergesDownloadsOnRetry() throws {
+        let store = DownloadStore(root: try makeTemporaryDirectory())
+        try store.prepare()
+        let oldFile = store.tracksDirectory.appending(path: "old.mp3")
+        let newFile = store.tracksDirectory.appending(path: "new.mp3")
+        try Data([1]).write(to: oldFile)
+        try Data([2]).write(to: newFile)
+        let original = DownloadLibrary(store: store)
+        original.remember(asked: song("old"), fetched: song("old"), file: oldFile)
+        let target = DownloadTarget(id: "album", title: "Album")
+        original.rememberCollection(target, songs: [song("old")])
+        let libraryFile = store.records.url(for: "library.json")
+        let held = store.root.appending(path: "held.json")
+        let bytes = try Data(contentsOf: libraryFile)
+        try FileManager.default.moveItem(at: libraryFile, to: held)
+        // A directory at the file path produces a read error, independently of process privileges.
+        try FileManager.default.createDirectory(at: libraryFile, withIntermediateDirectories: false)
+        let sentinel = libraryFile.appending(path: "untouched")
+        try Data([9]).write(to: sentinel)
+
+        let library = DownloadLibrary(store: store)
+        library.remember(asked: song("new"), fetched: song("new"), file: newFile)
+        library.rememberCollection(target, songs: [song("new")])
+        XCTAssertEqual(library.songs().map(\.videoId), ["new"])
+        XCTAssertEqual(try Data(contentsOf: sentinel), Data([9]))
+        XCTAssertEqual(try Data(contentsOf: held), bytes)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: libraryFile.appendingPathExtension("corrupt").path))
+        XCTAssertEqual(library.delete(["new"]).deletedFiles, 0)
+
+        try FileManager.default.removeItem(at: libraryFile)
+        try FileManager.default.moveItem(at: held, to: libraryFile)
+        XCTAssertEqual(Set(library.songs().map(\.videoId)), ["old", "new"])
+        let reopened = DownloadLibrary(store: store)
+        XCTAssertEqual(Set(reopened.songs().map(\.videoId)), ["old", "new"])
+        XCTAssertEqual(reopened.collectionSongs("album").map(\.videoId), ["new", "old"])
+
+        // Invalid JSON, unlike a failed read, is quarantined and replaced on the next save.
+        let corrupt = Data("invalid JSON".utf8)
+        try corrupt.write(to: libraryFile)
+        let recovered = DownloadLibrary(store: store)
+        recovered.remember(asked: song("new"), fetched: song("new"), file: newFile)
+        XCTAssertEqual(try Data(contentsOf: libraryFile.appendingPathExtension("corrupt")), corrupt)
+        XCTAssertEqual(DownloadLibrary(store: store).songs().map(\.videoId), ["new"])
+    }
+
+    func testDeletingACollectionKeepsSharedAndIndividuallyRequestedTracksAfterRelaunch() async throws {
+        let harness = DownloadHarness(root: try makeTemporaryDirectory())
+        harness.serveYouTube(Data(repeating: 3, count: 500))
+        let tracks = [song("shared"), song("individual"), song("only")]
+        harness.manager.download(tracks, as: DownloadTarget(id: "album", title: "Album"))
+        await harness.manager.waitUntilIdle()
+        harness.manager.download([tracks[0]], as: DownloadTarget(id: "playlist", title: "Playlist", playlist: true))
+        harness.manager.download([tracks[1]])
+        // An alias in another collection protects the physical file too.
+        let sharedFile = try XCTUnwrap(harness.library.savedFileURL(for: "shared"))
+        harness.library.remember(asked: song("alias"), fetched: tracks[0], file: sharedFile)
+        harness.library.rememberCollection(DownloadTarget(id: "aliases", title: "Aliases"), songs: [song("alias")])
+        let library = DownloadLibrary(store: harness.library.store)
+
+        let deleted = try XCTUnwrap(library.deleteCollection("album"))
+        XCTAssertEqual(deleted.deletedFiles, 1)
+        XCTAssertNil(library.savedFileURL(for: "only"))
+        XCTAssertNotNil(library.savedFileURL(for: "shared"))
+        XCTAssertNotNil(library.savedFileURL(for: "individual"))
+        XCTAssertNil(library.collections["album"])
+        XCTAssertEqual(library.collectionSongs("playlist").map(\.videoId), ["shared"])
+        XCTAssertEqual(library.deleteCollection("playlist")?.deletedFiles, 0)
+        XCTAssertNotNil(library.savedFileURL(for: "shared"))
+        XCTAssertEqual(library.deleteCollection("aliases")?.deletedFiles, 1)
+        XCTAssertNotNil(library.savedFileURL(for: "individual"))
+    }
+
+    func testAbandonedSingleDownloadsDoNotKeepTracksWhenTheirAlbumIsDeleted() async throws {
+        let harness = DownloadHarness(root: try makeTemporaryDirectory())
+        // The default resolver fails every track.
+        harness.manager.download([song("failed"), song("retried")])
+        await harness.manager.waitUntilIdle()
+        harness.serveYouTube(Data(repeating: 4, count: 500))
+        harness.manager.retry("retried")
+        harness.manager.enqueue(song("cancelled"))
+        harness.manager.cancel("cancelled")
+        await harness.manager.waitUntilIdle()
+        let album = ["failed", "retried", "cancelled", "saved"].map { song($0) }
+        harness.manager.download(album, as: DownloadTarget(id: "album", title: "Album"))
+        await harness.manager.waitUntilIdle()
+        // A saved track asked for on its own keeps that claim when a later request for it is called off.
+        harness.manager.download([song("saved")])
+        harness.manager.enqueue(song("saved"))
+        harness.manager.cancel("saved")
+        await harness.manager.waitUntilIdle()
+
+        let library = DownloadLibrary(store: harness.library.store)
+        XCTAssertEqual(library.deleteCollection("album")?.deletedFiles, 2)
+        XCTAssertNil(library.savedFileURL(for: "failed"))
+        XCTAssertNil(library.savedFileURL(for: "cancelled"))
+        XCTAssertNotNil(library.savedFileURL(for: "retried"))
+        XCTAssertNotNil(library.savedFileURL(for: "saved"))
+    }
+
     private func saveTwo(_ harness: DownloadHarness) async {
         harness.serveYouTube(Data(repeating: 1, count: 4_000))
         harness.serveArtwork()

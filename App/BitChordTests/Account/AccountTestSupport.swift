@@ -149,3 +149,26 @@ func accountWait(timeout: TimeInterval = 3, until condition: () -> Bool) {
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
     }
 }
+
+/// A Last.fm approval page that records what was opened and closed instead of showing a sheet.
+@MainActor
+final class RecordingLastfmPage: LastfmApprovalPage {
+    private(set) var openedTokens: [String] = []
+    private(set) var closed = false
+
+    init() { super.init(urlForToken: { _ in nil }) }
+
+    override func open(token: String) { openedTokens.append(token) }
+    override func close() { closed = true }
+}
+
+/// A thread-safe count, for the sign-in closures that run off the main actor.
+final class AccountTally: @unchecked Sendable {
+    private let lock = NSLock()
+    private var tally = 0
+
+    var count: Int { lock.withLock { tally } }
+
+    @discardableResult
+    func next() -> Int { lock.withLock { tally += 1; return tally } }
+}

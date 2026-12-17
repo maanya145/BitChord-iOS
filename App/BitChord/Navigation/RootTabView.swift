@@ -148,19 +148,33 @@ struct TabStack: View {
     }
 }
 
-/// The queue notice and the mini player, stacked above the tab bar.
+/// The queue notice and the mini player, stacked above the tab bar. Faded out while a sheet is
+/// up: the root's sheets are see-through and narrower than the mini player on iPad, so it would
+/// show through and beside them. Its space stays, so the page behind does not move.
 private struct BottomAccessory: View {
     let tab: AppTab
     @Environment(PlayerController.self) private var player
+    @Environment(AppRouter.self) private var router
 
     var body: some View {
+        let covered = router.sheet != nil
+        stack
+            .opacity(covered ? 0 : 1)
+            .allowsHitTesting(!covered)
+            .accessibilityHidden(covered)
+            .animation(.easeInOut(duration: 0.2), value: covered)
+    }
+
+    private var stack: some View {
         VStack(spacing: 8) {
             if let notice = player.notice {
                 QueueNoticeView(notice: notice)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                     .task(id: notice.id) {
                         try? await Task.sleep(for: .seconds(2.5))
-                        guard player.notice?.id == notice.id else { return }
+                        // Every tab has this view: one off screen is cancelled, and must not clear the
+                        // notice the visible one has just put up.
+                        guard !Task.isCancelled, player.notice?.id == notice.id else { return }
                         withAnimation(.easeOut(duration: 0.25)) { player.notice = nil }
                     }
             }
@@ -205,6 +219,8 @@ struct RouteDestination: View {
             AccountScreen()
         case .discord:
             DiscordScreen()
+        case .spotify:
+            SpotifyLibraryScreen()
         case .listenTogether:
             ListenTogetherScreen()
         case .replay:
@@ -230,6 +246,9 @@ struct SheetDestination: View {
         case .playlistPicker(let songs):
             PlaylistPickerSheet(songs: songs)
                 .presentationDetents([.medium, .large])
+        case .songInfo(let song):
+            SongInfoSheet(song: song)
+                .presentationDetents([.medium, .large])
         case .downloadManager:
             DownloadManagerSheet()
                 .presentationDetents([.medium, .large])
@@ -253,6 +272,8 @@ struct SheetDestination: View {
                 .presentationDetents([.large])
         case .partyInvite:
             NavigationStack { ListenTogetherScreen() }
+        case .update(let update):
+            UpdateSheet(update: update)
         }
     }
 }

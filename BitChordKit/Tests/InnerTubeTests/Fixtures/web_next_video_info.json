@@ -1,0 +1,338 @@
+{
+ "contents": {
+  "twoColumnWatchNextResults": {
+   "results": {
+    "results": {
+     "contents": [
+      {
+       "videoPrimaryInfoRenderer": {
+        "viewCount": {
+         "videoViewCountRenderer": {
+          "viewCount": {
+           "simpleText": "888,398,127 views"
+          },
+          "shortViewCount": {
+           "simpleText": "888M views"
+          },
+          "originalViewCount": "0"
+         }
+        },
+        "dateText": {
+         "simpleText": "Apr 18, 2013"
+        },
+        "videoActions": {
+         "menuRenderer": {
+          "topLevelButtons": [
+           {
+            "segmentedLikeDislikeButtonViewModel": {
+             "likeButtonViewModel": {
+              "likeButtonViewModel": {
+               "toggleButtonViewModel": {
+                "toggleButtonViewModel": {
+                 "defaultButtonViewModel": {
+                  "buttonViewModel": {
+                   "iconName": "LIKE",
+                   "title": "5.4M",
+                   "accessibilityText": "like this video along with 5,480,590 other people"
+                  }
+                 }
+                }
+               }
+              }
+             }
+            }
+           }
+          ]
+         }
+        }
+       }
+      },
+      {
+       "videoSecondaryInfoRenderer": {
+        "attributedDescription": {
+         "content": "Official video for “Get Lucky” by Daft Punk feat. Pharrell Williams and Nile Rodgers\n\nHomework: https://daftpunk.lnk.to/Homework \nDiscovery: https://daftpunk.lnk.to/Discovery\nAlive 1997: https://daftpunk.lnk.to/Alive1997 \nDaft Club: https://daftpunk.lnk.to/DaftClub \nHuman After All: https://daftpunk.lnk.to/HumanAfterAll \nHuman After All (Remixes): https://daftpunk.lnk.to/HumanAfterAll... \nAlive 2007: https://daftpunk.lnk.to/Alive2007\n \nWatch more videos of Daft Punk: https://daftpunk.lnk.to/listenY\nListen to Daft Punk’s Essentials here: https://daftpunk.lnk.to/essentials\n \nOfficial website: https://daftpunk.lnk.to/followW\nInstagram: https://daftpunk.lnk.to/followI\nFacebook:https://daftpunk.lnk.to/followF\nTwitter : https://daftpunk.lnk.to/followT\nYouTube: https://daftpunk.lnk.to/subscribeonY\nSpotify:https://daftpunk.lnk.to/followS\nApple Music: https://daftpunk.lnk.to/followA\nAmazon Music: https://daftpunk.lnk.to/followonAM\nDeezer: https://daftpunk.lnk.to/deezer\n\n#DaftPunk #GetLucky #PharrellWilliams #NileRodgers"
+        }
+       }
+      }
+     ]
+    }
+   },
+   "secondaryResults": {
+    "secondaryResults": {
+     "results": [
+      {
+       "lockupViewModel": {
+        "metadata": {
+         "lockupMetadataViewModel": {
+          "title": {
+           "content": "Coldplay - Hymn For The Weekend (Official Video)"
+          },
+          "metadata": {
+           "contentMetadataViewModel": {
+            "metadataRows": [
+             {
+              "metadataParts": [
+               {
+                "text": {
+                 "content": "Coldplay",
+                 "styleRuns": [
+                  {
+                   "startIndex": 8,
+                   "styleRunExtensions": {
+                    "styleRunColorMapExtension": {
+                     "colorMap": [
+                      {
+                       "key": "USER_INTERFACE_THEME_DARK",
+                       "value": 4289374890
+                      },
+                      {
+                       "key": "USER_INTERFACE_THEME_LIGHT",
+                       "value": 4284506208
+                      }
+                     ]
+                    }
+                   }
+                  }
+                 ],
+                 "attachmentRuns": [
+                  {
+                   "startIndex": 8,
+                   "length": 0,
+                   "element": {
+                    "type": {
+                     "imageType": {}
+                    },
+                    "properties": {
+                     "layoutProperties": {
+                      "height": {
+                       "value": 14,
+                       "unit": "DIMENSION_UNIT_POINT"
+                      },
+                      "width": {
+                       "value": 14,
+                       "unit": "DIMENSION_UNIT_POINT"
+                      },
+                      "margin": {
+                       "left": {
+                        "value": 4,
+                        "unit": "DIMENSION_UNIT_POINT"
+                       }
+                      }
+                     }
+                    }
+                   },
+                   "alignment": "ALIGNMENT_VERTICAL_CENTER"
+                  }
+                 ]
+                }
+               }
+              ]
+             },
+             {
+              "metadataParts": [
+               {
+                "text": {
+                 "content": "2.3B"
+                },
+                "accessibilityLabel": "2.3 billion views",
+                "leadingIcon": {
+                 "name": "PLAY_ARROW_OUTLINED",
+                 "height": 12,
+                 "width": 12,
+                 "marginEndToken": {
+                  "spacing": 2
+                 }
+                }
+               },
+               {
+                "text": {
+                 "content": "10y ago"
+                },
+                "accessibilityLabel": "10 years ago"
+               }
+              ]
+             }
+            ],
+            "delimiter": " "
+           }
+          },
+          "menuButton": {
+           "buttonViewModel": {
+            "iconName": "MORE_VERT",
+            "accessibilityText": "More actions",
+            "style": "BUTTON_VIEW_MODEL_STYLE_MONO",
+            "type": "BUTTON_VIEW_MODEL_TYPE_TEXT",
+            "buttonSize": "BUTTON_VIEW_MODEL_SIZE_DEFAULT",
+            "state": "BUTTON_VIEW_MODEL_STATE_ACTIVE"
+           }
+          }
+         }
+        },
+        "contentId": "YykjpeuMNEk",
+        "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+        "themedPalette": {
+         "lightThemePalette": {
+          "baseBackground": 4294964720,
+          "raisedBackground": 4294964720,
+          "additiveBackground": 566851397,
+          "textPrimary": 4281735690,
+          "textSecondary": 4285418810,
+          "outline": 860563734,
+          "keyLight": 4292722348,
+          "collectionStack": 4290813835,
+          "invertedBackground": 4287579161,
+          "textPrimaryInverse": 4294964720,
+          "textDisabled": 2135632150,
+          "dropShadow": 432633669,
+          "cardOutline": 180975429,
+          "overlayBackground": 3426097674,
+          "overlayTextPrimary": 4294964720,
+          "solidWash": 4283115798,
+          "solidRim": 4281735690,
+          "overlaySolidWash": 4294634208,
+          "overlaySolidRim": 4294964720,
+          "tonalWash": 2583688688,
+          "tonalRim": 202311168,
+          "overlayTonalWash": 436205040,
+          "overlayTonalRim": 436205040,
+          "outlineRim": 1279994134,
+          "overlayOutlineRim": 871553226,
+          "solidWashInverse": 4294105290,
+          "solidRimInverse": 2147150560,
+          "tonalWashInverse": 654308848,
+          "tonalRimInverse": 653978336,
+          "outlineRimInverse": 654308848,
+          "solidBackground": 4283115798,
+          "solidBackgroundInverse": 4290813835,
+          "tonalBackground": 868261771,
+          "tonalBackgroundInverse": 435345610,
+          "outlineInverse": 872082144,
+          "directionalLightStopPrimary": 4294634208,
+          "directionalLightStopSecondary": 4294964720,
+          "primary": 4279174656,
+          "filledStateLayer": 4281735690,
+          "tonalTouchLight": 4294964720,
+          "tonalHoverLight": 3438996192,
+          "tonalStateLayer": 420414976,
+          "overlayDisabledContainer": 871553226,
+          "overlayTonalTouchLight": 1291512544,
+          "overlayTonalHoverLight": 1291512544,
+          "overlayTonalStateLayer": 436205040,
+          "disabledContainer": 420414976,
+          "filledTouchLight": 4285418810,
+          "filledHoverLight": 4284300072,
+          "onOverlayDisabledContainer": 2583688688,
+          "overlayTonalContainer": 2583358176,
+          "overlayOutline": 872412656,
+          "onFilledContainer": 4294964720,
+          "filledContainer": 4280028162,
+          "tonalContainer": 641079818,
+          "overlayPrimary": 4294964720,
+          "onOverlayFilledContainer": 4279174656,
+          "overlayFilledTouchLight": 4294964720,
+          "overlayFilledHoverLight": 4294634208,
+          "overlayFilledStateLayer": 4292722348,
+          "overlayFilledContainer": 4294105290,
+          "onDisabledContainer": 1712260608,
+          "temporaryOutline": 860563734
+         },
+         "darkThemePalette": {
+          "baseBackground": 4280028162,
+          "raisedBackground": 4281735690,
+          "additiveBackground": 734623557,
+          "textPrimary": 4294634208,
+          "textSecondary": 4292722348,
+          "outline": 1072879818,
+          "keyLight": 4284300072,
+          "collectionStack": 4285418810,
+          "invertedBackground": 4293108604,
+          "textPrimaryInverse": 4280028162,
+          "textDisabled": 2146621642,
+          "dropShadow": 432633669,
+          "cardOutline": 180975429,
+          "overlayBackground": 3426097674,
+          "overlayTextPrimary": 4294964720,
+          "solidWash": 4294634208,
+          "solidRim": 4294964720,
+          "overlaySolidWash": 4294634208,
+          "overlaySolidRim": 4294964720,
+          "tonalWash": 217241802,
+          "tonalRim": 218101232,
+          "overlayTonalWash": 436205040,
+          "overlayTonalRim": 436205040,
+          "outlineRim": 871553226,
+          "overlayOutlineRim": 871553226,
+          "solidWashInverse": 4285418810,
+          "solidRimInverse": 871553226,
+          "tonalWashInverse": 872412656,
+          "tonalRimInverse": 870170284,
+          "outlineRimInverse": 1291843056,
+          "solidBackground": 4290813835,
+          "solidBackgroundInverse": 4283115798,
+          "tonalBackground": 435345610,
+          "tonalBackgroundInverse": 868261771,
+          "outlineInverse": 860563734,
+          "directionalLightStopPrimary": 4281735690,
+          "directionalLightStopSecondary": 4280028162,
+          "primary": 4294964720,
+          "filledStateLayer": 4292722348,
+          "tonalTouchLight": 1073408736,
+          "tonalHoverLight": 653978336,
+          "tonalStateLayer": 436205040,
+          "overlayDisabledContainer": 871553226,
+          "overlayTonalTouchLight": 1291512544,
+          "overlayTonalHoverLight": 1291512544,
+          "overlayTonalStateLayer": 436205040,
+          "disabledContainer": 436205040,
+          "filledTouchLight": 4294964720,
+          "filledHoverLight": 4294634208,
+          "onOverlayDisabledContainer": 2583688688,
+          "overlayTonalContainer": 2583358176,
+          "overlayOutline": 872412656,
+          "onFilledContainer": 4279174656,
+          "filledContainer": 4294105290,
+          "tonalContainer": 435345610,
+          "overlayPrimary": 4294964720,
+          "onOverlayFilledContainer": 4279174656,
+          "overlayFilledTouchLight": 4294964720,
+          "overlayFilledHoverLight": 4294634208,
+          "overlayFilledStateLayer": 4292722348,
+          "overlayFilledContainer": 4294105290,
+          "onDisabledContainer": 1728050672,
+          "temporaryOutline": 871553226
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  }
+ },
+ "engagementPanels": [
+  {
+   "engagementPanelSectionListRenderer": {
+    "panelIdentifier": "engagement-panel-comments-section",
+    "targetId": "engagement-panel-comments-section",
+    "header": {
+     "engagementPanelTitleHeaderRenderer": {
+      "title": {
+       "runs": [
+        {
+         "text": "Comments"
+        }
+       ]
+      },
+      "contextualInfo": {
+       "runs": [
+        {
+         "text": "210K"
+        }
+       ]
+      }
+     }
+    }
+   }
+  }
+ ]
+}

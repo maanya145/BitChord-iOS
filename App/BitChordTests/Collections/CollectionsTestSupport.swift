@@ -2,6 +2,7 @@ import BitChordCore
 import Canvas
 import Downloads
 import InnerTube
+import Integrations
 import Replay
 import SwiftUI
 import XCTest
@@ -200,6 +201,55 @@ final class FakeCollectionsService: CollectionsService {
         return albumCanvasResult
     }
 
+    /// Each Spotify playlist's tracks, a page at a time; `spotifyFailure`, when set, is thrown instead.
+    var spotifyPages: [String: [[SpotifyLibraryTrack]]] = [:]
+    var spotifyFailure: Error?
+    var spotifyArtworks: [String: SpotifyPlaylistArtwork] = [:]
+
+    func spotifyTracks(_ playlistId: String,
+                       onPage: @escaping @MainActor @Sendable ([SpotifyLibraryTrack]) -> Void) async throws -> [SpotifyLibraryTrack] {
+        calls.append("spotifyTracks:\(playlistId)")
+        if let spotifyFailure { throw spotifyFailure }
+        var soFar: [SpotifyLibraryTrack] = []
+        for page in spotifyPages[playlistId] ?? [] {
+            soFar += page
+            onPage(soFar)
+        }
+        return soFar
+    }
+
+    func spotifyArtwork(_ playlistId: String) async throws -> SpotifyPlaylistArtwork {
+        calls.append("spotifyArtwork:\(playlistId)")
+        return spotifyArtworks[playlistId] ?? SpotifyPlaylistArtwork()
+    }
+
+    /// Song searches' answers, by query, and every query asked. With `holdSearches` set, a search
+    /// fulfills `searchEntered` (once) and then waits for `releaseSearches()` before answering with
+    /// what was scripted when it was asked.
+    var searchResults: [String: [Song]] = [:]
+    private(set) var searches: [String] = []
+    var holdSearches = false
+    var searchEntered: XCTestExpectation?
+    private var searchWaits: [CheckedContinuation<Void, Never>] = []
+
+    func searchSongs(_ query: String) async throws -> [Song] {
+        searches.append(query)
+        let answer = searchResults[query] ?? []
+        if holdSearches {
+            searchEntered?.fulfill()
+            searchEntered = nil
+            await withCheckedContinuation { searchWaits.append($0) }
+        }
+        return answer
+    }
+
+    func releaseSearches() {
+        holdSearches = false
+        let waits = searchWaits
+        searchWaits = []
+        waits.forEach { $0.resume() }
+    }
+
     func downloadState(_ videoId: String) -> DownloadState? { downloads[videoId] }
     func isDownloaded(_ videoId: String) -> Bool { downloaded.contains(videoId) }
     func cancelDownload(_ videoId: String) { downloads[videoId] = nil }
@@ -270,7 +320,9 @@ enum CollectionsFixtures {
 @MainActor
 func makeCollectionsStore(_ given: FakeCollectionsService? = nil) -> (CollectionsStore, FakeCollectionsService) {
     let service = given ?? FakeCollectionsService()
-    return (CollectionsStore(service: service, likeState: LikeState()), service)
+    // Device playlists in a folder of their own, so no test reads or writes the app's.
+    let folder = FileManager.default.temporaryDirectory.appending(path: "device-playlists-\(UUID().uuidString)", directoryHint: .isDirectory)
+    return (CollectionsStore(service: service, likeState: LikeState(), devicePlaylists: DevicePlaylistStore(files: JSONFileStore(directory: folder))), service)
 }
 
 /// An app to host screens in: settings on a throwaway suite, nothing restored, nothing integrated
@@ -292,7 +344,8 @@ func makeCollectionsTestModel(_ test: XCTestCase, service given: FakeCollections
         audioCache: nil,
         launch: launch
     )
-    let store = CollectionsStore(service: service, likeState: model.likeState)
+    let store = CollectionsStore(service: service, likeState: model.likeState,
+                                 devicePlaylists: DevicePlaylistStore(files: JSONFileStore(directory: makeTemporaryDirectory(test))))
     CollectionsStore.install(store, for: model)
     let engine = model.engine
     test.addTeardownBlock { @MainActor in engine.shutdown() }

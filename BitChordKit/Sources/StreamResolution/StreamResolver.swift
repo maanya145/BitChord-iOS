@@ -36,6 +36,7 @@ public actor StreamResolver {
         public init() {}
     }
 
+    private let networkBlock: YouTubeNetworkBlock
     private let configuration: Configuration
     private let extractor: InnerTubeStreamExtractor
     private let probe: StreamURLProbe
@@ -81,9 +82,11 @@ public actor StreamResolver {
         cipher: StreamCipherSolver? = nil,
         poTokens: StreamPoTokenProvider? = nil,
         auth: StreamAuthProvider? = nil,
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() },
+        networkBlock: YouTubeNetworkBlock = .shared
     ) {
         let visitorStore = visitorData ?? StreamVisitorDataStore(session: session, now: now)
+        self.networkBlock = networkBlock
         self.configuration = configuration
         self.cipher = cipher
         self.poTokens = poTokens
@@ -93,8 +96,14 @@ public actor StreamResolver {
         probe = StreamURLProbe(session: session, timeout: configuration.probeTimeout)
         extractor = InnerTubeStreamExtractor(
             session: session, catalog: configuration.catalog, visitorData: visitorStore, cipher: cipher,
-            poTokens: poTokens, auth: auth, language: configuration.language, now: now
+            poTokens: poTokens, auth: auth, language: configuration.language, now: now, networkBlock: networkBlock
         )
+        Task { [weak self] in
+            await networkBlock.setRecoveryProbe { [weak self] videoId in
+                guard YouTubeVideoId.isValid(videoId) else { return }
+                _ = try? await self?.coalescedResolve(videoId)
+            }
+        }
     }
 
     /// The usual wiring: a private visitor-id store, the cipher tier with its on-disk player
@@ -124,6 +133,7 @@ public actor StreamResolver {
     /// asks again for every re-open.
     public func resolve(_ videoId: String) async throws -> ResolvedYouTubeStream {
         guard YouTubeVideoId.isValid(videoId) else { throw StreamResolutionError.invalidVideoId(videoId) }
+        await networkBlock.setRecoveryVideoId(videoId)
         if let cached = freshRemembered(videoId) { return cached }
 
         // A verdict, not a failure: asking again cannot change the answer, so every caller after
@@ -186,6 +196,7 @@ public actor StreamResolver {
     /// evaluation, and (when a provider is set) BotGuard. Measured on Android, paying them on the
     /// play path put a cold track 15–20 s from first audio. Best-effort; failures are logged.
     public func prewarm() async {
+        guard (try? await networkBlock.waitForRecovery()) != nil else { return }
         let started = now()
         let visitor = await visitorData.visitorData()
         await cipher?.prewarm()
@@ -216,6 +227,7 @@ public actor StreamResolver {
         _ videoId: String, maxKbps: Int, requireM4a: Bool = true
     ) async throws -> ResolvedYouTubeStream {
         guard YouTubeVideoId.isValid(videoId) else { throw StreamResolutionError.invalidVideoId(videoId) }
+        await networkBlock.setRecoveryVideoId(videoId)
         let selection = StreamSelection.download(maxKbps: maxKbps, requireM4a: requireM4a)
         var skip: Set<String> = []
         // Whether any client offered the container at all, as distinct from whether one could be
@@ -223,6 +235,7 @@ public actor StreamResolver {
         var offered = false
         for _ in 0..<max(1, configuration.catalog.count) {
             switch await extractor.extract(videoId: videoId, selection: selection, skip: skip) {
+            case .networkBlocked(let error): throw error
             case .found(let found):
                 offered = true
                 let verdict = await probe.probe(found.url, headers: found.headers)
@@ -237,7 +250,7 @@ public actor StreamResolver {
                 }
                 if verdict == .refused { await extractor.noteProbe(profileId: found.profileId, ok: false) }
                 skip.insert(found.profileId)
-            case .exhausted(_, let anyOffered, let detail):
+            case .exhausted(_, let anyOffered, let detail, _):
                 if anyOffered { offered = true }
                 streamLog.warning("no downloadable copy of \(videoId, privacy: .public): \(detail, privacy: .public)")
                 return try downloadFailure(offered: offered)
@@ -268,6 +281,7 @@ public actor StreamResolver {
                 // can slip between the two and start a second walk — and a result nobody is
                 // waiting for any more (read-ahead the queue moved past) still warms the cache.
                 self.remember(stream)
+                await self.networkBlock.recordServed()
                 result = .success(stream)
             } catch {
                 result = .failure(error)
@@ -300,6 +314,7 @@ public actor StreamResolver {
         var warmingUp: ExtractedStream?
         for _ in 0..<max(1, configuration.catalog.count) {
             switch await extractor.extract(videoId: videoId, selection: selection, skip: skip) {
+            case .networkBlocked(let error): throw error
             case .found(let found):
                 sawStream = true
                 let verdict = await probe.probe(found.url, headers: found.headers)
@@ -330,8 +345,12 @@ public actor StreamResolver {
                 // An unreachable probe (timeout, dropped connection) says nothing about the client.
                 if verdict == .refused { await extractor.noteProbe(profileId: found.profileId, ok: false) }
                 skip.insert(found.profileId)
-            case .exhausted(let permanent, _, let detail):
+            case .exhausted(let permanent, _, let detail, let unavailable):
                 if let warmingUp, let stream = await waitOut(warmingUp, videoId: videoId, started: started) { return stream }
+                // A track's own reason (an age gate, a private video) says nothing about the network.
+                if unavailable, permanent == nil || permanent == .geoBlocked || permanent == .removed {
+                    await networkBlock.recordRefusal(videoId: videoId)
+                }
                 if let permanent, !sawStream {
                     let signedIn = await auth?.streamAuthSession() != nil
                     let reason = permanent.message(signedIn: signedIn)

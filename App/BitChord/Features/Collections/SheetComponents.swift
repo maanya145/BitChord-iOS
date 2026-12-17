@@ -39,11 +39,14 @@ struct SheetActionRowLabel: View {
     var trailing: AnyView?
 
     var body: some View {
-        HStack(spacing: 18) {
+        // Icons sit on the label's baseline, the way SF Symbols are drawn to sit beside text. The
+        // zero-height box keeps a tall symbol (Share) from setting its row's height: every row is
+        // as tall as its text.
+        HStack(alignment: .firstTextBaseline, spacing: 18) {
             Image(systemName: symbol)
                 .font(.system(size: 19, weight: .regular))
                 .foregroundStyle((tint ?? .primary).opacity(enabled ? 1 : 0.4))
-                .frame(width: 24)
+                .frame(width: 24, height: 0)
                 .accessibilityHidden(true)
             Text(label)
                 .font(CollectionsType.body)

@@ -243,6 +243,18 @@ public final class YTMusicRepository: Sendable {
     /// the text completions. Deliberately unauthenticated (see
     /// ``InnerTubeClient/searchTypeahead(_:)``); confirmed searches go through
     /// ``searchPage(query:filter:)`` and are recorded properly.
+    /// The first page of a filtered search made with no account, for matching many tracks at once
+    /// (a Spotify import): the queries stay out of the account's search history, and the account's
+    /// listening and language don't reorder the page.
+    public func searchSignedOut(query: String, filter: SearchFilter) async throws -> [SearchResult] {
+        try await call("search:\(filter.rawValue):signed-out") {
+            Self.deduplicated(InnerTubeParser.parseSearchPage(
+                try await self.client.searchSignedOut(query, params: filter.params),
+                includeVideos: filter == .videos
+            )).rows
+        }
+    }
+
     public func searchTypeahead(input: String) async throws -> InnerTubeParser.SearchPage {
         try await call("typeahead") {
             Self.deduplicated(InnerTubeParser.parseSearchPage(try await self.client.searchTypeahead(input), includeVideos: false))
@@ -271,14 +283,25 @@ public final class YTMusicRepository: Sendable {
     ///
     /// Returns `song` unchanged when it isn't a video, or when nothing better turns up — playing the
     /// video's own audio beats guessing at a substitute (a Telugu folk video once resolved to an
-    /// unrelated devotional track from exactly this path). The answer is remembered either way, so
-    /// the prefetcher and the eventual player switch agree on the same rendition. Search already
-    /// drops video rows outside the Videos filter, so every candidate is audio-only.
+    /// unrelated devotional track from exactly this path). An answer is remembered either way, so
+    /// the prefetcher and the eventual player switch agree on the same rendition; a lookup whose
+    /// search failed is not an answer and is asked again. Search already drops video rows outside
+    /// the Videos filter, so every candidate is audio-only.
     public func resolveAudio(for song: Song, using matcher: some SongVersionMatching) async -> Song {
         guard song.isVideo else { return song }
         if let cached = await caches.audioVersion(song.videoId) { return cached }
-        for query in matcher.searchQueries(for: song) {
-            let candidates = ((try? await search(query: query, filter: .songs)) ?? []).compactMap { result -> Song? in
+        // A search that throws is not an answer, so its empty list must not become the remembered
+        // miss either: an offline moment would otherwise keep every video in the lookahead as its
+        // own audio for the rest of the session. A song with no usable title asks nothing, and is
+        // likewise not an answer.
+        let queries = matcher.searchQueries(for: song)
+        var everyQueryAnswered = !queries.isEmpty
+        for query in queries {
+            guard let results = try? await search(query: query, filter: .songs) else {
+                everyQueryAnswered = false
+                continue
+            }
+            let candidates = results.compactMap { result -> Song? in
                 if case .track(let found) = result { return found }
                 return nil
             }
@@ -296,17 +319,27 @@ public final class YTMusicRepository: Sendable {
             }
         }
         DebugLog.w(Self.log, "audio switch: no official song match for '\(song.title)' by '\(song.artist)'")
-        await caches.storeAudioVersion(song, for: song.videoId)
+        if everyQueryAnswered {
+            await caches.storeAudioVersion(song, for: song.videoId)
+        }
         return song
     }
 
     /// The inverse of ``resolveAudio(for:using:)``: the music video of a catalogue track, or nil when
-    /// there isn't one (also remembered).
+    /// there isn't one (remembered, unless the search itself failed).
     public func resolveVideo(for song: Song, using matcher: some SongVersionMatching) async -> Song? {
         guard !song.isVideo else { return nil }
         if let cached = await caches.videoVersion(song.videoId) { return cached.song }
-        for query in matcher.searchQueries(for: song) {
-            let candidates = ((try? await search(query: query, filter: .videos)) ?? []).compactMap { result -> Song? in
+        // As in ``resolveAudio(for:using:)``: a miss is only worth remembering when there was a
+        // query and every query actually answered.
+        let queries = matcher.searchQueries(for: song)
+        var everyQueryAnswered = !queries.isEmpty
+        for query in queries {
+            guard let results = try? await search(query: query, filter: .videos) else {
+                everyQueryAnswered = false
+                continue
+            }
+            let candidates = results.compactMap { result -> Song? in
                 if case .track(let found) = result { return found }
                 return nil
             }
@@ -317,7 +350,9 @@ public final class YTMusicRepository: Sendable {
             }
         }
         DebugLog.w(Self.log, "video switch: no video match for '\(song.title)' by '\(song.artist)'")
-        await caches.storeVideoVersion(nil, for: song.videoId)
+        if everyQueryAnswered {
+            await caches.storeVideoVersion(nil, for: song.videoId)
+        }
         return nil
     }
 
@@ -684,6 +719,20 @@ public final class YTMusicRepository: Sendable {
             }
             return song
         }
+    }
+
+    /// What YouTube says about this exact upload, for the Song info sheet. The counts and dates are
+    /// youtube.com's own `next` answer, asked anonymously as the WEB client (Best Part's `webNext`)
+    /// so the listener's history is untouched; that call failing throws, and the sheet offers
+    /// Retry. The credits are the credits page (`MPTC<videoId>`, Android's `fetchCredits`), asked
+    /// alongside; a failure there only leaves the credits out.
+    public func songInfo(videoId: String) async throws -> SongInfo {
+        guard Self.youtubeVideoId.matches(videoId) else { return SongInfo() }
+        async let credits = try? await client.browse("MPTC\(videoId)")
+        var info = try InnerTubeParser.parseSongInfo(try await client.webNext(videoId: videoId))
+        let creditsPage = await credits
+        info.credits = creditsPage.map(InnerTubeParser.parseSongCredits) ?? []
+        return info
     }
 
     /// The lyrics YouTube Music's Lyrics tab shows for exactly this video: `next` → the Lyrics tab's

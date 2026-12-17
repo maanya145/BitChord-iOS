@@ -40,6 +40,7 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertFalse(s.dontRepeatSuggestions)
         XCTAssertFalse(s.preferMusicOnly)
         XCTAssertTrue(s.smartVersionAlignment)
+        XCTAssertTrue(s.showBestPart)
         XCTAssertEqual(s.audioCacheLimitBytes, 512 * 1_024 * 1_024)
         XCTAssertFalse(s.equalizerEnabled)
         XCTAssertEqual(s.equalizerMode, .dynamic)
@@ -68,10 +69,9 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertTrue(s.lyricsBlur)
         XCTAssertEqual(s.lyricsOffsetMs, 0)
         XCTAssertEqual(s.translationLanguage, "")
-        XCTAssertEqual(s.lyricsSources, Set(LyricsSource.allCases))
-        XCTAssertEqual(s.lyricsSourceOrder, LyricsSource.allCases)
+        XCTAssertEqual(s.lyricsSources, Set(LyricsSource.offered))
+        XCTAssertEqual(s.lyricsSourceOrder, LyricsSource.offered)
         XCTAssertFalse(s.prioritizeSyllableSync)
-        XCTAssertEqual(s.paxSenixApiKey, "")
         XCTAssertTrue(s.replayGenres)
         XCTAssertEqual(s.localMusicSort, .titleAsc)
         XCTAssertEqual(s.downloadedMusicSort, .titleAsc)
@@ -137,6 +137,7 @@ final class AppSettingsTests: XCTestCase {
         s.dontRepeatSuggestions = true
         s.preferMusicOnly = true
         s.smartVersionAlignment = false
+        s.showBestPart = false
         s.audioCacheLimitBytes = 2 * 1_024 * 1_024 * 1_024
         s.equalizerEnabled = true
         s.equalizerMode = .manual
@@ -167,7 +168,6 @@ final class AppSettingsTests: XCTestCase {
         s.lyricsSources = [.lrcLib, .genius]
         s.lyricsSourceOrder = [.genius] + LyricsSource.allCases.filter { $0 != .genius }
         s.prioritizeSyllableSync = true
-        s.setPaxSenixApiKey("key")
         s.replayGenres = false
         s.localMusicSort = .dateAdded
         s.downloadedMusicSort = .titleDesc
@@ -231,6 +231,7 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertTrue(r.dontRepeatSuggestions)
         XCTAssertTrue(r.preferMusicOnly)
         XCTAssertFalse(r.smartVersionAlignment)
+        XCTAssertFalse(r.showBestPart)
         XCTAssertEqual(r.audioCacheLimitBytes, 2 * 1_024 * 1_024 * 1_024)
         XCTAssertTrue(r.equalizerEnabled)
         XCTAssertEqual(r.equalizerMode, .manual)
@@ -260,9 +261,8 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(r.translationLanguage, "es")
         XCTAssertEqual(r.lyricsSources, [.lrcLib, .genius])
         XCTAssertEqual(r.lyricsSourceOrder.first, .genius)
-        XCTAssertEqual(r.lyricsSourceOrder.count, LyricsSource.allCases.count)
+        XCTAssertEqual(r.lyricsSourceOrder.count, LyricsSource.offered.count)
         XCTAssertTrue(r.prioritizeSyllableSync)
-        XCTAssertEqual(r.paxSenixApiKey, "key")
         XCTAssertFalse(r.replayGenres)
         XCTAssertEqual(r.localMusicSort, .dateAdded)
         XCTAssertEqual(r.downloadedMusicSort, .titleDesc)
@@ -324,7 +324,7 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(defaults.string(forKey: "audio_quality_cellular"), "MEDIUM")
         XCTAssertEqual(defaults.integer(forKey: "repeat_mode"), 1)
         XCTAssertEqual(defaults.string(forKey: "equalizer_bands"), "1.0,2.0,3.0,4.0,5.0,6.0,7.0")
-        XCTAssertEqual(defaults.string(forKey: "lyrics_source_order")?.hasPrefix("BINI_LYRICS,BETTER_LYRICS,"), true)
+        XCTAssertEqual(defaults.string(forKey: "lyrics_source_order")?.hasPrefix("LRC_RED,BINI_LYRICS,"), true)
     }
 
     func testCredentialsGoToTheCredentialStoreNotUserDefaults() {
@@ -334,7 +334,6 @@ final class AppSettingsTests: XCTestCase {
         s.lastfmSecret = "secret-lastfm-secret"
         s.listenBrainzToken = "secret-token"
         s.spotifySpdcToken = "secret-spdc"
-        s.setPaxSenixApiKey("secret-paxsenix")
         s.discordToken = "secret-discord"
         s.configureWebDAV(url: "https://x", username: "u", password: "secret-webdav")
         s.configureSMB(host: "nas", share: "music", basePath: "", username: "u", password: "secret-smb")
@@ -344,7 +343,6 @@ final class AppSettingsTests: XCTestCase {
             "lastfm_secret": "secret-lastfm-secret",
             "listenbrainz_token": "secret-token",
             "spotify_spdc_token": "secret-spdc",
-            "paxsenix_api_key": "secret-paxsenix",
             "discord_token": "secret-discord",
             "webdav_password": "secret-webdav",
             "smb_password": "secret-smb",
@@ -390,9 +388,22 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(s.equalizerBalance, 1)
         s.audioCacheLimitBytes = 1
         XCTAssertEqual(s.audioCacheLimitBytes, AppSettings.defaultAudioCacheLimitBytes, "the floor is the default, not zero")
-        s.audioCacheLimitBytes = .max
+        s.audioCacheLimitBytes = 20 * 1_024 * 1_024 * 1_024
         XCTAssertEqual(s.audioCacheLimitBytes, AppSettings.maxAudioCacheLimitBytes)
         XCTAssertEqual(makeSettings().lyricsOffsetMs, -5_000, "the clamped value is what persisted")
+    }
+
+    /// `Int64.max` is "Unlimited": the one value past 10 GB that is kept, on disk and through a backup.
+    func testTheUnlimitedCacheLimitSurvivesRelaunchAndBackup() throws {
+        let s = makeSettings()
+        s.audioCacheLimitBytes = .max
+        XCTAssertEqual(s.audioCacheLimitBytes, .max)
+        XCTAssertEqual(makeSettings().audioCacheLimitBytes, .max)
+
+        let backup = try JSONEncoder().encode(s.exportPrefs())
+        let target = AppSettings(defaults: makeEphemeralDefaults(), credentials: InMemoryCredentialStore())
+        target.importPrefs(try JSONDecoder().decode([String: SettingValue].self, from: backup))
+        XCTAssertEqual(target.audioCacheLimitBytes, .max)
     }
 
     func testEqualizerBandsAreAlwaysSevenClampedGains() {
@@ -437,16 +448,6 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(s.smbPassword, "")
     }
 
-    func testPaxSenixKeyDropsAPastedBearerPrefix() {
-        let s = makeSettings()
-        s.setPaxSenixApiKey("  Bearer abc123 ")
-        XCTAssertEqual(s.paxSenixApiKey, "abc123")
-        s.setPaxSenixApiKey("bearer  xyz")
-        XCTAssertEqual(s.paxSenixApiKey, "xyz")
-        s.setPaxSenixApiKey("plain")
-        XCTAssertEqual(s.paxSenixApiKey, "plain")
-    }
-
     func testClearingDiscordForgetsTokenAndProfile() {
         let s = makeSettings()
         s.discordToken = "t"
@@ -476,7 +477,7 @@ final class AppSettingsTests: XCTestCase {
 
     func testLyricsSourcesDefaultToAllInDeclarationOrder() {
         let s = makeSettings()
-        XCTAssertEqual(s.enabledLyricsSourcesInOrder, LyricsSource.allCases)
+        XCTAssertEqual(s.enabledLyricsSourcesInOrder, LyricsSource.offered)
         s.syncedLyrics = false
         XCTAssertTrue(s.enabledLyricsSourcesInOrder.isEmpty)
     }
@@ -497,12 +498,69 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertFalse(makeSettings().lyricsSources.contains(.biniLyrics))
     }
 
-    func testTheSourceOrderDropsUnknownNamesAndAppendsNewSources() {
-        defaults.set("GENIUS,GONE_PROVIDER,LRCLIB", forKey: "lyrics_source_order")
-        let order = makeSettings().lyricsSourceOrder
-        XCTAssertEqual(Array(order.prefix(2)), [.genius, .lrcLib])
-        XCTAssertEqual(order.count, LyricsSource.allCases.count)
-        XCTAssertEqual(Array(order.dropFirst(2)), LyricsSource.allCases.filter { $0 != .genius && $0 != .lrcLib })
+    /// Saved by the build before lrc.red, with LRCLIB dragged to the top and KuGou switched off:
+    /// the listener's order and choice are kept, a name that no longer exists drops out, and
+    /// lrc.red arrives switched on and first, where a fresh install has it.
+    func testAnUpgradeAddsLrcRedOnTopOfASavedOrderAndSwitchedOn() {
+        let previous = LyricsSource.offered.filter { $0 != .lrcRed }
+        let reordered = [LyricsSource.lrcLib] + previous.filter { $0 != .lrcLib }
+        defaults.set(previous.map(\.rawValue).joined(separator: ","), forKey: "lyrics_sources_seen")
+        defaults.set(previous.filter { $0 != .kuGou }.map(\.rawValue).joined(separator: ","), forKey: "lyrics_sources")
+        defaults.set((["GONE_PROVIDER"] + reordered.map(\.rawValue)).joined(separator: ","), forKey: "lyrics_source_order")
+        let s = makeSettings()
+        XCTAssertEqual(s.lyricsSourceOrder, [.lrcRed] + reordered)
+        XCTAssertTrue(s.lyricsSources.contains(.lrcRed), "a source the listener never saw is on")
+        XCTAssertFalse(s.lyricsSources.contains(.kuGou), "one they switched off stays off")
+        XCTAssertEqual(s.enabledLyricsSourcesInOrder.first, .lrcRed)
+    }
+
+    func testASourceAddedByAnUpgradeLandsRightAfterItsDeclaredNeighbour() {
+        let previous = LyricsSource.offered.filter { $0 != .betterLyricsPortato }
+        defaults.set(previous.map(\.rawValue).joined(separator: ","), forKey: "lyrics_source_order")
+        XCTAssertEqual(makeSettings().lyricsSourceOrder, LyricsSource.offered)
+    }
+
+    /// Saved by a build that still listed the two dead hosts: the settings load, the rest of the
+    /// choice is kept, and neither host is enabled or listed.
+    /// The sources sheet and the provider picker both list this order, so a host that has
+    /// stopped answering is offered in neither, even when an order set before it was hidden
+    /// still names it.
+    func testAnOrderNamingHiddenSourcesIsSetWithoutThem() {
+        let s = makeSettings()
+        s.lyricsSourceOrder = [.simpMusic, .genius, .megalobiz] + LyricsSource.allCases
+        XCTAssertEqual(s.lyricsSourceOrder.first, .genius)
+        XCTAssertFalse(s.lyricsSourceOrder.contains(.simpMusic))
+        XCTAssertFalse(s.lyricsSourceOrder.contains(.megalobiz))
+        XCTAssertEqual(s.lyricsSourceOrder.count, LyricsSource.offered.count)
+    }
+
+    func testSavedSettingsNamingAHiddenSourceLoadWithoutIt() {
+        defaults.set("SIMP_MUSIC,LRCLIB,MEGALOBIZ", forKey: "lyrics_sources")
+        defaults.set(LyricsSource.allCases.map(\.rawValue).joined(separator: ","), forKey: "lyrics_sources_seen")
+        defaults.set("MEGALOBIZ,GENIUS,SIMP_MUSIC,LRCLIB", forKey: "lyrics_source_order")
+        let s = makeSettings()
+        XCTAssertEqual(s.lyricsSources, [.lrcLib])
+        XCTAssertEqual(s.lyricsSourceOrder.filter { $0 == .genius || $0 == .lrcLib }, [.genius, .lrcLib])
+        XCTAssertFalse(s.lyricsSourceOrder.contains(.simpMusic))
+        XCTAssertFalse(s.lyricsSourceOrder.contains(.megalobiz))
+        XCTAssertEqual(Set(s.lyricsSourceOrder), Set(LyricsSource.offered))
+    }
+
+    /// Saved by a build that still offered Musixmatch and PaxSenix: the settings load with the
+    /// rest of the choice and its order kept, and a choice of only those falls back to every source
+    /// rather than to none.
+    func testSavedSettingsNamingARemovedSourceLoadWithTheRestInOrder() {
+        defaults.set("MUSIXMATCH,KUGOU,PAXSENIX,LRCLIB", forKey: "lyrics_sources")
+        defaults.set("LYRICS_PLUS,PAXSENIX,PAXSENIX_SPOTIFY,PAXSENIX_MUSIXMATCH,BETTER_LYRICS,KUGOU,LRCLIB,MUSIXMATCH,GENIUS,BINI_LYRICS,BETTER_LYRICS_PORTATO,UNISON,YOUTUBE_TRANSCRIPT,YOUTUBE_MUSIC", forKey: "lyrics_sources_seen")
+        defaults.set("PAXSENIX,LRCLIB,MUSIXMATCH,KUGOU,PAXSENIX_SPOTIFY,GENIUS", forKey: "lyrics_source_order")
+        let s = makeSettings()
+        XCTAssertEqual(s.lyricsSources, [.lrcRed, .kuGou, .lrcLib], "lrc.red came after that build, so it is on")
+        XCTAssertEqual(s.lyricsSourceOrder.filter { [.lrcLib, .kuGou, .genius].contains($0) }, [.lrcLib, .kuGou, .genius])
+        XCTAssertEqual(s.enabledLyricsSourcesInOrder, [.lrcRed, .lrcLib, .kuGou])
+        XCTAssertEqual(Set(s.lyricsSourceOrder), Set(LyricsSource.offered))
+
+        defaults.set("PAXSENIX_MUSIXMATCH,MUSIXMATCH", forKey: "lyrics_sources")
+        XCTAssertEqual(makeSettings().lyricsSources, Set(LyricsSource.offered))
     }
 
     func testResettingLyricsSourcesLeavesSyncedLyricsAlone() {
@@ -512,8 +570,8 @@ final class AppSettingsTests: XCTestCase {
         s.lyricsSourceOrder = [.genius]
         s.prioritizeSyllableSync = true
         s.resetLyricsSourceSettings()
-        XCTAssertEqual(s.lyricsSources, Set(LyricsSource.allCases))
-        XCTAssertEqual(s.lyricsSourceOrder, LyricsSource.allCases)
+        XCTAssertEqual(s.lyricsSources, Set(LyricsSource.offered))
+        XCTAssertEqual(s.lyricsSourceOrder, LyricsSource.offered)
         XCTAssertFalse(s.prioritizeSyllableSync)
         XCTAssertFalse(s.syncedLyrics)
     }

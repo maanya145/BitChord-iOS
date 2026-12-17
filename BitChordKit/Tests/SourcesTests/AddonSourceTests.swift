@@ -109,6 +109,34 @@ final class AddonSourceTests: XCTestCase {
         XCTAssertEqual(AddonClient.normalizeBase("https://addon.example.com/abc123/manifest.json"), "https://addon.example.com/abc123")
     }
 
+    /// Some addons carry their token in the query instead of the path. Only the path may be
+    /// trimmed, or `/manifest.json` ends up glued onto the token's value.
+    func testNormalizeBaseKeepsAQueryStringIntact() {
+        XCTAssertEqual(AddonClient.normalizeBase("https://addon.example.com/manifest.json?token=abc"), "https://addon.example.com?token=abc")
+        XCTAssertEqual(AddonClient.normalizeBase("https://addon.example.com/abc123/manifest.json?token=abc"), "https://addon.example.com/abc123?token=abc")
+        XCTAssertEqual(AddonClient.normalizeBase("https://addon.example.com?token=abc"), "https://addon.example.com?token=abc")
+        XCTAssertEqual(AddonClient.normalizeBase("https://addon.example.com/manifest.json?token=abc/"), "https://addon.example.com?token=abc/")
+        XCTAssertEqual(AddonClient.manifestURL("https://addon.example.com?token=abc").absoluteString,
+                       "https://addon.example.com/manifest.json?token=abc")
+        XCTAssertEqual(AddonClient.manifestURL("https://addon.example.com/abc123?token=abc").absoluteString,
+                       "https://addon.example.com/abc123/manifest.json?token=abc")
+    }
+
+    /// The manifest and the search go to the same server, so both must carry the query token as
+    /// the user typed it.
+    func testAnAddonWithATokenInTheQueryIsAskedWithItIntact() async throws {
+        server.route("/manifest.json", manifest())
+        server.route("/search", .json(#"{"tracks":[]}"#))
+        let config = SourceConfig(kind: .addon, baseUrl: "https://addon.test/manifest.json?token=abc")
+        let addon = AddonSource(config: config, environment: environment())
+        let health = await addon.health()
+        XCTAssertEqual(health, .ok(detail: "Test Addon v2.1.0"))
+        XCTAssertEqual(server.query("token", of: "/manifest.json"), "abc")
+        _ = try await addon.search("x", limit: 5)
+        XCTAssertEqual(server.query("token", of: "/search"), "abc")
+        XCTAssertEqual(server.query("q", of: "/search"), "x")
+    }
+
     /// The path is the credential, so the path is what a log line must not carry.
     func testRedactHidesTheTokenInThePathAndKeepsTheHost() {
         XCTAssertEqual(AddonClient.redact("https://addon.example.com/secret-token/stream/42"), "https://addon.example.com/***")
@@ -288,6 +316,25 @@ final class AddonSourceTests: XCTestCase {
         server.route("/search", .json(#"{"tracks":[]}"#))
         _ = try await source().search("x", limit: 5)
         XCTAssertEqual(server.query("quality", of: "/search"), "LOSSLESS")
+    }
+
+    /// A capped request must not land on the add-on's Hi-Res option just because "96" is in its
+    /// name, and a HIGH request must not land on a lossless one through "high".
+    func testACappedOrHighRequestSkipsTheAddonsLosslessOptions() {
+        let options = ["hires_96", "lossless", "mp3_320", "low"]
+        XCTAssertEqual(AddonClient.matchTier(AddonClient.tierLow, options: options), "low")
+        XCTAssertEqual(AddonClient.matchTier(AddonClient.tierHigh, options: options), "mp3_320")
+        // An option named exactly after the tier wins, as before this change.
+        XCTAssertEqual(AddonClient.matchTier(AddonClient.tierLossless, options: options), "lossless")
+
+        let hiResFirst = ["high_res_flac", "mp3_320", "low"]
+        XCTAssertEqual(AddonClient.matchTier(AddonClient.tierLow, options: hiResFirst), "low")
+        XCTAssertEqual(AddonClient.matchTier(AddonClient.tierHigh, options: hiResFirst), "mp3_320")
+
+        // When no option carries a low/high word, the first lossy option is still better than a
+        // lossless one; only an all-lossless menu falls back to its first entry.
+        XCTAssertEqual(AddonClient.matchTier(AddonClient.tierHigh, options: ["flac", "mp3"]), "mp3")
+        XCTAssertEqual(AddonClient.matchTier(AddonClient.tierLow, options: ["flac"]), "flac")
     }
 
     /// A query with `+`, `&` and non-ASCII reaches the addon intact.

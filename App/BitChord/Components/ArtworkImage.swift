@@ -337,13 +337,16 @@ struct ArtworkImage: View {
     var cornerRadius: CGFloat = AppTheme.artCorner
     var placeholderSymbol: String = AppSymbol.musicNote
     var contentMode: ContentMode = .fill
+    /// The part of a cropped picture that stays in view.
+    var cropAnchor: Alignment = .center
 
     @State private var image: UIImage?
     @State private var loadedURL: URL?
 
     /// A raw artwork string, resized to `pixels` on its long edge.
     init(_ raw: String?, pixels: Int, cornerRadius: CGFloat = AppTheme.artCorner, placeholderSymbol: String = AppSymbol.musicNote,
-         contentMode: ContentMode = .fill) {
+         contentMode: ContentMode = .fill, cropAnchor: Alignment = .center) {
+        self.cropAnchor = cropAnchor
         self.url = Artwork.resized(raw, to: pixels).flatMap(URL.init(string:))
         self.pixels = pixels
         self.cornerRadius = cornerRadius
@@ -384,7 +387,7 @@ struct ArtworkImage: View {
         // The plate sets the size; everything else is an overlay proposed that same size.
         Rectangle()
             .fill(Color(.secondarySystemFill))
-            .overlay {
+            .overlay(alignment: currentImage == nil ? .center : cropAnchor) {
                 if let shown = currentImage {
                     Image(uiImage: shown)
                         .resizable()

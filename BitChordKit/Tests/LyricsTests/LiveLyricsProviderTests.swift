@@ -45,10 +45,6 @@ final class LiveLyricsProviderTests: XCTestCase {
         assertFound(.kuGou, try await KuGouProvider().lyrics(title: "Get Lucky", artist: "Daft Punk", durationMs: 248_000), wordSynced: false)
     }
 
-    func testMusixmatch() async throws {
-        assertFound(.musixmatch, try await MusixmatchProvider().lyrics(title: "Get Lucky", artist: "Daft Punk", durationMs: 248_000))
-    }
-
     func testGenius() async throws {
         let lines = await GeniusProvider().lyrics(title: "Get Lucky", artist: "Daft Punk")
         assertFound(.genius, lines, wordSynced: false)
@@ -61,6 +57,10 @@ final class LiveLyricsProviderTests: XCTestCase {
 
     func testBiniLyricsIdentifiesTheRecordingAndServesItsWords() async throws {
         let bini = BiniLyricsProvider()
+        // At this length the release is the radio edit, and a name search takes a hit only
+        // when its version words agree.
+        var request = request
+        request.title = "Get Lucky (Radio Edit)"
         let isrc = try await bini.identify(request)
         print("LIVE BINI_LYRICS identify: \(isrc ?? "nil")")
         XCTAssertEqual(isrc, "USQX91300809")
@@ -68,10 +68,6 @@ final class LiveLyricsProviderTests: XCTestCase {
         withISRC.isrc = isrc
         let answer = try await bini.lyrics(for: withISRC)
         assertFound(.biniLyrics, answer?.lines, wordSynced: true)
-    }
-
-    func testPaxSenixKeylessAppleRoute() async throws {
-        assertFound(.paxSenix, await PaxSenixProvider().lyrics(title: "Get Lucky", artist: "Daft Punk", durationMs: 248_000), wordSynced: true)
     }
 
     func testLyricsPlusMirrors() async throws {
@@ -116,16 +112,6 @@ final class LiveLyricsProviderTests: XCTestCase {
         assertMissOrRealLyrics(.megalobiz, lines)
     }
 
-    func testPaxSenixAuthenticatedRoutesNeedAKey() async throws {
-        let pax = PaxSenixProvider()
-        let spotify = await pax.spotifyLyrics(title: "Get Lucky", artist: "Daft Punk", durationMs: 248_000)
-        let musixmatch = await pax.musixmatchLyrics(title: "Get Lucky", artist: "Daft Punk", durationMs: 248_000)
-        report(.paxSenixSpotify, spotify)
-        report(.paxSenixMusixmatch, musixmatch)
-        XCTAssertNil(spotify, "no key configured, so nothing is sent")
-        XCTAssertNil(musixmatch)
-    }
-
     // MARK: The whole lookup
 
     func testTheRepositoryFindsWordSyncedLyricsForGetLucky() async throws {
@@ -134,7 +120,7 @@ final class LiveLyricsProviderTests: XCTestCase {
         let result = await LyricsRepository().lyrics(for: track, preferences: .default, onEvent: log.handler)
         print("LIVE repository: \(result?.source.rawValue ?? "nil"), \(result?.lines.sung.count ?? 0) lines")
         XCTAssertEqual(result?.isWordSynced, true)
-        XCTAssertEqual(result?.source, .biniLyrics)
+        XCTAssertEqual(result?.source, .lrcRed)
         XCTAssertTrue(log.events.contains(.started(.biniLyrics)))
     }
 

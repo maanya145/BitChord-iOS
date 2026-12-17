@@ -10,7 +10,7 @@
 
 <br/>
 
-[![Version](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fbitchord.hero154.com%2Fsource.json&query=%24.apps%5B0%5D.versions%5B0%5D.version&label=version&style=for-the-badge&labelColor=0d1117&color=e5404f)](#install)
+[![Version](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fbitchord.zolsia.com%2Fsource.json&query=%24.apps%5B0%5D.versions%5B0%5D.version&label=version&style=for-the-badge&labelColor=0d1117&color=e5404f)](#install)
 [![License](https://img.shields.io/github/license/maanya145/BitChord-iOS?style=for-the-badge&labelColor=0d1117)](LICENSE)
 [![Platform](https://img.shields.io/badge/iOS-17%2B-0d1117?style=for-the-badge)](#requirements)
 
@@ -48,7 +48,7 @@ Where iOS cannot do what Android does, the port uses the closest iOS equivalent 
 
 ### Lyrics
 
-- Synced lyrics with line and word highlighting, gathered from several providers: LRCLIB, Musixmatch, Genius, KuGou, PaxSenix, BetterLyrics, BiniLyrics, LyricsPlus, SimpMusic, Unison, Megalobiz and YouTube Music.
+- Synced lyrics with line and word highlighting, gathered from several providers: lrc.red, LRCLIB, Genius, KuGou, BetterLyrics, BiniLyrics, LyricsPlus, Unison and YouTube Music.
 - Choose and reorder providers, adjust the timing offset, and translate lyrics into another language.
 - Share selected lines as an image card.
 - Lyrics are kept on the device per track.
@@ -97,7 +97,7 @@ BitChord is distributed as an IPA through a sideloading source.
 2. Add this source:
 
    ```
-   https://bitchord.hero154.com/source.json
+   https://bitchord.zolsia.com/source.json
    ```
 
 3. Install BitChord from the source.
@@ -142,8 +142,6 @@ xcodebuild -workspace BitChord.xcworkspace -scheme BitChord \
 ```
 
 In Xcode, add them as user-defined build settings on the `BitChord` target, and keep them out of commits. No `.xcconfig` file is attached to the project.
-
-The PaxSenix lyrics key is entered in the app under the lyrics sources, not at build time.
 
 ### Command line
 
@@ -228,14 +226,14 @@ Thanks also to the [contributors to BitChord for Android](https://github.com/kus
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) lists every third-party work in this repository or linked into the app, with its licence. In short:
 
 - [AMSMB2](https://github.com/amosavian/AMSMB2), which wraps libsmb2 (LGPL-2.1), for SMB shares.
-- [ONNX Runtime](https://github.com/microsoft/onnxruntime-swift-package-manager) (MIT) to run the Automix models.
+- [ONNX Runtime](https://onnxruntime.ai) (MIT) to run the Automix models. Its Swift package is kept in `Vendor/`.
 - [Orchard](https://github.com/SFG5453/Orchard) by SFG545. The Automix analyzer and several Automix files are ported from Orchard through BitChord for Android and stay under AGPL-3.0.
 - The Beat This! beat model by CPJKU and the Open-Unmix vocals model by Inria and SigSep.
 - Stream resolution follows NewPipe Extractor, InnerTubeX and zemer-cipher; the Discord integration ports Kizzy; the artwork colours port AndroidX Palette and ColorUtils.
 
 ### Services
 
-Lyrics come from LRCLIB, Musixmatch, Genius, KuGou, PaxSenix, BetterLyrics, BiniLyrics, LyricsPlus, SimpMusic, Unison, Megalobiz and YouTube Music. Animated covers come from Apple Music, Tidal, Spotify and a community canvas index. Listen Together uses the BitChord Listen Together backend from the Android project. Thanks to the people who run these services.
+Lyrics come from lrc.red, LRCLIB, Genius, KuGou, BetterLyrics, BiniLyrics, LyricsPlus, Unison and YouTube Music; earlier builds also asked SimpMusic and Megalobiz. Animated covers come from Apple Music, Tidal, Spotify and a community canvas index. Listen Together uses the BitChord Listen Together backend from the Android project. Thanks to the people who run these services.
 
 ## Disclaimer and legal notice
 

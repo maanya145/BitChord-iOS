@@ -79,6 +79,65 @@ final class ReplayArtistFactsTests: XCTestCase {
         XCTAssertEqual(facts.replayGenres(for: "Gaze Band"), ["Shoegaze", "Dream Pop"])
     }
 
+    /// A failed genre request is not an answer: nothing is stamped, what is already known is kept,
+    /// and the artist is asked again once the failure's gap has passed — not on every sample.
+    func testAFailedGenreRequestStampsNothingAndIsAskedAgainAfterItsGap() async throws {
+        final class Clock { var now: Int64 = 1_700_000_000_000 }
+        let clock = Clock()
+        let facts = ReplayArtistFacts(store: JSONFileStore(directory: try makeTemporaryDirectory()), genresEnabled: true, nowMillis: { clock.now })
+        facts.cardProvider = { name in ReplayArtistCard(title: name, imageUrl: "https://example.test/face.jpg", browseId: "UCband") }
+        facts.tagProvider = { _ in nil }
+        facts.noticed("Offline Band")
+        await facts.resolvePending()
+        XCTAssertEqual(facts.replayBrowseId(for: "Offline Band"), "UCband", "the card landed before the genre request failed")
+        XCTAssertEqual(facts.replayGenres(for: "Offline Band"), [])
+
+        clock.now += 1_000
+        facts.noticed("Offline Band")
+        XCTAssertTrue(facts.pendingArtists.isEmpty, "a failed ask is not repeated per sample")
+
+        clock.now += ReplayArtistFacts.genreFailureRetryMs
+        facts.noticed("Offline Band")
+        XCTAssertEqual(facts.pendingArtists, ["Offline Band"], "a failure is not an answer: the artist is asked again")
+        facts.tagProvider = { _ in ["rock"] }
+        await facts.resolvePending()
+        XCTAssertEqual(facts.replayGenres(for: "Offline Band"), ["Rock"])
+        XCTAssertEqual(facts.replayBrowseId(for: "Offline Band"), "UCband", "what was already known survived the failure")
+    }
+
+    /// A real answer with no matching genre is remembered as asked, unlike a failure: it is not
+    /// asked about again until the retry interval has passed.
+    func testAGenreAnswerWithNoMatchCountsAsAsked() async throws {
+        final class Clock { var now: Int64 = 1_700_000_000_000 }
+        let clock = Clock()
+        let facts = ReplayArtistFacts(store: JSONFileStore(directory: try makeTemporaryDirectory()), genresEnabled: true, nowMillis: { clock.now })
+        facts.cardProvider = { name in ReplayArtistCard(title: name, imageUrl: "https://example.test/face.jpg", browseId: "UCband") }
+        facts.tagProvider = { _ in [] }
+        facts.noticed("Genreless")
+        await facts.resolvePending()
+        XCTAssertEqual(facts.replayGenres(for: "Genreless"), [])
+        clock.now += ReplayArtistFacts.genreFailureRetryMs + 1_000
+        facts.noticed("Genreless")
+        XCTAssertTrue(facts.pendingArtists.isEmpty, "an answer with no match is remembered as asked")
+        clock.now += Int64(ReplayArtistFacts.retryIntervalDays) * 86_400_000
+        facts.noticed("Genreless")
+        XCTAssertEqual(facts.pendingArtists, ["Genreless"], "like any miss, it expires")
+    }
+
+    /// Genres already stored are neither asked for again nor wiped by a failing service.
+    func testGenresAlreadyStoredAreKept() async throws {
+        let (facts, _) = try makeFacts()
+        facts.cardProvider = { name in ReplayArtistCard(title: name, imageUrl: "https://example.test/face.jpg", browseId: "UCband") }
+        facts.tagProvider = { _ in ["rock"] }
+        facts.noticed("Saved Band")
+        await facts.resolvePending()
+        XCTAssertEqual(facts.replayGenres(for: "Saved Band"), ["Rock"])
+        facts.tagProvider = { _ in nil }
+        facts.noticed("Saved Band")
+        XCTAssertTrue(facts.pendingArtists.isEmpty, "an artist whose genres are stored is not asked again")
+        XCTAssertEqual(facts.replayGenres(for: "Saved Band"), ["Rock"])
+    }
+
     func testNoticeDedupesWhileQueued() throws {
         let (facts, _) = try makeFacts()
         facts.noticed("Repeat")

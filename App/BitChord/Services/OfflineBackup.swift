@@ -1,5 +1,6 @@
 import AudioCache
 import BitChordCore
+import Downloads
 import Foundation
 import PlaybackPolicy
 import Sources
@@ -115,15 +116,36 @@ final class OfflineBackup {
             .map(\.song)
     }
 
+    /// Who served the whole copy under `key`, for a row's second line: YouTube Music for YouTube's
+    /// own copy (`<id>`, its `#original` revert, or an itag pinned before resolving such as
+    /// `#251`), the configured source's own name for a track played straight from that source, and
+    /// Addon for a substitute or a quality upgrade — the cache records no host for those, and a
+    /// source this install no longer knows reads the same.
+    static func sourceLabel(for key: AudioCacheKey, kindOfConfig: @MainActor (String) -> SourceKind?) -> String {
+        if key.isSubstitute || PlaybackSourceFactory.isUpgradeCopy(key) {
+            return SourceKind.addon.label
+        }
+        if let separator = key.trackID.firstIndex(of: "|") {
+            return kindOfConfig(String(key.trackID[..<separator]))?.label ?? SourceKind.addon.label
+        }
+        // An itag is ASCII digits only: `Character.isNumber` would also admit other scripts' digits.
+        let pinnedItag = key.rendition.map { !$0.isEmpty && $0.unicodeScalars.allSatisfy { (48...57).contains($0.value) } } ?? false
+        return key.rendition == nil || key.rendition == "original" || pinnedItag ? SourceKind.youtube.label : SourceKind.addon.label
+    }
+
     /// The songs that play with no connection, most recent first (the page then holds its rows in
-    /// place while open: ``ordered(_:places:)``).
-    func songs() async -> [Song] {
+    /// place while open: ``ordered(_:places:)``). Each row's `downloadFormat` names the largest of
+    /// its whole copies (``sourceLabel(for:kindOfConfig:)``, looked up through `kindOfConfig`, which
+    /// the screen passes from the source registry) and the summed size of those copies, formatted
+    /// as the Downloads page formats sizes. Incomplete copies are not in `completeRenditions()`, so
+    /// they change neither the total nor the label.
+    func songs(kindOfConfig: @MainActor (String) -> SourceKind?) async -> [Song] {
         guard let cache else { return [] }
         // A download's own cache entry (`#download`) is the Downloads page's, not a played copy.
         // Per track, its whole copies; it is offered when the player would play one of them.
-        var whole: [String: [AudioCacheKey]] = [:]
+        var whole: [String: [AudioCacheRendition]] = [:]
         for rendition in await cache.completeRenditions() where rendition.key.rendition != "download" {
-            whole[rendition.key.trackID, default: []].append(rendition.key)
+            whole[rendition.key.trackID, default: []].append(rendition)
         }
         let downloads = savedSongs()
         let saved = Set(downloads.map(\.videoId))
@@ -132,7 +154,7 @@ final class OfflineBackup {
             .filter { id, entry in
                 guard let keys = whole[id], !saved.contains(entry.song.videoId) else { return false }
                 let pinned = isPinned(entry.song.videoId)
-                return keys.contains { PlaybackSourceFactory.playsOffDisk($0, pinned: pinned, atmosAllowed: atmos) }
+                return keys.contains { PlaybackSourceFactory.playsOffDisk($0.key, pinned: pinned, atmosAllowed: atmos) }
             }
             .values.sorted { $0.seenAt > $1.seenAt }
             .map(\.song)
@@ -153,7 +175,18 @@ final class OfflineBackup {
             if firstRow[key] == nil { firstRow[key] = listed.count }
             listed.append(song)
         }
-        return listed
+        // The second line: the largest whole copy's source, and every whole copy's bytes summed.
+        // Ties go to the later key, so the label can't flip between visits on iteration order.
+        // A listed song whose copies somehow aren't here keeps the format it was noted with.
+        return listed.map { song in
+            guard let trackID = Self.trackID(of: song), let copies = whole[trackID],
+                  let largest = copies.max(by: { ($0.contentLength, $0.key) < ($1.contentLength, $1.key) })
+            else { return song }
+            var song = song
+            let bytes = copies.reduce(Int64(0)) { $0 + $1.contentLength }
+            song.downloadFormat = "\(Self.sourceLabel(for: largest.key, kindOfConfig: kindOfConfig)) · \(DownloadStorageUsage.formatted(bytes))"
+            return song
+        }
     }
 
     private static func foldKey(_ song: Song) -> String {
@@ -206,6 +239,10 @@ final class OfflineBackupObserver: PlaybackEventObserver {
     }
 
     func playback(didStart song: Song, durationMs: Int64, isPlaying: Bool, previous: Song?, previousListened: Bool, previousPositionMs: Int64) {
+        backup.note([song] + upcoming())
+    }
+
+    func playback(didSwapTo song: Song) {
         backup.note([song] + upcoming())
     }
 }

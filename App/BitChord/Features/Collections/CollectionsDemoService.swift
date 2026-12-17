@@ -4,6 +4,7 @@ import Canvas
 import Downloads
 import Foundation
 import InnerTube
+import Integrations
 import Replay
 
 /// Debug builds only: launched with `-collectionsDemo`, the Collections screens act as if a listener
@@ -94,7 +95,13 @@ final class CollectionsDemoService: CollectionsService {
     func renamePlaylist(playlistId: String, title: String) async throws {}
     func deletePlaylist(playlistId: String) async throws {}
     func songMenu(videoId: String) async throws -> SongMenu {
-        SongMenu(likeStatus: nil, inLibrary: false, addToLibraryToken: nil, removeFromLibraryToken: nil)
+        // `-songMenuLateRating`: the rating arrives as "liked" two seconds after it is asked, to see
+        // whether an open menu redraws when the answer lands.
+        if ProcessInfo.processInfo.arguments.contains("-songMenuLateRating") {
+            try await Task.sleep(for: .seconds(2))
+            return SongMenu(likeStatus: .like, inLibrary: false, addToLibraryToken: nil, removeFromLibraryToken: nil)
+        }
+        return SongMenu(likeStatus: nil, inLibrary: false, addToLibraryToken: nil, removeFromLibraryToken: nil)
     }
     func setLibraryStatus(token: String) async throws {}
     func downloadedPlaylistSongs(_ browseId: String) -> [Song]? { live.downloadedPlaylistSongs(browseId) }
@@ -115,6 +122,14 @@ final class CollectionsDemoService: CollectionsService {
     func albumCanvas(_ album: String, artist: String, spotifyFirst: Bool) async -> CanvasArtwork? {
         await live.albumCanvas(album, artist: artist, spotifyFirst: spotifyFirst)
     }
+
+    func spotifyTracks(_ playlistId: String,
+                       onPage: @escaping @MainActor @Sendable ([SpotifyLibraryTrack]) -> Void) async throws -> [SpotifyLibraryTrack] {
+        try await live.spotifyTracks(playlistId, onPage: onPage)
+    }
+
+    func spotifyArtwork(_ playlistId: String) async throws -> SpotifyPlaylistArtwork { try await live.spotifyArtwork(playlistId) }
+    func searchSongs(_ query: String) async throws -> [Song] { try await live.searchSongs(query) }
 
     func downloadState(_ videoId: String) -> DownloadState? { live.downloadState(videoId) }
     func isDownloaded(_ videoId: String) -> Bool { live.isDownloaded(videoId) }

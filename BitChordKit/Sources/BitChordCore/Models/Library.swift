@@ -105,6 +105,16 @@ public struct DetailPage: Codable, Hashable, Sendable {
     /// Whether this artist's channel can be subscribed to and whether it is; nil when the page
     /// doesn't offer it. Only set for an artist page fetched with a session.
     public var subscription: SubscriptionState?
+    /// Pictures made for the page's header, drawn there instead of the cover: one for a wide header
+    /// and one for a tall one. Only some of Spotify's own playlists have them.
+    public var wideHeaderUrl: String?
+    public var tallHeaderUrl: String?
+    public var hasHeaderPicture: Bool { wideHeaderUrl != nil || tallHeaderUrl != nil }
+
+    /// What a header of this shape draws: the picture made for it, else the other, else the cover.
+    public func headerArtwork(wide: Bool) -> String? {
+        (wide ? wideHeaderUrl ?? tallHeaderUrl : tallHeaderUrl ?? wideHeaderUrl) ?? thumbnailUrl
+    }
 
     public init(
         browseId: String,

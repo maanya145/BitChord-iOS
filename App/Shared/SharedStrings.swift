@@ -53,6 +53,10 @@ enum SharedStrings {
     static var widgetSquareLabel: String { tr("widget_square_label", "Now playing 2×2") }
     static var widgetWideLabel: String { tr("widget_wide_label", "Now playing 4×2") }
     static var widgetPillLabel: String { tr("widget_pill_label", "Now playing 4×1") }
+    static var widgetLargeLabel: String { tr("widget_large_label", "Now playing 4×4") }
+    static var widgetLargeDescription: String { tr("widget_large_description", "Album art with the track, progress and all playback controls, on a large square.") }
+    static var widgetNowPlayingLabel: String { tr("widget_now_playing_label", "Now playing") }
+    static var widgetLockScreenDescription: String { tr("widget_lock_screen_description", "The track on the Lock Screen, without playback controls. Tapping opens BitChord.") }
     static var widgetSquareDescription: String { tr("widget_square_description", "Album art with playback controls, in a square.") }
     static var widgetWideDescription: String { tr("widget_wide_description", "Album art with the track and playback controls, full width.") }
     static var widgetPillDescription: String { tr("widget_pill_description", "The track with Like, Shuffle and playback controls, in a single row.") }

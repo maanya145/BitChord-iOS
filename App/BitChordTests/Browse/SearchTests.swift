@@ -288,6 +288,23 @@ final class SearchTests: XCTestCase {
         XCTAssertTrue(history.recent.isEmpty)
     }
 
+    func testOnlyARecentTrackHasASongToHoldOrQueue() throws {
+        let track = SearchHistoryEntity(id: "v1", title: "Around the World", subtitle: "Daft Punk",
+                                        artworkUrl: "https://example.com/a.jpg", entityType: .track)
+        let song = try XCTUnwrap(track.song)
+        XCTAssertEqual(song.videoId, "v1")
+        XCTAssertEqual(song.title, "Around the World")
+        XCTAssertEqual(song.artist, "Daft Punk")
+        XCTAssertEqual(song.thumbnailUrl, "https://example.com/a.jpg")
+
+        for type in [SearchHistoryEntity.EntityType.album, .artist, .playlist] {
+            XCTAssertNil(SearchHistoryEntity(id: "MPREb_1", title: "X", subtitle: "", artworkUrl: nil, entityType: type).song,
+                         "\(type) has no song")
+        }
+        // Android's raw search terms, restored from a backup, are tracks with no video behind them.
+        XCTAssertNil(SearchHistoryEntity(id: "q:daft punk", title: "daft punk", subtitle: "", artworkUrl: nil, entityType: .track).song)
+    }
+
     // MARK: - Swipe to queue
 
     func testSwipingASearchHitQueuesItNextOrLastPerTheSetting() async throws {

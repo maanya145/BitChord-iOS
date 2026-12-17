@@ -37,7 +37,7 @@ final class ReplayEnrichmentTests: XCTestCase {
                 return links
             },
             searchArtist: { _ in card },
-            topTags: { _ in tags }
+            genres: { _ in tags }
         )
         return (enrichment, stats, facts)
     }
@@ -79,7 +79,7 @@ final class ReplayEnrichmentTests: XCTestCase {
                 return found
             },
             searchArtist: { _ in nil },
-            topTags: { _ in [] }
+            genres: { _ in [] }
         )
     }
 
@@ -159,15 +159,83 @@ final class ReplayEnrichmentTests: XCTestCase {
         XCTAssertEqual(facts.replayGenres(for: "Some Band"), [], "nothing was stored while off")
     }
 
-    func testLastFMTopTagsAreReadFromTheAnswerAndAskedByName() throws {
-        let answer = #"{"toptags":{"tag":[{"name":"shoegaze","count":100},{"name":"seen live","count":50}],"@attr":{"artist":"Slowdive"}}}"#
-        XCTAssertEqual(LastFMArtistTags.names(in: Data(answer.utf8)), ["shoegaze", "seen live"])
-        XCTAssertEqual(LastFMArtistTags.names(in: Data(#"{"error":6,"message":"Artist not found"}"#.utf8)), [])
-        let url = try XCTUnwrap(LastFMArtistTags.url(artist: "Simon & Garfunkel", apiKey: "k"))
-        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
-        XCTAssertEqual(items?.first { $0.name == "artist" }?.value, "Simon & Garfunkel")
-        XCTAssertEqual(items?.first { $0.name == "method" }?.value, "artist.gettoptags")
-        XCTAssertEqual(url.host, "ws.audioscrobbler.com")
+    // MARK: MusicBrainz (ports ArtistGenresTest)
+
+    private func mbArtist(_ name: String, tags: [(String, Int)], aliases: [String] = []) -> String {
+        let tagList = tags.map { "{\"name\":\"\($0.0)\",\"count\":\($0.1)}" }.joined(separator: ",")
+        let aliasList = aliases.map { "{\"name\":\"\($0)\"}" }.joined(separator: ",")
+        return "{\"name\":\"\(name)\",\"sort-name\":\"\(name)\",\"aliases\":[\(aliasList)],\"tags\":[\(tagList)]}"
+    }
+
+    private func mbSearch(_ artists: [String]) -> String {
+        "{\"artists\":[" + artists.joined(separator: ",") + "]}"
+    }
+
+    private func mbFacts(answer: String, artist: String) -> ReplayArtistFacts {
+        let facts = ReplayArtistFacts(store: JSONFileStore(directory: makeTemporaryDirectory(self)), genresEnabled: true)
+        facts.tagProvider = { _ in MusicBrainzArtistGenres.tagNames(in: Data(answer.utf8), artist: artist) }
+        return facts
+    }
+
+    /// Most voted first, non-genres dropped, at most two kept (Android's `most voted genres
+    /// first, non-genres dropped`).
+    func testAMusicBrainzAnswerGivesTheMostVotedGenresFirst() async throws {
+        let body = mbSearch([mbArtist("Radiohead", tags: [("british", 40), ("rock", 10), ("alternative rock", 30), ("seen live", 50)])])
+        XCTAssertEqual(MusicBrainzArtistGenres.tagNames(in: Data(body.utf8), artist: "radiohead"),
+                       ["seen live", "british", "alternative rock", "rock"])
+        let facts = mbFacts(answer: body, artist: "radiohead")
+        facts.noticed("Radiohead")
+        await facts.resolvePending()
+        XCTAssertEqual(facts.replayGenres(for: "Radiohead"), ["Alternative Rock", "Rock"])
+    }
+
+    /// Somebody else with a similar name is not used.
+    func testSomebodyElseWithASimilarNameIsNotUsed() {
+        let body = mbSearch([mbArtist("Radiohead Tribute Band", tags: [("rock", 5)])])
+        XCTAssertTrue(MusicBrainzArtistGenres.tagNames(in: Data(body.utf8), artist: "Radiohead").isEmpty)
+    }
+
+    /// An alias is the same artist.
+    func testAnAliasIsTheSameArtist() async throws {
+        let body = mbSearch([mbArtist("Ye", tags: [("hip hop", 9)], aliases: ["Kanye West"])])
+        XCTAssertEqual(MusicBrainzArtistGenres.tagNames(in: Data(body.utf8), artist: "Kanye West"), ["hip hop"])
+        let facts = mbFacts(answer: body, artist: "Kanye West")
+        facts.noticed("Kanye West")
+        await facts.resolvePending()
+        XCTAssertEqual(facts.replayGenres(for: "Kanye West"), ["Hip-Hop"])
+    }
+
+    /// Nothing usable in the response gives nothing.
+    func testNothingUsableInTheResponseGivesNothing() {
+        XCTAssertTrue(MusicBrainzArtistGenres.tagNames(in: Data(#"{"artists":[]}"#.utf8), artist: "x").isEmpty)
+        XCTAssertTrue(MusicBrainzArtistGenres.tagNames(in: Data("not json".utf8), artist: "x").isEmpty)
+    }
+
+    /// Quotes in a name can't break out of the phrase.
+    func testQuotesInANameCannotBreakOutOfThePhrase() throws {
+        XCTAssertEqual(MusicBrainzArtistGenres.query(for: " The \"Band\" "), "artist:\"The \\\"Band\\\"\"")
+        let url = try XCTUnwrap(MusicBrainzArtistGenres.url(for: "Slowdive"))
+        XCTAssertEqual(url.absoluteString, "https://musicbrainz.org/ws/2/artist/?fmt=json&limit=5&query=artist%3A%22Slowdive%22")
+    }
+
+    /// What a genre search sends — only the artist's name, in a quoted phrase, with Android's
+    /// User-Agent — and that a non-200 is a failure, not an empty answer.
+    func testAGenreSearchSendsOnlyTheNameAndFailsOnANon200() async throws {
+        let body = mbSearch([mbArtist("Slowdive", tags: [("shoegaze", 12)])])
+        let http = HTTPRecordingStub { _ in .json(body) }
+        let tags = await MusicBrainzArtistGenres.fetch(artist: "Slowdive", version: "1.3", session: http.session)
+        XCTAssertEqual(tags, ["shoegaze"])
+        let request = try XCTUnwrap(http.requests.first)
+        XCTAssertEqual(request.url.host, "musicbrainz.org")
+        let items = try XCTUnwrap(URLComponents(url: request.url, resolvingAgainstBaseURL: false)?.queryItems)
+        XCTAssertEqual(Set(items.map(\.name)), ["fmt", "limit", "query"], "only the artist's name is sent")
+        XCTAssertEqual(items.first { $0.name == "limit" }?.value, "5")
+        XCTAssertEqual(items.first { $0.name == "query" }?.value, "artist:\"Slowdive\"")
+        XCTAssertEqual(request.headers["user-agent"], "BitChord/1.3 ( https://github.com/kushagrasinghx/BitChord )")
+
+        let failing = HTTPRecordingStub { _ in .status(503) }
+        let none = await MusicBrainzArtistGenres.fetch(artist: "Slowdive", version: "1.3", session: failing.session)
+        XCTAssertNil(none, "a 503 is MusicBrainz shedding load, not an answer")
     }
 
     func testTheAppWiresTheArtistLookupsAndTheRecorderIntoTheFacts() {

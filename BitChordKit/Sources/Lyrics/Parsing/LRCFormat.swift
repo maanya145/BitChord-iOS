@@ -12,22 +12,35 @@ public enum LRCFormat {
     /// between two sung phrases. A stamp with nothing after it closes the final line, so it
     /// always survives.
     ///
+    /// `[00:12.00][00:45.00]Chorus` is one line sung at each of its stamps: the compressed
+    /// form many files use for a repeated chorus. Some writers put a space between the
+    /// stamps, so only words end the run. Word stamps on such a line are sung at each
+    /// stamp too (`wordShiftMs`).
+    ///
     /// Lines written by `enhancedLRC` come back word-synced, with their duet side.
     public static func parse(_ lrc: String) -> [LyricLine] {
-        let all = lrc.kLines.compactMap { line -> LyricLine? in
-            guard let match = stamp.firstMatch(in: line) else { return nil }
-            let body = line.kSubstring(from: match.end)
+        let all = lrc.kLines.flatMap { line -> [LyricLine] in
+            guard let first = stamp.firstMatch(in: line) else { return [] }
+            let (more, rest) = furtherStamps(line.kSubstring(from: first.end))
+            let stamps = [milliseconds(first.groupValues[1], first.groupValues[2], first.groupValues[3])] + more
             // Detect the RTL marker that was written by `enhancedLRC`.
-            let (text, alignment) = strippingAlignmentMarker(body)
-            return LyricLine(
-                timeMs: milliseconds(match.groupValues[1], match.groupValues[2], match.groupValues[3]),
-                // Stripped rather than rebuilt from the runs below: the spacing and
-                // punctuation between two words belong to the line, and re-joining the words
-                // with single spaces would quietly rewrite a line that never had them.
-                text: wordStamp.replacing(in: text, with: "").kTrimmed,
-                words: wordRuns(text),
-                alignment: alignment
-            )
+            let (body, alignment) = strippingAlignmentMarker(rest)
+            // Stripped rather than rebuilt from the runs below: the spacing and punctuation
+            // between two words belong to the line, and re-joining the words with single
+            // spaces would quietly rewrite a line that never had them.
+            let text = wordStamp.replacing(in: body, with: "").kTrimmed
+            // Trailing whitespace is not a space after the last word: it would turn the
+            // gluing on for a line that has no spaces anywhere else.
+            let words = wordRuns(body.kTrimmedEnd)
+            return stamps.map { time -> LyricLine in
+                let shift = words.first.map { wordShiftMs(copy: time, of: stamps, firstWordMs: $0.startMs) } ?? 0
+                return LyricLine(
+                    timeMs: time,
+                    text: text,
+                    words: words.map { LyricWord(startMs: $0.startMs + shift, endMs: $0.endMs + shift, text: $0.text) },
+                    alignment: alignment
+                )
+            }
         }.kSortedBy(\.timeMs)
 
         let kept = all.enumerated().filter { index, line in
@@ -44,6 +57,26 @@ public enum LRCFormat {
             return [LyricLine(timeMs: 0, text: "")] + kept
         }
         return kept
+    }
+
+    /// The stamps that follow a line's first one, as times, and the body after them: the
+    /// rest of a `[00:12.00][00:45.00]Chorus` run.
+    static func furtherStamps(_ rest: String) -> (times: [Int], body: String) {
+        var times = [Int]()
+        var body = rest
+        while let next = stamp.firstMatch(in: body), body.kSubstring(0, next.start).kIsBlank {
+            times.append(milliseconds(next.groupValues[1], next.groupValues[2], next.groupValues[3]))
+            body = body.kSubstring(from: next.end)
+        }
+        return (times, body)
+    }
+
+    /// How far the word stamps of one copy of a compressed line move. A writer stamps the
+    /// words once, against one of the line's stamps: the latest that has come by the first
+    /// word, or the earliest when that word is stamped a hair before its line. Every other
+    /// copy is sung that much earlier or later; left alone, it would show already lit.
+    static func wordShiftMs(copy: Int, of stamps: [Int], firstWordMs: Int) -> Int {
+        copy - (stamps.filter { $0 <= firstWordMs }.max() ?? stamps.min() ?? copy)
     }
 
     /// Strip the alignment marker written by `enhancedLRC` and return the clean body with
@@ -67,22 +100,17 @@ public enum LRCFormat {
     /// source stays line-synced through this.
     private static func wordRuns(_ body: String) -> [LyricWord] {
         let marks = wordStamp.allMatches(in: body)
-        if marks.isEmpty { return [] }
-        let runs = marks.enumerated().map { index, mark -> (Int, String) in
-            let until = marks.kGet(index + 1)?.start ?? body.kLength
-            return (
-                milliseconds(mark.groupValues[1], mark.groupValues[2], mark.groupValues[3]),
-                body.kSubstring(mark.end, until)
+        let starts = marks.map { milliseconds($0.groupValues[1], $0.groupValues[2], $0.groupValues[3]) }
+        // The next run's stamp is this one's end, including when that run is the closing
+        // terminator, which is the only thing that gives the last word an end. A run with no
+        // space after it is one syllable of a word that carries on.
+        return gluedWords(marks.indices.map { index in
+            TimedRun(
+                startMs: starts[index],
+                endMs: starts.kGet(index + 1) ?? starts[index],
+                raw: body.kSubstring(marks[index].end, marks.kGet(index + 1)?.start ?? body.kLength)
             )
-        }
-        return runs.enumerated().compactMap { index, run in
-            let (startMs, text) = run
-            if text.kIsBlank { return nil }
-            // The next run's stamp is this word's end — including when that run is the
-            // closing terminator, which is the only thing that gives the last word an end.
-            let endMs = runs.kGet(index + 1)?.0 ?? startMs
-            return LyricWord(startMs: startMs, endMs: max(endMs, startMs), text: text.kTrimmed)
-        }
+        })
     }
 
     /// Two digits mean centiseconds, three mean milliseconds.

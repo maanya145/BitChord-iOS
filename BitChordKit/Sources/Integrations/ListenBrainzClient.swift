@@ -102,6 +102,25 @@ public actor ListenBrainzClient {
         return await post(token: token, body: body)
     }
 
+    /// Submits a finished (`single`) listen and classifies offline/transient failures separately
+    /// from permanent token/payload rejections for offline queueing.
+    public func submitFinishedOutcome(
+        token: String,
+        song: Song?,
+        startMs: Int64,
+        endMs: Int64,
+        durationMsOverride: Int64? = nil,
+        primaryArtistOnly: Bool = false
+    ) async -> ScrobbleSubmissionOutcome {
+        guard !token.isEmpty, let song,
+              let body = Self.finishedBody(
+                  song: song, startMs: startMs, endMs: endMs,
+                  durationMsOverride: durationMsOverride, primaryArtistOnly: primaryArtistOnly
+              )
+        else { return .rejectedPermanent }
+        return await postOutcome(token: token, body: body)
+    }
+
     /// Submits a finished (`single`) listen. Returns `false` (never throws) on
     /// missing input or failure, mirroring the Kotlin.
     @discardableResult
@@ -113,16 +132,17 @@ public actor ListenBrainzClient {
         durationMsOverride: Int64? = nil,
         primaryArtistOnly: Bool = false
     ) async -> Bool {
-        guard !token.isEmpty, let song,
-              let body = Self.finishedBody(
-                  song: song, startMs: startMs, endMs: endMs,
-                  durationMsOverride: durationMsOverride, primaryArtistOnly: primaryArtistOnly
-              )
-        else { return false }
-        return await post(token: token, body: body)
+        await submitFinishedOutcome(
+            token: token, song: song, startMs: startMs, endMs: endMs,
+            durationMsOverride: durationMsOverride, primaryArtistOnly: primaryArtistOnly
+        ) == .sent
     }
 
     private func post(token: String, body: Data) async -> Bool {
+        await postOutcome(token: token, body: body) == .sent
+    }
+
+    private func postOutcome(token: String, body: Data) async -> ScrobbleSubmissionOutcome {
         var request = URLRequest(url: Self.submitURL)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -130,9 +150,12 @@ public actor ListenBrainzClient {
         request.httpBody = body
         do {
             let (_, response) = try await session.data(for: request)
-            return (response as? HTTPURLResponse).map { (200 ... 299).contains($0.statusCode) } ?? false
+            guard let http = response as? HTTPURLResponse else { return .retryLater }
+            if (200 ... 299).contains(http.statusCode) { return .sent }
+            if (400 ... 404).contains(http.statusCode) { return .rejectedPermanent }
+            return .retryLater
         } catch {
-            return false
+            return .retryLater
         }
     }
 }

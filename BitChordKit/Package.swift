@@ -61,6 +61,7 @@ let modules: [(name: String, dependencies: [Target.Dependency])] = [
 /// `TEST_DEPENDENCY_<NAME>` so the test can compile it out on a manifest without it (`canImport`
 /// alone isn't enough: a sibling's module is built either way).
 let extraTestDependencies: [String: [String]] = [
+    "AudioCache": ["StreamResolution"],
     "Downloads": ["StreamResolution"],
     // The Playback tests name AudioDSP's LoudnessReadout directly (the processor protocol hands one
     // to the engine); declaring it keeps that a contract rather than a transitive accident.
@@ -78,13 +79,13 @@ let package = Package(
     defaultLocalization: "en",
     platforms: [.iOS(.v17), .macOS(.v14)],
     products: [
-        .library(name: "BitChordKit", targets: modules.map(\.name)),
+        .library(name: "BitChordKit", targets: modules.map(\.name) + ["CrashReporting"]),
     ],
     // NetworkLibrary streams SMB shares through AMSMB2 (LGPL-2.1, wraps libsmb2);
-    // every other module stays dependency-free.
+    // Automix runs ONNX Runtime; CrashReporting wraps Sentry (MIT).
     dependencies: [
         .package(url: "https://github.com/amosavian/AMSMB2.git", from: "4.0.0"),
-        .package(url: "https://github.com/microsoft/onnxruntime-swift-package-manager", exact: "1.24.2"),
+        .package(path: "../Vendor/onnxruntime-swift-package-manager"),
     ],
     targets: modules.map { module in
         .target(name: module.name, dependencies: module.dependencies, resources: moduleResources[module.name])
@@ -95,6 +96,14 @@ let package = Package(
         // multiply is an out-of-line call and one track's analysis takes ten times longer.
         // Never -ffast-math: the analyzer is tuned against exact IEEE behaviour.
         .target(name: "AutomixAnalyzer", cxxSettings: [.unsafeFlags(["-O3"])]),
+        .target(name: "CrashReporting", dependencies: ["Sentry"], linkerSettings: [.linkedLibrary("c++")]),
+        // Sentry's own package makes every build download all seven of its variants (915 MB); this
+        // is the one it calls Sentry. URL and checksum are from its Package.swift at 9.37.0.
+        .binaryTarget(
+            name: "Sentry",
+            url: "https://github.com/getsentry/sentry-cocoa/releases/download/9.37.0/Sentry.xcframework.zip",
+            checksum: "93ce95ade665fa27cc05c9b3e644cc4c9c599b39aaa49dae5b9b79041db30126"
+        ),
         // Shared test helpers (URLProtocol stubs, in-memory stores, fixture loading).
         // Only test targets depend on it; it never ships in the app.
         .target(name: "BitChordTestSupport", dependencies: [core]),

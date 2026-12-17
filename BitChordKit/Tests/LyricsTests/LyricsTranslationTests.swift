@@ -127,6 +127,15 @@ final class LyricsTranslationTests: XCTestCase {
         XCTAssertEqual(result, .unavailable)
     }
 
+    func testAnAnswerInChineseSplitsBackIntoItsLines() async {
+        // Google's Chinese answer closes each marker on U+E000 instead of U+E001.
+        let (translator, _) = translator { _ in .ok(#"[[["春天的小路\n","x",null],["0001\n","x",null],["花园里的雨","x",null]],null,"ja"]"#) }
+        let result = await translator.translate(trackId: "x", lines: japanese, targetLanguage: "zh-CN")
+        guard case .translated(let lines, let source, _) = result else { return XCTFail("\(result)") }
+        XCTAssertEqual(source, "ja")
+        XCTAssertEqual(lines.map(\.text), ["春天的小路", "", "花园里的雨"])
+    }
+
     func testANetworkFailureLeavesTheOriginalOnScreen() async {
         let (translator, _) = translator { _ in .status(503) }
         let translated = await translator.translate(trackId: "x", lines: japanese, targetLanguage: "en")

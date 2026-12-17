@@ -4,6 +4,7 @@ import BitChordCore
 import Playback
 import PlaybackPolicy
 import Sources
+import StreamResolution
 
 // Ports the resolving data source of PlaybackService.kt: where each queue row's bytes come from.
 // Android resolved its `bitchord://` URIs lazily inside the data source; here each PlayableItem
@@ -23,6 +24,7 @@ final class PlaybackSourceFactory {
     /// The app's resolver (Sources' SourceResolver over StreamResolution): substitutes, pinned
     /// source tracks and YouTube, raced.
     let resolver: any StreamResolving
+    var networkWait = NetworkBlockPlayback()
     /// YouTube's own walk, for re-minting an expired or refused YouTube URL. Going back through
     /// the SourceResolver there could answer with a different file under the same cache entry.
     let youTube: (any StreamResolving)?
@@ -71,22 +73,54 @@ final class PlaybackSourceFactory {
     var isUnmetered: () -> Bool = { false }
     /// Whether `videoId` is still the track playing.
     var isPlaying: (String) -> Bool = { _ in false }
+    /// Whether `videoId` is still in the queue: a copy waiting for its row to become current
+    /// (``completeLater(_:source:videoId:)``) gives up once the queue has let go of the row.
+    var isQueued: (String) -> Bool = { _ in true }
     /// How long a segmented copy plays before its missing parts are fetched: past the start, and
     /// past a skip.
     var completionDelay: Duration = .seconds(10)
+    /// How long a segmented copy opened ahead of time is waited for to become current before its
+    /// missing parts are let go of: the gapless preload opens the next row while the track before
+    /// it still plays, so the wait is that track's remainder. A pause longer than this leaves
+    /// the copy to the player's own reads.
+    var completionWait: Duration = .seconds(3_600)
 
     /// Fetches what a played segmented copy is missing (an upgrade starts it mid-track; a seek
     /// skips some), so the entry is whole. The cache joins any fetch the player already has under
     /// way: no byte is fetched twice.
+    ///
+    /// A copy the engine's gapless preload opened ahead of time isn't playing when the delay has
+    /// passed, so the fetch first waits for the row to become current, and gives up on a row the queue no longer holds, an open another copy has
+    /// replaced, or one that never becomes current within ``completionWait``.
     func completeLater(_ key: AudioCacheKey, source: SegmentedAudioSource, videoId: String) {
         guard let cache else { return }
         let delay = completionDelay
+        let deadline = ContinuousClock.now + completionWait
         Task { [weak self] in
+            while let factory = self, !factory.isPlaying(videoId) {
+                // Still wanted: in the queue, on this copy, and inside the wait's deadline.
+                guard factory.isQueued(videoId), factory.playingKeys.key(for: videoId) == key.rawValue,
+                      ContinuousClock.now < deadline,
+                      (try? await Task.sleep(for: .milliseconds(250))) != nil else { return }
+            }
             // Still this copy: an upgrade that swapped another in meanwhile leaves this one unread.
             guard (try? await Task.sleep(for: delay)) != nil,
                   let self, self.isUnmetered(), self.isPlaying(videoId), self.playingKeys.key(for: videoId) == key.rawValue else { return }
             let whole = await cache.cacheCompletely(key, source: source)
             TrackLog.d(Self.logCategory, "segmented copy \(key) \(whole ? "is whole" : "is not whole yet")", about: videoId)
+        }
+    }
+
+    /// Fetches together the blocks a segmented copy's opening would read one after another
+    /// (``SegmentedAudioSource/walkBlocks``), while the row still plays `videoId`, so the opening
+    /// reads them off the disk.
+    func warmWalk(_ key: AudioCacheKey, source: SegmentedAudioSource, videoId: String) {
+        guard let cache else { return }
+        Task { [weak self] in
+            let factory = self
+            await cache.warmRanges(key, source: source, ranges: source.walkBlocks, concurrency: BitChordHTTP.maxConnectionsPerHost) {
+                await MainActor.run { factory?.isPlaying(videoId) ?? false }
+            }
         }
     }
     /// Whether the device has no connection: a row then plays any whole copy it has on disk.
@@ -103,8 +137,8 @@ final class PlaybackSourceFactory {
     /// The cache key each video id's playing copy was last opened under, for Automix's
     /// `cacheKey(of:)`. Written from the asset factories, read from the analyzer's queue.
     let playingKeys = PlayingCacheKeys()
-    /// The streams read-ahead's source race found for the tracks ahead (Direct source stream's
-    /// Queue only), played by the track each was found for.
+    /// The copies found for tracks ahead, by read-ahead's race or the engine's background open,
+    /// shared with the track's byte prefetch and later opens.
     let readAheadStreams = ReadAheadStreams()
     /// How long a row the queue has reached (a skip, an advance) waits for its look ahead,
     /// counted from when the lookup started (Android `DirectSourceGate.LOOKUP_TIMEOUT_MS`).
@@ -381,7 +415,10 @@ final class PlaybackSourceFactory {
                     let factory = self
                     await MainActor.run { factory?.completeLater(key, source: source, videoId: song.videoId) }
                 }
-                return cache.makeAsset(for: key, source: source)
+                let asset = cache.makeAsset(for: key, source: source)
+                let factory = self
+                await MainActor.run { factory?.warmWalk(key, source: source, videoId: song.videoId) }
+                return asset
             }
             // Let go of mid-wait: not settled on the playlist, which the engine would keep for this
             // item's next open.
@@ -550,7 +587,7 @@ final class PlaybackSourceFactory {
     private func streamAssetFactory(for song: Song) -> PlayableItem.ResolvedAssetFactory {
         let youTube = self.youTube
         let pinned = isPinnedToYouTube(song)
-        let resolver = pinned ? youTube! : self.resolver
+        let resolver = networkWait.wrapping(pinned ? youTube! : self.resolver, fallback: pinned ? self.resolver : nil)
         let cache = self.cache
         let facts = self.facts
         let session = self.session
@@ -705,6 +742,9 @@ final class PlaybackSourceFactory {
                         // Always: the next row resolved while the playing one runs.
                         if ahead, wanted.waitsForSources, !pinned { refind = waitingRace }
                     }
+                    if ahead, picked.origin != .youtube, !picked.belowRequest {
+                        readAheadStreams.put(picked, for: song.videoId, request: wanted, atmosAllowed: atmos)
+                    }
                 } catch {
                     TrackLog.w(PlaybackSourceFactory.logCategory, "resolving '\(song.title)' failed after \(TrackLog.ms(since: started))ms", error: error, about: song.videoId)
                     throw error
@@ -754,7 +794,9 @@ final class PlaybackSourceFactory {
                 playingKeys.set(key.rawValue, for: song.videoId, item: itemID)
                 let factory = self
                 await MainActor.run { factory?.completeLater(key, source: source, videoId: song.videoId) }
-                return (cache.makeAsset(for: key, source: source), stream)
+                let asset = cache.makeAsset(for: key, source: source)
+                await MainActor.run { factory?.warmWalk(key, source: source, videoId: song.videoId) }
+                return (asset, stream)
             }
             // Let go of mid-wait: not settled on the playlist, which the engine would keep for this
             // item's next open.
@@ -809,15 +851,15 @@ final class PlaybackSourceFactory {
     ///   googlevideo;
     /// - a downloaded or pinned-to-YouTube row plays a file (or a rendition read-ahead does not
     ///   fill);
-    /// - the stream URL warmed is YouTube's, never an add-on's answer (see `warmer` below), except
+    /// - the stream URL warmed is YouTube's, falling back to the full lookup on a permanent refusal, except
     ///   with Direct source stream's Queue only, where the whole race runs and waits for the ranked
     ///   sources, and its answer is kept for the track to start on (its copy then goes onto disk:
     ///   the next track's whole on an unmetered connection, otherwise only the opening);
     /// - when a source outranks YouTube for this request, only the stream URL is warmed: read-ahead
     ///   resolving to YouTube on its own would write Opus into the entry a substitute is about to
     ///   fill from another server, under the same key. Except Off's next track, when a quick source
-    ///   has it (``quickCopy``, Android's `prefetchSubstitute`): the track's open asks it first and
-    ///   starts on its answer, and read-ahead fetches that same copy whole;
+    ///   has it (``quickCopy``, Android's `prefetchSubstitute`), or the background open found a
+    ///   source's copy in the full race: read-ahead fetches that same copy whole;
     /// - with Always and a source ranked above YouTube, nothing: the track's open asks the sources
     ///   itself, and a YouTube URL warmed for it would go unused (Android switches ordinary
     ///   read-ahead off in Direct mode).
@@ -833,6 +875,7 @@ final class PlaybackSourceFactory {
         // `resolver` it would be the whole race, every add-on searched and asked for a stream of a
         // track that may never play, with URLs minted minutes before they're used.
         let warmer = youTube ?? resolver
+        let hasYouTubeWarmer = youTube != nil
         let onRefused = self.onRefused
         let session = self.session
         let atmos = atmosAllowed()
@@ -921,20 +964,29 @@ final class PlaybackSourceFactory {
             } else {
                 warmUp = {
                     await holdForStart()
-                    _ = try await warmer.resolveStream(for: song, request: request)
+                    do {
+                        _ = try await warmer.resolveStream(for: song, request: request)
+                    } catch let refusal as StreamResolutionError where refusal.isPermanent {
+                        // This row needs a source's copy to play; find it before it is reached.
+                        if hasYouTubeWarmer, !refused {
+                            _ = try? await resolver.resolveStream(for: song, request: request)
+                        }
+                        try Task.checkCancellation()
+                        // Remember YouTube's refusal even when the sources warmed successfully.
+                        throw refusal
+                    }
                 }
                 if isNext, !needsSource, !request.readsAheadFromSources, !refused, quickCopy != nil {
-                    // Off: the quick sources' copy of the next track, whole onto disk. Only the
-                    // track's open (the engine's gapless preload) asks them, and it starts on what
-                    // it keeps, so read-ahead never fetches a copy the open didn't choose.
+                    // Off: the next track's chosen source copy, whole onto disk. The background
+                    // open asks the quick sources, then the full race if needed, and keeps its pick.
                     let copy = LookAheadCopySource {
                         // The open asks once the playing track sounds; give it that long to start.
                         let deadline = ContinuousClock.now + soundingWait + .seconds(5)
                         while readAheadStreams.stream(for: song.videoId, request: request, atmosAllowed: atmos) == nil, ContinuousClock.now < deadline {
                             if let running = readAheadStreams.lookup(for: song.videoId, request: request, atmosAllowed: atmos) {
                                 _ = try? await running.value
-                                break
                             }
+                            // A quick miss can still be followed by the background open's full race.
                             try await Task.sleep(for: .milliseconds(250))
                         }
                         // Only a kept answer: one the open let go of (it started the row on another
@@ -1213,10 +1265,6 @@ final class ReadAheadStreams: @unchecked Sendable {
 /// under the sources' key (YouTube's stand-in). Found once, however often the cache asks (its
 /// whole-file pass retries); only a lookup that failed is asked again.
 final class LookAheadCopySource: AudioRangeDataSource, @unchecked Sendable {
-    struct NoCopy: Error, CustomStringConvertible {
-        var description: String { "the look ahead found no copy of the sources' to fetch" }
-    }
-
     private let find: @Sendable () async throws -> (any AudioRangeDataSource)?
     private let lock = NSLock()
     private var finding: Task<any AudioRangeDataSource, Error>?
@@ -1232,7 +1280,7 @@ final class LookAheadCopySource: AudioRangeDataSource, @unchecked Sendable {
             if let finding { return finding }
             let find = self.find
             let task = Task<any AudioRangeDataSource, Error> {
-                guard let source = try await find() else { throw NoCopy() }
+                guard let source = try await find() else { throw AudioCacheError.noCopy }
                 return source
             }
             finding = task
@@ -1244,7 +1292,7 @@ final class LookAheadCopySource: AudioRangeDataSource, @unchecked Sendable {
         } catch {
             // A failed lookup is asked again on the cache's next retry; a copy that isn't the
             // sources' stays the answer, rather than a fresh race on every retry.
-            if !(error is NoCopy) { lock.withLock { if finding == task { finding = nil } } }
+            if (error as? AudioCacheError) != .noCopy { lock.withLock { if finding == task { finding = nil } } }
             throw error
         }
         let expected = lock.withLock { () -> Int64? in

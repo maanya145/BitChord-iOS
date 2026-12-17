@@ -4,13 +4,14 @@ import os
 
 /// Where the player gets its lyrics.
 ///
-/// Sixteen sources (`LyricsSource`), tried in the user's priority order:
-///  - BiniLyrics, BetterLyrics and PaxSenix — Apple Music TTML, per-syllable, from
+/// The sources (`LyricsSource`), tried in the user's priority order; a hidden one is never
+/// asked, whatever the saved settings say:
+///  - lrc.red, Apple Music TTML filed by ISRC and the catalogue BiniLyrics itself answers from.
+///  - BiniLyrics and BetterLyrics — Apple Music TTML, per-syllable, from
 ///    independent hosts so one having a bad day doesn't cost the timing.
 ///  - LyricsPlus — the YouLy+ backend; finest timing of the lot, flakiest hosting.
-///  - SimpMusic — keyed on the video id, so it can't fetch the wrong edit.
 ///  - Unison — contributed rather than licensed; thin, occasionally the only place a track exists.
-///  - LRCLIB, Musixmatch, KuGou, Megalobiz — line-synced, but between them almost always up.
+///  - LRCLIB, KuGou — line-synced, but between them almost always up.
 ///  - YouTube captions and the YouTube Music Lyrics tab — keyed on the playing video.
 ///  - Genius — plain text, last resort.
 ///
@@ -28,12 +29,13 @@ import os
 ///
 /// Everything above matches a *name*, and a name is ambiguous in a way that matters: a
 /// single and its album cut share a title, an artist and very nearly a length, and
-/// routinely differ in the words. An ISRC names one recording and settles it. BiniLyrics
-/// and LyricsPlus accept one, and BiniLyrics is also the one that hands them out.
+/// routinely differ in the words. An ISRC names one recording and settles it. lrc.red,
+/// BiniLyrics and LyricsPlus accept one, and BiniLyrics is also the one that hands them out.
 ///
 /// So the recording is settled *before* anybody is asked for words: one small search
-/// against BiniLyrics, capped at `identifyTimeout` and remembered against the video id — a
-/// track asked about twice pays for this once. A downloaded or local file can skip it: its
+/// against BiniLyrics, capped at `identifyTimeout` and remembered against the video id and the
+/// length it was matched at — a track asked about twice pays for this once, and a copy of
+/// another length is identified for that length. A downloaded or local file can skip it: its
 /// own tags name the recording (`LyricsTrack.isrc`).
 ///
 /// Only run when BiniLyrics is enabled. A source somebody has turned off is a source this
@@ -50,9 +52,9 @@ public final class LyricsRepository: Sendable {
 
     private let providers: [LyricsSource: any LyricsProvider]
     private let identifier: (any LyricsRecordingIdentifier)?
-    private let paxSenix: PaxSenixProvider?
-    /// Where found lyrics are kept for a track with no connection; nil keeps nothing.
-    private let store: LyricsDiskStore?
+    /// Where found lyrics, and the provider a listener picked for a song, are kept for a track
+    /// with no connection; nil keeps nothing.
+    let store: LyricsDiskStore?
     private let recordings = LyricsISRCMemory(capacity: 100)
 
     /// - Parameters:
@@ -71,15 +73,13 @@ public final class LyricsRepository: Sendable {
     ) {
         self.store = store
         let innerTube = innerTube ?? LyricsWebRemixClient(session: session)
-        let paxSenix = PaxSenixProvider(session: session)
-        let bini = BiniLyricsProvider(session: session)
+        let documents = LyricsDocuments(session: session)
+        let bini = BiniLyricsProvider(session: session, documents: documents)
         var providers: [LyricsSource: any LyricsProvider] = [
+            .lrcRed: LrcRedProvider(session: session, documents: documents),
             .biniLyrics: bini,
             .betterLyrics: BetterLyricsProvider(endpoint: .apple, session: session),
             .betterLyricsPortato: BetterLyricsProvider(endpoint: .portato, session: session),
-            .paxSenix: PaxSenixAppleRoute(provider: paxSenix),
-            .paxSenixSpotify: PaxSenixSpotifyRoute(provider: paxSenix),
-            .paxSenixMusixmatch: PaxSenixMusixmatchRoute(provider: paxSenix),
             .lyricsPlus: LyricsPlusProvider(session: session),
             .simpMusic: SimpMusicProvider(session: session),
             .unison: UnisonProvider(session: session),
@@ -88,28 +88,20 @@ public final class LyricsRepository: Sendable {
             .megalobiz: MegalobizProvider(session: session),
             .kuGou: KuGouProvider(session: session),
             .lrcLib: LrcLibProvider(session: session),
-            .musixmatch: MusixmatchProvider(session: session),
             .genius: GeniusProvider(session: session),
         ]
         for (source, provider) in overrides { providers[source] = provider }
         self.providers = providers
         self.identifier = identifier ?? (overrides[.biniLyrics] == nil ? bini : overrides[.biniLyrics] as? any LyricsRecordingIdentifier)
-        self.paxSenix = paxSenix
-    }
-
-    /// The api.paxsenix.org key the two authenticated PaxSenix sources send.
-    public func setPaxSenixAPIKey(_ key: String) {
-        paxSenix?.setAPIKey(key)
     }
 
     /// Lyrics for `track` under the user's settings: nothing is contacted when synced lyrics
-    /// are off or every source is unticked. Also applies the PaxSenix key.
+    /// are off or every source is unticked.
     public func lyrics(
         for track: LyricsTrack,
         preferences: LyricsPreferences,
         onEvent: (@Sendable (LyricsProviderEvent) async -> Void)? = nil
     ) async -> LyricsResult? {
-        setPaxSenixAPIKey(preferences.paxSenixAPIKey)
         let found = await lyrics(
             for: track,
             sources: preferences.activeSources,
@@ -123,17 +115,19 @@ public final class LyricsRepository: Sendable {
         }
         // Nothing came back (no connection, usually): what was found last time, if lyrics are on.
         // Only from a source that is still switched on, and reported the way a live answer is, so
-        // the provider picker shows the row the panel credits.
-        guard !Task.isCancelled, let saved = store?.load(track.videoId), preferences.activeSources.contains(saved.source) else { return nil }
+        // the provider picker shows the row the panel credits. An earlier build may have saved
+        // an instrumental's notice as its lyrics.
+        guard !Task.isCancelled, let saved = store?.load(track.videoId), preferences.activeSources.contains(saved.source),
+              !saved.lines.isInstrumentalNotice else { return nil }
         await onEvent?(.finished(saved.source, saved))
         return saved
     }
 
     /// Lyrics for `track`.
     ///
-    /// `sources` is the user's pick; anything not in it is not contacted at all, and an
-    /// empty set means no lyrics. `order` is tried first-to-last; a source missing from it
-    /// falls in after everything named, in `LyricsSource`'s own order.
+    /// `sources` is the user's pick; anything not in it, and any hidden source, is not
+    /// contacted at all, and an empty set means no lyrics. `order` is tried first-to-last; a
+    /// source missing from it falls in after everything named, in `LyricsSource`'s own order.
     ///
     /// `prioritizeSyllableSync` decides what happens once *something* has come back: off,
     /// the highest-priority source's own answer is taken as-is, word-synced or not. On, a
@@ -147,11 +141,11 @@ public final class LyricsRepository: Sendable {
     public func lyrics(
         for track: LyricsTrack,
         sources: Set<LyricsSource>,
-        order: [LyricsSource] = LyricsSource.allCases,
+        order: [LyricsSource] = LyricsSource.offered,
         prioritizeSyllableSync: Bool = false,
         onEvent: (@Sendable (LyricsProviderEvent) async -> Void)? = nil
     ) async -> LyricsResult? {
-        let sequence = order.filter { sources.contains($0) } + LyricsSource.allCases.filter { sources.contains($0) && !order.contains($0) }
+        let sequence = (order + LyricsSource.offered.filter { !order.contains($0) }).filter { sources.contains($0) && !$0.hidden }
         if sequence.isEmpty { return nil }
 
         // Every source but SimpMusic is asked for a name, and YouTube's is not the name
@@ -166,7 +160,8 @@ public final class LyricsRepository: Sendable {
 
         // Settled before anyone is asked for words. What the caller knows beats what we
         // worked out last time, and both beat asking again.
-        let known = track.isrc.flatMap { $0.kIsBlank ? nil : $0 } ?? recordings[track.videoId]
+        let recording = LyricsISRCMemory.key(videoId: track.videoId, durationMs: track.durationMs)
+        let known = track.isrc.flatMap { $0.kIsBlank ? nil : $0 } ?? recordings[recording]
         if let known {
             request.isrc = known
         } else if sequence.contains(.biniLyrics), let identifier {
@@ -175,7 +170,7 @@ public final class LyricsRepository: Sendable {
                 try await identifier.identify(identifyRequest)
             }
             if let identified = identified ?? nil, !identified.kIsBlank {
-                recordings[track.videoId] = identified
+                recordings[recording] = identified
                 request.isrc = identified
             }
         }
@@ -193,13 +188,18 @@ public final class LyricsRepository: Sendable {
 
         return await withTaskCancellationHandler {
             var lineSynced: LyricsResult?
+            var machineTimed: LyricsResult?
             var winner: LyricsResult?
             for source in sequence {
                 if Task.isCancelled { break }
-                // Already holding a line-synced (or plain) answer: Genius has nothing to add.
-                if lineSynced != nil && source == .genius { continue }
+                // Already holding a line-synced, plain or model-timed answer: Genius has nothing to add.
+                if (lineSynced != nil || machineTimed != nil) && source == .genius { continue }
                 let task = bag.task(for: source) ?? bag.insert(source, launch(source))
                 guard let found = await task.value else { continue }
+                if found.machineTimed {
+                    if machineTimed == nil { machineTimed = found }
+                    continue
+                }
                 if found.isWordSynced {
                     winner = found
                     break
@@ -214,7 +214,8 @@ public final class LyricsRepository: Sendable {
             // Whoever lost the race is no longer worth waiting on — but is waited for, so
             // their cancellation is reported before this returns.
             await bag.cancelAndDrain()
-            return winner ?? lineSynced
+            // Timing a person made, then a model's, then words with no timing at all.
+            return winner ?? lineSynced.flatMap { $0.isTimed ? $0 : nil } ?? machineTimed ?? lineSynced
         } onCancel: {
             bag.cancelAll()
         }
@@ -238,8 +239,8 @@ public final class LyricsRepository: Sendable {
                 await onEvent?(.cancelled(source))
                 return nil
             }
-            if let isrc = answer?.isrc { recordings[request.videoId] = isrc }
-            let found = answer.map { Self.result(source, $0.lines) }
+            if let isrc = answer?.isrc { recordings[LyricsISRCMemory.key(videoId: request.videoId, durationMs: request.durationMs)] = isrc }
+            let found = answer.flatMap { $0.lines.isInstrumentalNotice ? nil : Self.result(source, $0.lines, machineTimed: $0.machineTimed) }
             lyricsLog.debug("\(source.rawValue, privacy: .public): \(found.map { "\($0.lines.count) lines, word-synced \($0.isWordSynced)" } ?? "miss", privacy: .public)")
             await onEvent?(.finished(source, found))
             return found
@@ -255,20 +256,33 @@ public final class LyricsRepository: Sendable {
     }
 
     /// Whichever source won, its lines get the same last pass: the answering vocal split
-    /// off the lead so it can be drawn under it. Done here rather than in each parser
-    /// because most write it as a bracket and only TTML knows it structurally —
-    /// `withBackgroundVocals` leaves that one's own split alone.
-    static func result(_ source: LyricsSource, _ lines: [LyricLine]) -> LyricsResult {
-        LyricsResult(source: source, lines: lines.withBackgroundVocals())
+    /// off the lead so it can be drawn under it, and a last word stamped with no length given
+    /// one. Done here rather than in each parser because most write the answering vocal as a
+    /// bracket and only TTML knows it structurally (`withBackgroundVocals` leaves that one's
+    /// own split alone), and any source's timings may be machine-made.
+    static func result(_ source: LyricsSource, _ lines: [LyricLine], machineTimed: Bool = false) -> LyricsResult {
+        LyricsResult(source: source, lines: lines.withBackgroundVocals().holdingClippedLastWords(), machineTimed: machineTimed)
     }
 
-    /// The recording remembered for a video id, if any lookup has worked it out.
-    public func rememberedISRC(forVideoId videoId: String) -> String? {
-        recordings[videoId]
+    /// The recording remembered for `track` at its length, if any lookup has worked it out.
+    public func rememberedISRC(for track: LyricsTrack) -> String? {
+        recordings[LyricsISRCMemory.key(videoId: track.videoId, durationMs: track.durationMs)]
     }
 }
 
-/// The recording behind a video id, once something has worked it out.
+extension Array where Element == LyricLine {
+    /// KuGou and QQ answer a song with no words with one line, "纯音乐，请欣赏" ("pure music,
+    /// please enjoy") or a longer wording of it, and other sources relay those catalogues.
+    /// An answer made of nothing but that notice is no lyrics, so the next source gets a turn.
+    var isInstrumentalNotice: Bool {
+        let sung = map(\.text.kTrimmed).filter { !$0.isEmpty }
+        return !sung.isEmpty && sung.allSatisfy { instrumentalNotice.containsMatch(in: $0) }
+    }
+}
+
+private let instrumentalNotice = LyricsRegex("纯音乐.*欣赏")
+
+/// The recording behind a video id at a length, once something has worked it out.
 ///
 /// Bounded, least-recently-used, and in memory only. This is a shortcut, not a store:
 /// losing it costs one fuzzy match, and keeping it on disk would mean keeping a wrong answer
@@ -284,22 +298,25 @@ final class LyricsISRCMemory: Sendable {
 
     init(capacity: Int) { self.capacity = capacity }
 
-    subscript(videoId: String) -> String? {
+    /// A video's copies can differ in length and in recording, so each length is its own entry.
+    static func key(videoId: String, durationMs: Int) -> String { videoId.isEmpty ? "" : "\(videoId) \(durationMs)" }
+
+    subscript(key: String) -> String? {
         get {
             state.withLock { state in
-                guard let value = state.values[videoId] else { return nil }
-                state.order.removeAll { $0 == videoId }
-                state.order.append(videoId)
+                guard let value = state.values[key] else { return nil }
+                state.order.removeAll { $0 == key }
+                state.order.append(key)
                 return value
             }
         }
         set {
-            guard let newValue, !newValue.kIsBlank, !videoId.isEmpty else { return }
+            guard let newValue, !newValue.kIsBlank, !key.isEmpty else { return }
             let capacity = capacity
             state.withLock { state in
-                state.values[videoId] = newValue
-                state.order.removeAll { $0 == videoId }
-                state.order.append(videoId)
+                state.values[key] = newValue
+                state.order.removeAll { $0 == key }
+                state.order.append(key)
                 while state.order.count > capacity {
                     state.values[state.order.removeFirst()] = nil
                 }

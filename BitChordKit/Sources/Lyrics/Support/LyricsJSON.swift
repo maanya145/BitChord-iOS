@@ -3,10 +3,10 @@ import Foundation
 /// A parsed JSON document, modelled the way kotlinx.serialization's `JsonElement` is.
 ///
 /// `JSONSerialization` would be less code, but two things it does not keep matter here:
-/// object key *order* — several providers are read by walking a payload and taking the
-/// first match (`PaxSenix` candidates, YouTube's tab renderers), and ties between
-/// equally good candidates go to whichever came first — and the text a number was
-/// written as, which is what `contentOrNull` returns for an id like `617154366`.
+/// object key *order*, because several providers are read by walking a payload and taking the
+/// first match (YouTube's tab renderers) and ties between equally good candidates go to
+/// whichever came first; and the text a number was written as, which is what `contentOrNull`
+/// returns for an id like `617154366`.
 indirect enum LyricsJSON: Sendable, Equatable {
     case object(LyricsJSONObject)
     case array([LyricsJSON])

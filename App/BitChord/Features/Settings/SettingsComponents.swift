@@ -20,6 +20,8 @@ enum SettingsMetrics {
 
 /// The row glyph: an SF Symbol in the label colour, the Material rounded icon's stand-in.
 struct SettingsIcon: View {
+    /// An SF Symbol, or an image in the asset catalog when it starts with `asset:` (Android's own
+    /// drawables, such as Dolby's mark), drawn `glyph` wide.
     let symbol: String
     // Scaled with the text beside it, so a glyph doesn't shrink to a speck next to an
     // accessibility-size title.
@@ -27,12 +29,23 @@ struct SettingsIcon: View {
     @ScaledMetric(relativeTo: .body) private var box: CGFloat = SettingsMetrics.iconSize
 
     var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: glyph, weight: .regular))
-            .foregroundStyle(.primary)
-            .frame(width: box, height: box)
-            .accessibilityHidden(true)
+        Group {
+            if symbol.hasPrefix(Self.assetPrefix) {
+                Image(String(symbol.dropFirst(Self.assetPrefix.count)))
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: glyph)
+            } else {
+                Image(systemName: symbol)
+                    .font(.system(size: glyph, weight: .regular))
+            }
+        }
+        .foregroundStyle(.primary)
+        .frame(width: box, height: box)
+        .accessibilityHidden(true)
     }
+
+    static let assetPrefix = "asset:"
 }
 
 /// The small accent pill beside a title: "IN USE", "BLOCKING", "CONNECTED", a party's head count.

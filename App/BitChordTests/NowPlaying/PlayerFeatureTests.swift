@@ -6,6 +6,7 @@ import Playback
 import PlaybackPolicy
 import PlaybackQueue
 import SwiftUI
+import UIKit
 import XCTest
 @testable import BitChord
 
@@ -343,12 +344,25 @@ final class AudioOutputPickerTests: XCTestCase {
     func testOutputsAreNamedAsTheSheetShowsThem() {
         let phone = AudioRouting.Device(id: "p", portType: .builtInSpeaker, name: "Speaker", kind: .phone, isActive: false)
         let pods = AudioRouting.Device(id: "b", portType: .bluetoothA2DP, name: "Alex's AirPods Pro", kind: .bluetooth, isActive: true)
-        XCTAssertEqual(PlayerOutputLabel.label(for: phone, accountName: "Kushagra Singh"), L10n.personalPhone("Kushagra"))
-        XCTAssertEqual(PlayerOutputLabel.label(for: phone, accountName: nil), L10n.thisPhone)
-        XCTAssertEqual(PlayerOutputLabel.label(for: pods, accountName: nil), "Alex's AirPods Pro")
+        XCTAssertEqual(PlayerOutputLabel.label(for: phone, accountName: "Kushagra Singh", idiom: .phone), L10n.personalPhone("Kushagra"))
+        XCTAssertEqual(PlayerOutputLabel.label(for: phone, accountName: nil, idiom: .phone), L10n.thisPhone)
+        XCTAssertEqual(PlayerOutputLabel.label(for: pods, accountName: nil, idiom: .phone), "Alex's AirPods Pro")
         // The caption under the transport names the active one.
-        XCTAssertEqual(PlayerOutputLabel.activeName(of: [phone, pods], accountName: nil), "Alex's AirPods Pro")
-        XCTAssertEqual(PlayerOutputLabel.activeName(of: [], accountName: nil), L10n.thisPhone)
+        XCTAssertEqual(PlayerOutputLabel.activeName(of: [phone, pods], accountName: nil, idiom: .phone), "Alex's AirPods Pro")
+        XCTAssertEqual(PlayerOutputLabel.activeName(of: [], accountName: nil, idiom: .phone), L10n.thisPhone)
+    }
+
+    /// On an iPad the built-in speaker is the iPad, in the caption and the sheet alike.
+    func testAnIPadCallsItsBuiltInSpeakerAnIPad() {
+        let speaker = AudioRouting.Device(id: "p", portType: .builtInSpeaker, name: "", kind: .phone, isActive: true)
+        XCTAssertEqual(PlayerOutputLabel.label(for: speaker, accountName: "Kushagra Singh", idiom: .pad), L10n.personalIpad("Kushagra"))
+        XCTAssertEqual(PlayerOutputLabel.label(for: speaker, accountName: nil, idiom: .pad), L10n.thisIpad)
+        XCTAssertEqual(PlayerOutputLabel.activeName(of: [speaker], accountName: nil, idiom: .pad), L10n.thisIpad)
+        XCTAssertEqual(PlayerOutputLabel.symbol(for: .phone, idiom: .pad), "ipad")
+        XCTAssertEqual(PlayerOutputLabel.symbol(for: .phone, idiom: .phone), "iphone")
+        // A nameless external route keeps the old fallback rather than borrowing the iPad's name.
+        let unnamedHeadset = AudioRouting.Device(id: "b", portType: .bluetoothA2DP, name: "", kind: .bluetooth, isActive: false)
+        XCTAssertEqual(PlayerOutputLabel.label(for: unnamedHeadset, accountName: nil, idiom: .pad), L10n.thisPhone)
     }
 
     func testTheSheetCarriesTheSystemRoutePickerAndTheVolume() throws {
@@ -621,6 +635,31 @@ final class VersionSwitchTests: XCTestCase {
         await waitUntil("the video is playing in the same slot") { player.currentSong?.videoId == "vs-video" && player.isPlaying }
         XCTAssertEqual(player.position, 5, accuracy: 1.5)
         XCTAssertEqual(player.songs.count, 1)
+    }
+
+    /// A swap is the listen already under way carried on to the other cut: the services that book a
+    /// play (scrobbling, Replay, YouTube history, Discord) must not hear a start for it, while the
+    /// track after it still is one.
+    func testAVersionSwapIsNotANewStartButTheNextTrackStillIs() async throws {
+        let harness = PlayerHarness(test: self)
+        let starts = StartCounter()
+        harness.player.addObserver(starts)
+        harness.settings.smartVersionAlignment = false
+        let audio = try harness.song("vs-keep-a01", seconds: 12)
+        var video = try harness.song("vs-keep-b01", seconds: 12)
+        video.isVideo = true
+        harness.player.versionFinder = { _ in video }
+        let second = try harness.song("vs-keep-c01", seconds: 12)
+        harness.player.play([audio, second], startAt: 0)
+        await waitUntil("the song plays") { harness.player.isPlaying && starts.videoIds == [audio.videoId] }
+
+        await harness.player.switchVersion()
+        await waitUntil("the video cut plays in the same slot") { harness.player.currentSong?.videoId == video.videoId && harness.player.isPlaying }
+        XCTAssertEqual(starts.videoIds, [audio.videoId], "the swap is the same listen, not a new play")
+
+        XCTAssertTrue(harness.player.next())
+        await waitUntil("the next track starts") { starts.videoIds.count == 2 }
+        XCTAssertEqual(starts.videoIds.last, second.videoId)
     }
 
     func testTheSeekBarShimmersWhileTheOtherCutIsFetched() {

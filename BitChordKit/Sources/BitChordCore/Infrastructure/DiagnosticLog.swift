@@ -23,6 +23,7 @@ public final class DiagnosticLog: @unchecked Sendable {
 
     public static let fileName = "bitchord.log"
     public static let rotatedFileName = "bitchord.1.log"
+    public static let crashFileName = "crash.json"
 
     /// `Library/Application Support/Logs`.
     public static var standardDirectory: URL {
@@ -36,9 +37,11 @@ public final class DiagnosticLog: @unchecked Sendable {
 
     public var fileURL: URL { directory.appending(path: Self.fileName) }
     public var rotatedFileURL: URL { directory.appending(path: Self.rotatedFileName) }
-    /// The files that exist, newest first: what "Share diagnostic log" hands over.
+    /// What iOS recorded about the last crash, replaced by the next one.
+    public var crashFileURL: URL { directory.appending(path: Self.crashFileName) }
+    /// The files that exist, the log newest first: what "Share diagnostic log" hands over.
     public var existingFileURLs: [URL] {
-        [fileURL, rotatedFileURL].filter { FileManager.default.fileExists(atPath: $0.path) }
+        [fileURL, rotatedFileURL, crashFileURL].filter { FileManager.default.fileExists(atPath: $0.path) }
     }
 
     private let queue = DispatchQueue(label: "com.music.bitchord.diagnostic-log", qos: .utility)
@@ -74,14 +77,14 @@ public final class DiagnosticLog: @unchecked Sendable {
 
     public var isEnabled: Bool { lock.withLock { enabled } }
 
-    /// Turns the file on or off. Off stops writing and deletes both files; on writes `header` first
+    /// Turns the file on or off. Off stops writing and deletes every file; on writes `header` first
     /// (the build, the device and the time zone, which a log pulled later has to say for itself).
     public func setEnabled(_ on: Bool, header: String? = nil) {
         lock.withLock { enabled = on }
         if !on {
             queue.async { [self] in
                 closeFile()
-                for url in [fileURL, rotatedFileURL] { try? FileManager.default.removeItem(at: url) }
+                for url in [fileURL, rotatedFileURL, crashFileURL] { try? FileManager.default.removeItem(at: url) }
             }
         } else if let header {
             record(.info, category: "App", track: nil, message: header)
@@ -95,6 +98,18 @@ public final class DiagnosticLog: @unchecked Sendable {
         queue.async { [self] in
             append(Self.format(at: at, formatter: formatter, level: level, category: category,
                                track: track, message: Self.scrub(Self.cap(message, to: maxMessageCharacters))))
+        }
+    }
+
+    /// Keeps iOS's report of the last crash beside the log, and notes it there. On disk when this
+    /// returns, as it is about to be shared.
+    public func saveCrashReport(_ report: Data) {
+        guard isEnabled else { return }
+        record(.error, category: "App", track: nil, message: "the last run crashed; iOS's report is in \(Self.crashFileName)")
+        queue.sync {
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try? report.write(to: crashFileURL, options: .atomic)
+            Self.excludeFromBackup(crashFileURL)
         }
     }
 
@@ -116,14 +131,14 @@ public final class DiagnosticLog: @unchecked Sendable {
 
     private static let queryString = try! NSRegularExpression(pattern: #"(https?://[^\s"'<>?#]*)\?[^\s"'<>]*"#)
     private static let secretPair = try! NSRegularExpression(
-        pattern: #"(?i)\b((?:[a-z_]*(?:token|cookie|password|passwd|secret|sapisid|spdc|api[_-]?key|authorization|session[_-]?key))["']?\s*[:=]\s*["']?)[^\s"',;&)\]}]+"#
+        pattern: #"(?i)\b((?:[a-z_]*(?:token|cookie|password|passwd|secret|sapisid|spdc|api[_-]?key|api[_-]?sig|authorization|session[_-]?key)|sk)["']?\s*[:=]\s*["']?)[^\s"',;&)\]}]+"#
     )
     private static let bearer = try! NSRegularExpression(pattern: #"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]+"#)
 
-    /// Takes what must not sit in a file the owner shares: a URL's query string (signatures and
-    /// tokens ride there; a reflected `URLError` carries the whole URL), `token=`-style pairs, and
-    /// bearer credentials. Call sites already keep these out; this is the net under them.
-    static func scrub(_ text: String) -> String {
+    /// Takes what must not sit in a file or pasted log the owner shares: a URL's query string
+    /// (signatures and tokens ride there; a reflected `URLError` carries the whole URL),
+    /// `token=`/`api_key=`/`sk=`/`api_sig=`-style pairs, and bearer credentials.
+    public static func scrub(_ text: String) -> String {
         var out = text
         for (expression, template) in [(queryString, "$1?***"), (bearer, "$1 ***"), (secretPair, "$1***")] {
             out = expression.stringByReplacingMatches(

@@ -22,10 +22,13 @@ extension ArtworkPalette {
 let detailHeaderDrop: CGFloat = 44
 
 /// The artwork's height: the page's width over the ratio, capped at 60% of the page so a wide
-/// window doesn't get a hero taller than itself.
-func detailArtHeight(size: CGSize, isArtist: Bool) -> CGFloat {
+/// window doesn't get a hero taller than itself. The page is measured with the strip under the
+/// bar (`topInset`) put back, as Android measures the box the artwork runs up under: on iPad the
+/// bar grows a row when its title comes in, and a hero sized off what is left below the bar
+/// shrank by that much at the hand-over, jumping the whole list up.
+func detailArtHeight(size: CGSize, topInset: CGFloat, isArtist: Bool) -> CGFloat {
     let ratio: CGFloat = isArtist ? 0.95 : 0.92
-    return min(size.width / ratio, size.height * 0.6)
+    return min(size.width / ratio, (size.height + topInset) * 0.6)
 }
 
 /// The track list's bottom inset, so the last rows scroll clear of the tab bar and the mini
@@ -95,6 +98,8 @@ struct ArtworkWash: View {
 /// only the gradient settles the foot, as on Android.
 struct DetailArtworkHeaderBackground: View {
     let artwork: String?
+    var pixels = ArtworkSize.header
+    var cropAnchor: Alignment = .center
     let palette: ArtworkPalette
     let artHeight: CGFloat
     let reduceBlur: Bool
@@ -120,6 +125,15 @@ struct DetailArtworkHeaderBackground: View {
                     ], startPoint: .top, endPoint: .bottom)
                 }
                 .clipped()
+                // Pulled down past the top, the artwork stays on the top edge and grows from its
+                // foot to fill the pull, rather than riding down and leaving the bare wash above
+                // it (Android's overscroll stretches; it never opens a gap). Read at render time,
+                // so the pull re-lays nothing out.
+                .visualEffect { content, proxy in
+                    let pull = max(0, proxy.frame(in: .scrollView).minY)
+                    let height = max(proxy.size.height, 1)
+                    return content.scaleEffect((height + pull) / height, anchor: .bottom)
+                }
             if !reduceBlur {
                 // The merge band: centred on the artwork's foot, arriving from nothing and leaving
                 // to nothing so it has no edge of its own.
@@ -144,10 +158,63 @@ struct DetailArtworkHeaderBackground: View {
 
     private var art: some View {
         GeometryReader { proxy in
-            ArtworkImage(artwork, pixels: ArtworkSize.header, cornerRadius: 0)
+            ArtworkImage(artwork, pixels: pixels, cornerRadius: 0, cropAnchor: cropAnchor)
                 .frame(width: proxy.size.width, height: proxy.size.height)
                 .clipped()
                 .background(palette.elevatedColor)
+        }
+    }
+}
+
+/// Whether a page's header title has gone under the bar, so the bar shows the title instead
+/// (MainActivity's `detailScrolled`). Read only by ``DetailBar``: it flips mid-scroll, and read by
+/// the page it would rebuild the whole list each time it did.
+@MainActor
+@Observable
+final class DetailBarState {
+    var scrolled = false
+}
+
+/// The bar's title (and before iOS 26 its background), which come in once the header's own title
+/// has gone under it. A modifier of its own so the flag is read here alone: the page's body, and
+/// the list it builds, stay put as the flag flips.
+struct DetailBar: ViewModifier {
+    let state: DetailBarState
+    let title: String
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *) {
+            // The bar's background is left to the system, as on every other screen: its soft
+            // scroll-edge effect settles what runs under the bar. Switched on here, the old opaque
+            // background cut in with a hard edge in a single frame.
+            content.navigationTitle(state.scrolled ? title : "")
+        } else {
+            content
+                .navigationTitle(state.scrolled ? title : "")
+                .toolbarBackground(state.scrolled ? .visible : .hidden, for: .navigationBar)
+        }
+    }
+}
+
+/// Put on the header's title: flips ``DetailBarState`` as that title's top edge crosses the bar's
+/// bottom edge. `space` is a coordinate space named on a view that keeps the safe area, so its
+/// origin is the bar's bottom on any device (status bar alone, a notch, or iPad's tab row). On
+/// iPad the bar grows a row when its title comes in, which moves that origin down: the bar then
+/// gives the title back only once the header's title is out below the taller bar, so the two
+/// titles are never both in sight and the flag cannot flicker at the edge. Only the crossing
+/// itself is reported, not every frame of the scroll.
+struct DetailTitleHandOff: ViewModifier {
+    let state: DetailBarState
+    let space: String
+    /// False until the page has a size: laid out at zero, the title reads as above the bar.
+    var active = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content.onGeometryChange(for: Bool.self, of: { $0.frame(in: .named(space)).minY < 0 }) { underBar in
+            guard active, underBar != state.scrolled else { return }
+            // Android cross-fades the bar over 220 ms; with Reduce Motion the bar just switches.
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { state.scrolled = underBar }
         }
     }
 }
@@ -315,7 +382,9 @@ struct AboutSection: View {
 /// One track on a page or list (Common.kt's SongRow): the artwork or, on an album, the sleeve's own
 /// track number; the title (accent while it's the current track); artist and download format; the
 /// downloaded tick; the now-playing glyph; the duration; and the ⋮ menu. Tap plays, hold or ⋮ opens
-/// the song menu, a sideways swipe queues it.
+/// the song menu, a sideways swipe queues it. A Spotify page's row being matched shows a spinner
+/// in place of its length; one with no match, or whose matching has stopped, is dimmed. None of them
+/// has a menu, a swipe or a tap.
 struct CollectionsSongRow: View {
     let song: Song
     var trackNumber: Int?
@@ -325,6 +394,8 @@ struct CollectionsSongRow: View {
     var downloadedTint: Color? = .accentColor
     var activeTint: Color = .accentColor
     var swipeToQueue = true
+    /// Whether the Spotify page this row is on is being matched: a pending row spins only then.
+    var matching = true
     let onTap: () -> Void
     let onMore: () -> Void
 
@@ -333,6 +404,8 @@ struct CollectionsSongRow: View {
     var body: some View {
         let isCurrent = player.currentSong?.isSameTrackAs(song) == true
         let isPlaying = isCurrent && player.isPlaying
+        let actionable = !song.isUnresolvedSpotify
+        let spinning = song.isSpotifyPending && matching
         HStack(spacing: 0) {
             leading(isCurrent: isCurrent, isPlaying: isPlaying)
             VStack(alignment: .leading, spacing: 2) {
@@ -351,41 +424,58 @@ struct CollectionsSongRow: View {
                 nowPlayingGlyph(isPlaying: isPlaying, size: 20)
                     .padding(.leading, 8)
             }
-            if let duration = song.durationText, !duration.isEmpty {
+            if spinning {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(subtitleColor)
+                    .padding(.leading, 8)
+            } else if let duration = song.durationText, !duration.isEmpty {
                 Text(duration)
                     .font(CollectionsType.label.weight(.medium).monospacedDigit())
                     .foregroundStyle(subtitleColor)
                     .padding(.leading, 8)
             }
-            Button {
-                Haptics.shared.play(.tap)
-                onMore()
-            } label: {
-                Image(systemName: AppSymbol.more)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 36, height: 44)
-                    .contentShape(Rectangle())
+            if actionable {
+                Button {
+                    Haptics.shared.play(.tap)
+                    onMore()
+                } label: {
+                    Image(systemName: AppSymbol.more)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 36, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L10n.more)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(L10n.more)
         }
+        .opacity(song.isUnresolvedSpotify && !spinning ? 0.45 : 1)
         .padding(.horizontal, CollectionsMetrics.gutter)
         .padding(.vertical, 4)
-        .background(isCurrent ? activeTint.opacity(0.14) : .clear)
+        // Inset and rounded rather than a full-width band: on a release page the first row sits on
+        // the glass at the artwork's foot, and a band's straight top edge cut across it.
+        .background {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(isCurrent ? activeTint.opacity(0.14) : .clear)
+                .padding(.horizontal, 8)
+        }
         .contentShape(Rectangle())
-        .onTapGesture(perform: onTap)
+        .onTapGesture { if actionable { onTap() } }
         .onLongPressGesture(minimumDuration: 0.4) {
+            guard actionable else { return }
             Haptics.shared.play(.tap)
             onMore()
         }
-        .modifier(SwipeToQueue(enabled: swipeToQueue, playNext: player.settings.swipeToPlayNext) {
+        .modifier(SwipeToQueue(enabled: swipeToQueue && actionable, playNext: player.settings.swipeToPlayNext) {
             player.queueFromSwipe(song)
         })
         .animation(.easeInOut(duration: 0.2), value: isCurrent)
-        .modifier(SongRowAccessibility(song: song, isCurrent: isCurrent, onTap: onTap, onMore: onMore))
-        .accessibilityAction(named: Text(player.settings.swipeToPlayNext ? L10n.playNext : L10n.addToQueue)) {
-            player.queueFromSwipe(song)
+        .modifier(SongRowAccessibility(song: song, isCurrent: isCurrent, actionable: actionable, onTap: onTap, onMore: onMore))
+        .accessibilityActions {
+            if actionable {
+                Button(player.settings.swipeToPlayNext ? L10n.playNext : L10n.addToQueue) { player.queueFromSwipe(song) }
+            }
         }
     }
 
@@ -468,6 +558,8 @@ struct CompactSongRow: View {
 struct SongRowAccessibility: ViewModifier {
     let song: Song
     let isCurrent: Bool
+    /// False for a Spotify row with no YouTube Music song: read, but nothing to activate.
+    var actionable = true
     let onTap: () -> Void
     let onMore: () -> Void
 
@@ -476,10 +568,14 @@ struct SongRowAccessibility: ViewModifier {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(DetailText.songRowLabel(song))
             .accessibilityValue(isCurrent ? L10n.nowPlaying : "")
-            .accessibilityAddTraits(.isButton)
+            .accessibilityAddTraits(actionable ? .isButton : [])
             .accessibilityIdentifier("songRow")
-            .accessibilityAction { onTap() }
-            .accessibilityAction(named: Text(L10n.more), onMore)
+            .accessibilityActions {
+                if actionable {
+                    Button(L10n.more, action: onMore)
+                }
+            }
+            .accessibilityAction { if actionable { onTap() } }
     }
 }
 

@@ -32,17 +32,15 @@ enum LyricsSourceSelection {
 
 /// Which lyric databases the player may ask, and in which order (ports
 /// ui/components/LyricsSourcesDialog.kt): the sources with a tick each, dragged by their handles
-/// to reorder; then the PaxSenix key, "Prioritize syllable lyrics", Reset to default and Done.
+/// to reorder; then "Prioritize syllable lyrics", Reset to default and Done.
 ///
 /// Android draws this as a frosted iOS-style alert. A system alert can't hold a reorderable list,
 /// so on iOS it is a sheet laid out like that alert — the title and explanation centred on top,
-/// the list, and the same four action rows pinned under it — with the system's own reorder
+/// the list, and the same three action rows pinned under it — with the system's own reorder
 /// handles (which sit on the trailing edge on iOS).
 struct LyricsSourcesSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(AppSettings.self) private var settings
-    @State private var editingKey = false
-    @State private var keyInput = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -77,14 +75,6 @@ struct LyricsSourcesSheet: View {
             .accessibilityIdentifier("lyricsSources.list")
 
             Divider()
-            AlertActionRow(
-                label: settings.paxSenixApiKey.isEmpty ? L10n.paxsenixApiKeyMissing : L10n.paxsenixApiKeyConfigured,
-                emphasised: false
-            ) {
-                keyInput = settings.paxSenixApiKey
-                editingKey = true
-            }
-            Divider()
             syllableSyncRow
             Divider()
             AlertActionRow(label: L10n.resetToDefault, emphasised: false) {
@@ -98,13 +88,6 @@ struct LyricsSourcesSheet: View {
         }
         .presentationDetents([.large])
         .presentationBackground(.regularMaterial)
-        .alert(L10n.paxsenixApiKey, isPresented: $editingKey) {
-            SecureField(L10n.paxsenixApiKey, text: $keyInput)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            Button(L10n.save) { settings.setPaxSenixApiKey(keyInput) }
-            Button(L10n.cancel, role: .cancel) {}
-        }
         // A container: without this the identifier lands on every child and hides theirs.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("lyrics.sourcesSheet")

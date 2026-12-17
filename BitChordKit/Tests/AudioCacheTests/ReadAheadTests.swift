@@ -1,6 +1,7 @@
 import XCTest
 import BitChordCore
 import BitChordTestSupport
+import StreamResolution
 @testable import AudioCache
 
 /// prefetchQueue: the next track's bytes in full, the one after warmed only, a queue change
@@ -187,6 +188,26 @@ final class ReadAheadTests: XCTestCase {
         await eventually { calls.all == ["a", "a"] }
     }
 
+    func testAPermanentlyRefusedTrackIsNotWarmedAgainAfterPauseAndPlay() async throws {
+        let cache = try makeCache()
+        let calls = Calls()
+        let item = AudioCachePrefetchItem(key: .youtube(videoId: "refused"), source: nil, warmUp: {
+            calls.record("refused")
+            throw StreamResolutionError.permanentlyUnplayable(reason: "Not available in this region")
+        })
+        let finished = AudioCachePrefetchItem(key: .youtube(videoId: "finished"), source: nil, warmUp: { calls.record("finished") })
+        await cache.prefetch([item, finished])
+        await eventually { calls.all == ["refused", "finished"] }
+
+        await cache.prefetch([])
+        let resumed = AudioCachePrefetchItem(key: .youtube(videoId: "resumed"), source: nil, warmUp: { calls.record("resumed") })
+        await cache.prefetch([item, resumed])
+        await eventually { calls.all.contains("resumed") }
+
+        XCTAssertEqual(calls.all, ["refused", "finished", "resumed"], "the resumed plan runs without warming the refused track twice")
+        await cache.cancelPrefetch()
+    }
+
     func testNewQueueReplacesTheOldOne() async throws {
         let slow = SlowMemorySource(patternData(count: 20_000_000))
         let cache = try makeCache()
@@ -241,6 +262,23 @@ final class ReadAheadTests: XCTestCase {
         XCTAssertEqual(source.reads.count, 1 + AudioCacheReadAhead.maxAttempts)
     }
 
+    func testReadAheadStopsAtTheFirstNoCopy() async throws {
+        let cache = try makeCache()
+        let calls = Calls()
+        let key = AudioCacheKey.substitute(videoId: "noCopy", atmosAllowed: true)
+        let source = NoCopySource(calls: { calls.record("asked") })
+
+        await cache.prefetch([AudioCachePrefetchItem(key: key, source: source)])
+        await eventually { calls.all == ["asked"] }
+        // Longer than all four retries at this cache's 20 ms retry delay.
+        try await Task.sleep(for: .milliseconds(200))
+
+        XCTAssertEqual(calls.all, ["asked"], "no copy is terminal, unlike a dropped connection")
+        let bytes = await cache.cachedPrefixBytes(of: key)
+        XCTAssertEqual(bytes, 0)
+        await cache.cancelPrefetch()
+    }
+
     func testWarmRangePullsJustThatRange() async throws {
         let source = MemoryAudioSource(patternData(count: 3_000_000), rangeBytes: 64 * 1_024)
         let cache = try makeCache()
@@ -275,6 +313,19 @@ final class ReadAheadTests: XCTestCase {
         XCTAssertEqual(server.ranges(for: url), [1_000_000..<1_200_000])
         let held = await cache.cachedRanges(of: key)
         XCTAssertEqual(held, [1_000_000..<1_200_000])
+    }
+}
+
+private struct NoCopySource: AudioRangeDataSource {
+    let calls: @Sendable () -> Void
+
+    func contentInfo() async throws -> AudioContentInfo {
+        calls()
+        throw AudioCacheError.noCopy
+    }
+
+    func read(_ range: Range<Int64>) async throws -> Data {
+        throw AudioCacheError.noCopy
     }
 }
 

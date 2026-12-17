@@ -60,6 +60,7 @@ final class FakeUpgradeSearch: QualityUpgradeSearching, @unchecked Sendable {
         for target: QualityUpgrade.Target,
         playing: StreamFormat?,
         excluding servedBy: String?,
+        atmosOnly: Bool,
         isWorthSwapping: @escaping @Sendable (ResolvedStream) -> Bool
     ) async throws -> ResolvedStream? {
         let (delay, error, candidates) = lock.withLock { () -> (Duration?, Error?, [ResolvedStream]) in
@@ -115,16 +116,19 @@ enum Streams {
 }
 
 extension QualityUpgrade {
-    /// An instance with its own NerdStats and StreamChoice, asking for `tier`.
+    /// An instance with its own NerdStats and StreamChoice, asking for `tier` and preferring the
+    /// immersive mix when `atmos` is on.
     static func testInstance(
         search: FakeUpgradeSearch = FakeUpgradeSearch(),
         tier: StreamRequest.Tier = .lossless,
+        atmos: Bool = false,
         nerdStats: NerdStats = NerdStats(),
         streamChoice: StreamChoice = StreamChoice()
     ) -> QualityUpgrade {
         QualityUpgrade(
             search: search,
             requestForNow: { StreamRequest(tier: tier) },
+            atmosWanted: { atmos },
             streamChoice: streamChoice,
             nerdStats: nerdStats
         )

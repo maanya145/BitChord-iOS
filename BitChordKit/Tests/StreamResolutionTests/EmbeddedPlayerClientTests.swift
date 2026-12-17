@@ -28,7 +28,7 @@ final class EmbeddedPlayerClientTests: XCTestCase {
         let config = try XCTUnwrap(InnerTubeStreamExtractor.parseEmbedConfig(page))
         let request = try InnerTubeStreamExtractor.playerRequest(
             profile: .webEmbedded, clientVersion: "2.20260925.01.00", videoId: "khnokW3Mw24", visitorData: "Cgt2aXNpdG9y",
-            signatureTimestamp: 20717, auth: nil, poToken: nil, language: "en", cpn: "cpn", now: Date(), embed: config
+            signatureTimestamp: 20717, auth: nil, language: "en", cpn: "cpn", now: Date(), embed: config
         )
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
         let context = try XCTUnwrap(body["context"] as? [String: Any])

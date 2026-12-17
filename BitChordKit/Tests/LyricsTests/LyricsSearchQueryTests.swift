@@ -42,40 +42,8 @@ final class LyricsSearchQueryTests: XCTestCase {
     }
 }
 
-/// Reading back the source list and order as Android stores them in `AppSettings`.
+/// The lyrics settings as one value.
 final class LyricsSourceSettingsTests: XCTestCase {
-
-    func testTheDefaultOrderIsTheDeclarationOrder() {
-        XCTAssertEqual(LyricsSource.allCases.first, .biniLyrics)
-        XCTAssertEqual(LyricsSource.allCases.last, .genius)
-        XCTAssertEqual(LyricsSource.sourceOrder(stored: nil), LyricsSource.allCases)
-        XCTAssertEqual(LyricsSource.enabledSources(stored: nil, seen: nil), Set(LyricsSource.allCases))
-    }
-
-    func testStoredNamesAreTheAndroidEnumNames() {
-        XCTAssertEqual(LyricsSource.storageString([.lrcLib, .kuGou]), "LRCLIB,KUGOU")
-        XCTAssertEqual(LyricsSource(rawValue: "YOUTUBE_TRANSCRIPT"), .youtubeTranscript)
-    }
-
-    func testASavedOrderKeepsItsChoicesAndAppendsNewSourcesInDeclarationOrder() {
-        let order = LyricsSource.sourceOrder(stored: "LRCLIB,GONE_SOURCE,KUGOU")
-        XCTAssertEqual(Array(order.prefix(2)), [.lrcLib, .kuGou])
-        XCTAssertEqual(Array(order.dropFirst(2)), LyricsSource.allCases.filter { $0 != .lrcLib && $0 != .kuGou })
-    }
-
-    func testASourceAddedByAnUpgradeIsEnabledRatherThanLeftOut() {
-        // Saved by an old build that only knew the legacy eight: the user turned KuGou off.
-        let stored = LyricsSource.storageString(LyricsSource.legacySources.subtracting([.kuGou]))
-        let enabled = LyricsSource.enabledSources(stored: stored, seen: nil)
-        XCTAssertFalse(enabled.contains(.kuGou))
-        XCTAssertTrue(enabled.contains(.biniLyrics), "never on the old list, so its absence says nothing")
-        XCTAssertTrue(enabled.contains(.youtubeMusic))
-    }
-
-    func testASourceTheUserSawAndTurnedOffStaysOff() {
-        let enabled = LyricsSource.enabledSources(stored: "LRCLIB", seen: LyricsSource.storageString(LyricsSource.allCases))
-        XCTAssertEqual(enabled, [.lrcLib])
-    }
 
     func testPreferencesClampTheOffsetAndResetSources() {
         var preferences = LyricsPreferences(enabledSources: [.lrcLib], sourceOrder: [.lrcLib], prioritizeSyllableSync: true, offsetMs: 9_000)
@@ -83,8 +51,8 @@ final class LyricsSourceSettingsTests: XCTestCase {
         preferences.offsetMs = -7_000
         XCTAssertEqual(preferences.offsetMs, -5_000)
         let reset = preferences.resettingSources()
-        XCTAssertEqual(reset.enabledSources, Set(LyricsSource.allCases))
-        XCTAssertEqual(reset.sourceOrder, LyricsSource.allCases)
+        XCTAssertEqual(reset.enabledSources, Set(LyricsSource.offered))
+        XCTAssertEqual(reset.sourceOrder, LyricsSource.offered)
         XCTAssertFalse(reset.prioritizeSyllableSync)
         XCTAssertEqual(reset.offsetMs, -5_000)
         XCTAssertTrue(LyricsPreferences(syncedLyricsEnabled: false).activeSources.isEmpty)

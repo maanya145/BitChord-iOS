@@ -16,45 +16,12 @@ struct LyricsHTTP: Sendable {
 
     /// `LYRICS_TIMEOUT_SECONDS`.
     static let standardDeadline: TimeInterval = 6
-    /// PaxSenix's authenticated routes often have to query an upstream catalogue before
-    /// answering; this matches its own client timeout so valid requests are not dropped.
-    static let authenticatedDeadline: TimeInterval = 15
 
     let session: URLSession
 
     /// Body of a successful GET, or nil for any failure at all (Android: `lyricsGet`).
     func get(_ url: URL?) async -> String? {
         await get(url, headers: ["User-Agent": Self.agent, "Accept": "application/json"])
-    }
-
-    /// `lyricsGetBearer`: an authenticated provider GET without service-specific headers.
-    func getBearer(_ url: URL?, bearer: String) async -> String? {
-        guard !bearer.kIsBlank else { return nil }
-        return await get(
-            url,
-            headers: [
-                "User-Agent": Self.agent,
-                "Accept": "application/json, text/plain, */*",
-                "Authorization": "Bearer \(bearer)",
-            ],
-            deadline: Self.authenticatedDeadline
-        )
-    }
-
-    /// `lyricsGetAuthorized`: a bearer token plus the headers Apple's own web player sends
-    /// with one — `amp-api.music.apple.com` answers a token with no `Origin` at all the same
-    /// way it answers a wrong one, with a 403.
-    func getAuthorized(_ url: URL?, bearer: String) async -> String? {
-        await get(
-            url,
-            headers: [
-                "User-Agent": Self.agent,
-                "Accept": "application/json",
-                "Authorization": "Bearer \(bearer)",
-                "Origin": "https://music.apple.com",
-                "Referer": "https://music.apple.com/",
-            ]
-        )
     }
 
     /// A GET with exactly [headers]; nil for a non-2xx answer, a network error or the deadline.
@@ -138,8 +105,8 @@ func withLyricsDeadline<T: Sendable>(
     }
 }
 
-/// URL assembly with OkHttp's query encoding, so a signed URL (Musixmatch) is signed over
-/// exactly the bytes that are sent.
+/// URL assembly with OkHttp's query encoding, so a query goes out byte for byte as Android
+/// sends it.
 enum LyricsURL {
     /// What `HttpUrl.Builder.addQueryParameter` leaves unescaped: letters, digits and `*-._`.
     private static let queryAllowed = CharacterSet(

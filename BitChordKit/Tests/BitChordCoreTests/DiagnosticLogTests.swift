@@ -80,6 +80,20 @@ final class DiagnosticLogTests: XCTestCase {
         XCTAssertEqual(text(log.fileURL), "1970-01-01 00:16:40.000 I App [-] log started\n")
     }
 
+    func testACrashReportIsSharedWithTheLogUntilTheLogIsTurnedOff() throws {
+        let log = try makeLog()
+        log.saveCrashReport(Data("first".utf8))
+        log.saveCrashReport(Data("second".utf8))
+        XCTAssertEqual(text(log.crashFileURL), "second", "only the last crash is kept")
+        XCTAssertTrue(text(log.fileURL).contains("E App [-] the last run crashed"))
+        XCTAssertEqual(log.existingFileURLs, [log.fileURL, log.crashFileURL])
+
+        log.setEnabled(false)
+        log.saveCrashReport(Data("third".utf8))
+        log.waitUntilWritten()
+        XCTAssertEqual(log.existingFileURLs, [])
+    }
+
     func testTheFilesAreKeptOutOfBackups() throws {
         let log = try makeLog(maxFileBytes: 100)
         for index in 0..<5 { log.record(.info, category: "Cat", track: nil, message: "line \(index)") }

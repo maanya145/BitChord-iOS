@@ -19,7 +19,8 @@ struct ArtistScreen: View {
     @Environment(PlayerController.self) private var player
     @Environment(AppSettings.self) private var settings
     @State private var opened = false
-    @State private var scrolled = false
+    /// Whether the name has gone under the bar, read only by ``DetailBar``.
+    @State private var bar = DetailBarState()
     @State private var activeShelf: HomeShelf?
 
     private var store: CollectionsStore { CollectionsStore.shared(for: model) }
@@ -35,9 +36,10 @@ struct ArtistScreen: View {
         let page = page
         ArtworkPaletteReader(artwork: page.thumbnailUrl) { palette in
             GeometryReader { proxy in
-                content(page: page, palette: palette, size: proxy.size)
+                content(page: page, palette: palette, size: proxy.size, topInset: proxy.safeAreaInsets.top)
             }
-            // Outside the scroll view, so the header's reading moves as the page scrolls.
+            // Outside the scroll view, on a view that keeps the safe area: its origin is the bar's
+            // bottom edge, where the name hands over (DetailTitleHandOff).
             .coordinateSpace(name: "artist")
             .background(ArtworkWash(palette: palette))
             .navigationDestination(item: $activeShelf) { shelf in
@@ -45,9 +47,8 @@ struct ArtistScreen: View {
                     .navigationTitle(shelf.title)
             }
         }
-        .navigationTitle(scrolled ? page.title : "")
+        .modifier(DetailBar(state: bar, title: page.title))
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(scrolled ? .visible : .hidden, for: .navigationBar)
         .task {
             guard !opened else { return }
             opened = true
@@ -58,8 +59,8 @@ struct ArtistScreen: View {
     }
 
     @ViewBuilder
-    private func content(page: DetailPage, palette: ArtworkPalette, size: CGSize) -> some View {
-        let artHeight = detailArtHeight(size: size, isArtist: true)
+    private func content(page: DetailPage, palette: ArtworkPalette, size: CGSize, topInset: CGFloat) -> some View {
+        let artHeight = detailArtHeight(size: size, topInset: topInset, isArtist: true)
         let songs = page.songs.value ?? []
         ScrollView {
             // The header outside the lazy stack, so its scroll reading survives it going out of
@@ -110,6 +111,7 @@ struct ArtistScreen: View {
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
                 .minimumScaleFactor(0.7)
+                .modifier(DetailTitleHandOff(state: bar, space: "artist", active: artHeight > 0))
                 .padding(.horizontal, CollectionsMetrics.headerGutter)
                 .padding(.top, 14)
                 // Half the top inset: the chips (or the actions) sit closer under the name than the
@@ -117,14 +119,6 @@ struct ArtistScreen: View {
                 .padding(.bottom, 7)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("detail.title")
-        }
-        // Where the header sits against the page: past the foot of the artwork, its title is under
-        // the bar and the bar takes it (MainActivity's `detailScrolled`). Read as geometry rather
-        // than through a preference, which a scroll view does not re-send as it scrolls.
-        .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .named("artist")).minY }) { minY in
-            guard artHeight > 0 else { return }
-            let now = -minY > artHeight - 40
-            if now != scrolled { withAnimation(.easeInOut(duration: 0.2)) { scrolled = now } }
         }
     }
 

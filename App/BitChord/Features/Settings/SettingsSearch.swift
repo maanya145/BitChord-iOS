@@ -63,7 +63,7 @@ enum SettingsRowID: String, CaseIterable, Hashable {
     // Language
     case appLanguage
     // Advanced
-    case smartVersionAlignment, showNerdStats, appIcon, keepDiagnosticLog, shareDiagnosticLog
+    case smartVersionAlignment, showBestPart, showNerdStats, appIcon, sendCrashReports, keepDiagnosticLog, shareDiagnosticLog
 }
 
 /// One searchable setting: what somebody might type looking for it, and whether it is drawn as
@@ -94,6 +94,8 @@ struct SettingsVisibility: Hashable {
     var alternateIcons = true
     /// Sharing the log file only means something while it is being kept.
     var diagnosticLog = true
+    /// Only in a build that has somewhere to send them.
+    var crashReports = false
 }
 
 /// The Settings screen's rows, grouped and filtered.
@@ -144,11 +146,11 @@ enum SettingsCatalog {
                 row(.spotifyCanvas, L10n.integrateSpotifyCanvas, "spotify", "canvas", sub: true),
             ]
         }
-        appearance.append(row(.syncedLyrics, L10n.syncedLyrics, "lyrics", "translation", "lrclib", "musixmatch"))
+        appearance.append(row(.syncedLyrics, L10n.syncedLyrics, "lyrics", "translation", "lrclib"))
         if v.syncedLyrics {
             appearance += [
                 row(.lyricsBlur, L10n.blurUnfocusedLyrics, "lyrics", "blur"),
-                row(.lyricsSources, L10n.lyricsSources, "lyrics", "lrclib", "musixmatch"),
+                row(.lyricsSources, L10n.lyricsSources, "lyrics", "lrclib"),
                 row(.translationLanguage, L10n.translationLanguage, "lyrics", "translate"),
             ]
         }
@@ -174,7 +176,7 @@ enum SettingsCatalog {
             SettingsGroupSpec(id: "playback", header: L10n.playback, rows: playback),
             SettingsGroupSpec(id: "appearance", header: L10n.appearance, rows: appearance),
             SettingsGroupSpec(id: "storage", header: L10n.storage, rows: [
-                row(.songCacheLimit, L10n.songCacheLimit, "cache", "space"),
+                row(.songCacheLimit, L10n.songCacheLimit, "cache", "space", "unlimited"),
                 row(.clearSongCache, L10n.clearSongCache, "cache", "free space"),
                 row(.clearImageCache, L10n.clearImageCache, "cache", "artwork", "free space"),
             ]),
@@ -196,9 +198,11 @@ enum SettingsCatalog {
             ]),
             SettingsGroupSpec(id: "advanced", header: L10n.advancedOptions, rows: [
                 row(.smartVersionAlignment, L10n.smartVersionAlignment, "alignment", "sync", "waveform", "video", "audio", "skit", "intro"),
+                row(.showBestPart, L10n.showBestPart, "best part", "chorus", "skip", "replayed", "highlight"),
                 row(.showNerdStats, L10n.showNerdStats, "debug", "bitrate", "codec"),
-                row(.keepDiagnosticLog, L10n.keepDiagnosticLog, "debug", "logs", "bug report", "support"),
-            ] + (v.diagnosticLog ? [row(.shareDiagnosticLog, L10n.shareDiagnosticLog, "debug", "logs", "bug report", "support", "export")] : [])
+            ] + (v.crashReports ? [row(.sendCrashReports, L10n.sendCrashReports, "crash", "bug report", "support", "privacy")] : [])
+              + [row(.keepDiagnosticLog, L10n.keepDiagnosticLog, "debug", "logs", "bug report", "support")]
+              + (v.diagnosticLog ? [row(.shareDiagnosticLog, L10n.shareDiagnosticLog, "debug", "logs", "bug report", "support", "export")] : [])
               + (v.alternateIcons ? [row(.appIcon, L10n.appIcon, "icon", "launcher", "logo")] : [])),
         ]
     }

@@ -95,6 +95,11 @@ final class EnginePlaybackStateTests: EngineTestCase {
 
         h.engine.skip(by: -10)
         XCTAssertEqual(h.engine.position, 0, accuracy: 0.01)
+        await waitUntil("playing again after the skip back") { h.engine.isPlaying }
+        h.engine.seek(to: 3)
+        XCTAssertEqual(h.engine.livePosition, 3, accuracy: 0.01, "the live position is the target before the next position update")
+        await waitUntil("the live position moving on from the seek") { h.engine.livePosition > 3.05 }
+        XCTAssertGreaterThan(h.engine.liveRate, 0, "a playing deck has a rate")
         h.engine.seek(to: 60)
         XCTAssertLessThanOrEqual(h.engine.position, 6)
     }

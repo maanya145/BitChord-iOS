@@ -52,9 +52,39 @@ final class LyricsOffsetUITests: XCTestCase {
         XCTAssertEqual(control.readout.first, "-")
     }
 
-    func testTheOffsetSheetRenders() {
+    /// "This song" starts from the offset in force and moves only the song's; "All songs" hands the
+    /// song back to the shared offset, which never moved.
+    func testThisSongStartsFromTheCurrentOffsetAndLeavesTheSharedOneAlone() async {
+        let settings = makeTestSettings()
+        settings.lyricsOffsetMs = 700
+        let session = LyricsSession(repository: LyricsDemo.repository())
+        session.load(LyricsDemo.track, preferences: .default)
+        await waitUntil("lookup") { session.isChecked }
+        let control = LyricsOffsetControl(settings: settings, session: session)
+        XCTAssertFalse(control.perSong)
+        XCTAssertTrue(control.canSetPerSong)
+
+        control.setPerSong(true)
+        XCTAssertTrue(control.perSong)
+        XCTAssertEqual(control.offsetMs, 700, "starts from the offset in force")
+        control.increase()
+        XCTAssertEqual(control.offsetMs, 800)
+        XCTAssertEqual(session.offsetMs(global: settings.lyricsOffsetMs), 800, "what the lyrics are timed with")
+        XCTAssertEqual(settings.lyricsOffsetMs, 700, "every other song keeps the shared offset")
+
+        control.setPerSong(false)
+        XCTAssertFalse(control.perSong)
+        XCTAssertEqual(control.offsetMs, 700)
+    }
+
+    /// At the largest text sizes the drawer, half a small phone, is shorter than its controls: they
+    /// scroll, so Reset under the card can still be reached.
+    func testAtTheLargestTextSizesTheOffsetSheetScrollsToReset() throws {
         let settings = makeTestSettings()
         settings.lyricsOffsetMs = -1_200
-        renderLyricsView(LyricsOffsetSheet(), settings: settings)
+        let host = renderLyricsView(LyricsOffsetSheet().environment(\.dynamicTypeSize, .accessibility3), settings: settings,
+                                    size: CGSize(width: 320, height: 280))
+        let scroll = try XCTUnwrap(host.view.lyricsDescendants(of: UIScrollView.self).first, "nothing scrolls")
+        XCTAssertGreaterThan(scroll.contentSize.height, scroll.bounds.height, "the controls are taller than the drawer")
     }
 }

@@ -391,8 +391,9 @@ public final class ReplayListeningStats: ReplayListeningSink, @unchecked Sendabl
                             calendar.component(.month, from: today),
                             calendar.component(.day, from: today))
         let factsRevision = facts?.replayFactsRevision ?? 0
-        if let cached {
-            if cached.period == period, cached.version == lock.withLock({ version }),
+        let (hit, startVersion) = lock.withLock { (cached, version) }
+        if let cached = hit {
+            if cached.period == period, cached.version == startVersion,
                cached.facts == factsRevision, cached.day == dayKey {
                 return cached.summary
             }
@@ -402,8 +403,7 @@ public final class ReplayListeningStats: ReplayListeningSink, @unchecked Sendabl
             if let bucket = read(month.key) { merger.add(bucket) }
         }
         let summary = merger.toSummary(period: period, label: period.label(today: today, calendar: calendar), facts: facts)
-        let currentVersion = lock.withLock { version }
-        lock.withLock { cached = Cached(period: period, version: currentVersion, facts: factsRevision, day: dayKey, summary: summary) }
+        lock.withLock { cached = Cached(period: period, version: startVersion, facts: factsRevision, day: dayKey, summary: summary) }
         return summary
     }
 

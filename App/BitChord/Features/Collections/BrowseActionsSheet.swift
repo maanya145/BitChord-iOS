@@ -1,15 +1,20 @@
 import BitChordCore
+import Integrations
 import PlaybackQueue
 import SwiftUI
 
 /// The album or playlist menu (ports ui/components/BrowseActionsSheet.kt, with the callbacks
 /// MainActivity.kt wires into it).
 ///
-/// Opened by holding a card anywhere, or from a release page's own More circle. From a card: Play,
-/// Shuffle, Play next, Add to queue, Download all, Open, Share, Pin; from the page itself Play,
+/// Opened from a release page's own More circle, a Search row's More action, a hold on a surface the
+/// held menu (``browseContextMenu(_:)``, the same rows) has not reached yet, or that menu's Rename.
+/// From a card: Play, Shuffle, Play next, Add to queue, Download all, Open, Share, Pin; from the page itself Play,
 /// Shuffle and Open are the buttons beside the one that opened it, so they are left off. The
-/// account's own playlists add Rename (a panel in place) and Delete (asked a second time, in place:
-/// the one loss in the app a second tap can't undo); a release downloaded whole adds Delete download.
+/// account's own playlists and those kept on this device add Rename (a panel in place) and Delete
+/// (asked a second time, in place: the one loss in the app a second tap can't undo); a device
+/// playlist also has Download all but no Share; a release downloaded whole adds Delete download.
+/// A Spotify page's menu acts only on the rows already matched, shares Spotify's own link, has no
+/// Pin, and offers Import (a YouTube Music playlist of it, in place) once every track is read.
 /// Every row closes the menu first — the tracks may still have to be fetched.
 struct BrowseActionsSheet: View {
     let item: BrowseItem
@@ -21,6 +26,8 @@ struct BrowseActionsSheet: View {
     @State private var renaming = false
     @State private var confirmingDelete = false
     @State private var confirmingDeleteDownload = false
+    /// The Spotify page's tracks, once Import is chosen: the import form shows in place.
+    @State private var importing: SpotifyPlaylistImporter.Playlist?
 
     private var store: CollectionsStore { CollectionsStore.shared(for: model) }
 
@@ -40,19 +47,38 @@ struct BrowseActionsSheet: View {
     private var playlist: UserPlaylist? {
         store.service.isSignedIn ? store.editablePlaylist(item.browseId) : nil
     }
-    private var pinnableId: String? { item.type == .playlist ? item.browseId : nil }
+    /// A playlist kept on this device: the listener's to rename and delete, signed in or out.
+    private var device: DevicePlaylist? { store.devicePlaylists.playlists.first { $0.browseId == item.browseId } }
+    private var pinnableId: String? { item.type == .playlist && !SpotifyPage.isPage(item.browseId) ? item.browseId : nil }
+    private var shareURL: URL? {
+        if SpotifyPage.isPage(item.browseId) { return SpotifyPage.shareURL(item.browseId) }
+        guard item.type == .album || item.type == .playlist else { return nil }
+        return DetailText.shareURL(browseId: item.browseId, type: item.type)
+    }
     private var downloadId: String? { store.service.downloadRecordId(for: item.browseId) }
 
-    init(item: BrowseItem) {
+    /// `renaming` opens on the rename form: the held menu's Rename, since a menu has no room for a
+    /// text field. Back from the form shows the rows.
+    init(item: BrowseItem, renaming: Bool = false) {
         self.item = item
+        _renaming = State(initialValue: renaming)
     }
 
     var body: some View {
         Group {
-            if renaming, let playlist {
+            if let importing {
+                SpotifyImportSheet(playlist: importing)
+            } else if renaming, let playlist {
                 RenamePlaylistForm(playlist: playlist, onBack: { renaming = false }) { name in
                     close()
                     Task { await store.renamePlaylist(playlist, to: name) }
+                }
+            } else if renaming, let device {
+                // The form takes a YouTube playlist; Android hands it the same wrapper.
+                RenamePlaylistForm(playlist: UserPlaylist(playlistId: device.id, title: device.title, subtitle: "", thumbnailUrl: nil),
+                                   onBack: { renaming = false }) { name in
+                    close()
+                    store.renameDevicePlaylist(device.browseId, to: name)
                 }
             } else {
                 ScrollView {
@@ -93,8 +119,13 @@ struct BrowseActionsSheet: View {
         SheetActionRow(symbol: AppSymbol.addToQueue, label: L10n.addToQueue, identifier: "browseActions.addToQueue") {
             act { player.addToQueue($0) }
         }
-        if remote {
+        if remote || device != nil {
             downloadAllRow
+        }
+        if store.service.isSignedIn, let playlist = store.spotifyPlaylist(item.browseId) {
+            SheetActionRow(symbol: AppSymbol.playlistAdd, label: L10n.spotifyImportTitle, identifier: "browseActions.spotifyImport") {
+                importing = playlist
+            }
         }
         if fromCard {
             SheetActionRow(symbol: AppSymbol.chevronRight, label: DetailText.openLabel(of: item.type), identifier: "browseActions.open") {
@@ -102,7 +133,7 @@ struct BrowseActionsSheet: View {
                 model.router.open(AppRoute.item(item))
             }
         }
-        if remote, item.type == .album || item.type == .playlist, let url = DetailText.shareURL(browseId: item.browseId, type: item.type) {
+        if remote, let url = shareURL {
             ShareLink(item: url, subject: Text(item.title)) {
                 SheetActionRowLabel(symbol: AppSymbol.share, label: L10n.share)
             }
@@ -121,14 +152,18 @@ struct BrowseActionsSheet: View {
                 close()
             }
         }
-        if playlist != nil {
+        if playlist != nil || device != nil {
             SheetActionRow(symbol: "pencil", label: L10n.rename, identifier: "browseActions.rename") { renaming = true }
             if confirmingDelete {
                 SheetActionRow(symbol: "trash.fill", label: L10n.deletePlaylistConfirmation(item.title), tint: .red,
                                identifier: "browseActions.confirmDelete") {
-                    guard let playlist else { return }
-                    close()
-                    Task { await store.deletePlaylist(playlist) }
+                    if let device {
+                        close()
+                        store.deleteDevicePlaylist(device.browseId)
+                    } else if let playlist {
+                        close()
+                        Task { await store.deletePlaylist(playlist) }
+                    }
                 }
             } else {
                 SheetActionRow(symbol: "trash", label: L10n.deletePlaylist, identifier: "browseActions.delete") {

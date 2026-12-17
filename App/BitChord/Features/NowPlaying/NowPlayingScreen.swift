@@ -54,6 +54,9 @@ struct NowPlayingScreen: View {
             .dockStage()
             .ignoresSafeArea()
         }
+        // The player has no text field of its own. Opened after a search in landscape on iPad, it
+        // was still given the keyboard's inset and drew itself in the top half of the window.
+        .ignoresSafeArea(.keyboard)
         .preferredColorScheme(.dark)
         // Capped where the fixed-height strips (caption, lyric line, credits) still hold their text;
         // the sheets presented from here are outside the cap and scale fully.
@@ -107,6 +110,15 @@ struct NowPlayingScreen: View {
                 allowed: canvasAllowed,
                 spotifyFirst: settings.prioritizeSpotifyCanvas,
                 lookup: app.canvas
+            )
+        }
+        .task(id: bestPartKey) {
+            let lines = model.lyrics.lines
+            await model.loadBestPart(
+                for: player.currentSong,
+                syncedLines: lines.flatMap { PlayerLyricLine.isSynced($0) ? $0 : nil },
+                durationSeconds: player.duration,
+                enabled: settings.showBestPart
             )
         }
         .task {
@@ -223,6 +235,11 @@ struct NowPlayingScreen: View {
         CanvasPolicy.isAllowed(animatedCanvas: settings.animatedCanvas, canvasOverCellular: settings.canvasOverCellular, network: app.network.status)
     }
 
+    /// The track, whether its synced lyrics are in, and the setting: what the best part is worked out from.
+    private var bestPartKey: String {
+        "\(player.currentSong?.videoId ?? "")|\(model.lyrics.lines?.count ?? -1)|\(settings.showBestPart)"
+    }
+
     private var canvasKey: String {
         let song = player.currentSong
         return "\(song?.videoId ?? "")|\(song?.albumName ?? "")|\(canvasAllowed)|\(settings.prioritizeSpotifyCanvas)"
@@ -321,6 +338,8 @@ private struct PortraitPlayer: View {
                         .frame(maxWidth: NowPlayingLayout.maxWidth)
                         .padding(.horizontal, NowPlayingLayout.gutter)
                         .padding(.top, 8)
+                        // The lyrics run on under it: a tap in a gap must not seek a row out of sight.
+                        .contentShape(Rectangle())
                         .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
                             let base = (height - spread).rounded()
                             if abs(base - deckBase) > 0.5 { deckBase = base }
@@ -527,24 +546,13 @@ private struct PortraitPlayer: View {
                         .docked(open: rect, shape: ArtworkShape(corner: main ? 8 : 6, castsShadow: image != nil), pose: pose)
                         .animation(reduceAnimation ? nil : .spring(response: 0.55, dampingFraction: 0.62), value: player.playWhenReady)
                         .transition(.opacity)
+                        // The sleeve takes no touches; the Best Part pill on its foot does.
+                        .allowsHitTesting(false)
                     }
-                    if main, settings.showNerdStats {
-                        PlayerNerdStatsOverlay(
-                            statsLine: PlayerNerdStatsText.line(PlayerQuality.snapshot(player: player)),
-                            automixLine: PlayerNerdStatsText.automixLine(smartFadeEnabled: settings.smartFadeEnabled, inParty: model.party.inParty, song: song),
-                            lockArt: app.currentCanvas.diagnostic
-                        )
-                        .frame(width: rect.width, height: rect.height, alignment: .bottom)
-                        .scaleEffect(pose.scale)
-                        .offset(pose.offset)
-                        .position(x: rect.midX, y: rect.midY)
-                        .dockStats()
-                        .transition(.opacity)
-                    }
+                    ArtworkFootOverlay(song: song, model: model, rect: rect, pose: pose, visible: main)
                 }
             }
         }
-        .allowsHitTesting(false)
     }
 
     /// A glyph under the sleeve that fades in with the drag to say which way a release would skip.
@@ -591,7 +599,7 @@ private struct PortraitPlayer: View {
                     // Only the portrait player puts its deck away; the landscape one leaves the
                     // panel the defaults, controls always up, as Android's side panel does.
                     LyricsPanel()
-                        .environment(\.lyricsPanelChrome, model.lyricsPanelChrome)
+                        .environment(\.lyricsPanelChrome, lyricsChrome)
                 } else {
                     QueuePanel()
                         .padding(.top, 8)
@@ -606,6 +614,15 @@ private struct PortraitPlayer: View {
             .mask { Rectangle().padding(.horizontal, -NowPlayingLayout.gutter) }
             .transition(.opacity.animation(.easeOut(duration: 0.2).delay(0.25)))
         }
+    }
+
+    private var lyricsChrome: LyricsPanelChrome {
+        var chrome = model.lyricsPanelChrome
+        // What this column leaves the panel with the deck away. `size` stops short of the bottom
+        // inset, and the column's own padding takes the place of it.
+        chrome.listHeight = size.height + insets.bottom - (max(insets.bottom, 12) + 4)
+            - Self.topStrip - NowPlayingLayout.headerHeight - 8
+        return chrome
     }
 
     // MARK: Gestures

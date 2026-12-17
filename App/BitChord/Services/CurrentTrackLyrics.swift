@@ -26,14 +26,18 @@ final class CurrentTrackLyrics {
     @ObservationIgnored private var tracker: ChangeTracker?
 
     /// What re-runs the lookup, as in Android's `LaunchedEffect(song.videoId, player.durationMs,
-    /// syncedLyrics, lyricsSources)`: the track, the player's own length (it lands a beat after
-    /// the track), and the two lyric settings — so turning a source on or off applies to the
-    /// track already playing, not only the next one.
+    /// syncedLyrics, lyricsSources, lyricsSourceOrder, prioritizeSyllableSync)`: the track, the
+    /// length of the copy playing (it lands a beat after the track, and moves with a copy swapped
+    /// in mid-song; see ``PlayerController/copyDuration``), and the lyric settings that pick the
+    /// answer, so turning a source on or off, reordering them or changing the syllable preference
+    /// applies to the track already playing, not only the next one.
     struct Key: Equatable {
         var videoId: String?
         var playerDurationMs: Int
         var syncedLyrics: Bool
         var lyricsSources: [String]
+        var lyricsSourceOrder: [String]
+        var prioritizeSyllableSync: Bool
     }
 
     init(makeSession: @escaping @MainActor () -> LyricsSession) {
@@ -49,10 +53,10 @@ final class CurrentTrackLyrics {
     func follow(player: PlayerController, settings: AppSettings) {
         tracker?.cancel()
         tracker = ChangeTracker.track({ [weak player] in
-            Self.key(song: player?.currentSong, playerDuration: player?.duration ?? 0, settings: settings)
+            Self.key(song: player?.currentSong, playerDuration: player?.copyDuration ?? 0, settings: settings)
         }) { [weak self, weak player] _ in
-            guard let self, let player else { return }
-            self.update(song: player.currentSong, playerDuration: player.duration, settings: settings)
+            guard let self, let player, let length = Self.matchLength(player, matched: self.session.videoId) else { return }
+            self.update(song: player.currentSong, playerDuration: length, settings: settings)
         }
     }
 
@@ -61,12 +65,21 @@ final class CurrentTrackLyrics {
         tracker = nil
     }
 
+    /// The length to match the lyrics against: the copy's; while a copy is opening, none for a
+    /// track already matched (its match stands until the copy is known), and the listing's for a
+    /// new one.
+    static func matchLength(_ player: PlayerController, matched videoId: String?) -> TimeInterval? {
+        player.copyDuration ?? (player.currentSong?.videoId == videoId ? nil : player.duration)
+    }
+
     static func key(song: Song?, playerDuration: TimeInterval, settings: AppSettings) -> Key {
         Key(
             videoId: song?.videoId,
             playerDurationMs: playerDuration > 0 ? Int(playerDuration * 1_000) : 0,
             syncedLyrics: settings.syncedLyrics,
-            lyricsSources: settings.lyricsSources.map(\.rawValue).sorted()
+            lyricsSources: settings.lyricsSources.map(\.rawValue).sorted(),
+            lyricsSourceOrder: settings.lyricsSourceOrder.map(\.rawValue),
+            prioritizeSyllableSync: settings.prioritizeSyllableSync
         )
     }
 

@@ -198,6 +198,10 @@ private struct FolderTile: View {
 struct NewShelfCard: View {
     let label: String
     let subtitle: String
+    var symbol: String = AppSymbol.plus
+    /// A service's own mark, drawn in place of `symbol` in the label colour (Android's `logo`).
+    var logo: String?
+    var identifier: String = "library.newPlaylist"
     var width: CGFloat? = CollectionsMetrics.shelfCardWidth
     let action: () -> Void
 
@@ -211,9 +215,17 @@ struct NewShelfCard: View {
                     .fill(Color(.secondarySystemFill))
                     .aspectRatio(1, contentMode: .fit)
                     .overlay {
-                        Image(systemName: AppSymbol.plus)
-                            .font(.system(size: 30, weight: .semibold))
-                            .foregroundStyle(Color.accentColor)
+                        if let logo {
+                            Image(logo)
+                                .renderingMode(.template)
+                                .resizable()
+                                .frame(width: 44, height: 44)
+                                .foregroundStyle(.primary)
+                        } else {
+                            Image(systemName: symbol)
+                                .font(.system(size: 30, weight: .semibold))
+                                .foregroundStyle(Color.accentColor)
+                        }
                     }
                 Text(label)
                     .font(CollectionsType.title)
@@ -229,7 +241,7 @@ struct NewShelfCard: View {
             .frame(maxWidth: width == nil ? .infinity : nil, alignment: .leading)
         }
         .buttonStyle(.plain)
-        .accessibilityIdentifier("library.newPlaylist")
+        .accessibilityIdentifier(identifier)
     }
 }
 

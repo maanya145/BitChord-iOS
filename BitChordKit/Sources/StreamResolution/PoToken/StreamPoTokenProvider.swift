@@ -2,7 +2,9 @@ import Foundation
 
 /// A pair of BotGuard proof-of-origin tokens for one play. Port of `PoTokenResult`.
 public struct StreamPoToken: Sendable, Hashable {
-    /// Sent in the `player` request as `serviceIntegrityDimensions.poToken`.
+    /// Minted against the visitor id. No longer sent: the web clients' player requests carry no
+    /// `serviceIntegrityDimensions`, as Android's do. Kept because the provider still mints it
+    /// once per session for `prewarm`.
     public var playerRequestToken: String
     /// Appended to googlevideo URLs as `pot=`.
     public var streamingDataToken: String

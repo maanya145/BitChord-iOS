@@ -147,8 +147,8 @@ enum DeckEvent {
 ///
 /// An `AVQueuePlayer` holding the current entry and, for a gapless advance, the entry queued after
 /// it: the queue player opens the next item while the current one plays and switches without a gap.
-/// A crossfade needs the next track on the *other* deck, so the controller loads it there instead
-/// and the queued copy here is dropped as the fade starts.
+/// A crossfade needs the next track on the *other* deck, so the controller loads it there instead;
+/// the queued copy here then only serves a skip, and goes when the deck retires.
 @MainActor
 final class PlaybackDeck: TransitionDeck {
     let id: PlaybackDeckID
@@ -490,7 +490,8 @@ final class PlaybackDeck: TransitionDeck {
         get { player.defaultRate }
         set {
             player.defaultRate = newValue
-            if player.rate != 0 { player.rate = newValue }
+            // A fade's finish restores the rate the player usually has already: nothing to set then.
+            if player.rate != 0, player.rate != newValue { player.rate = newValue }
         }
     }
 
@@ -689,7 +690,8 @@ final class PlaybackDeck: TransitionDeck {
     var transitionFilter: TransitionFilterCutoffs { filter }
 
     private func updateActionAtItemEnd() {
-        player.actionAtItemEnd = advancesAutomatically && queued != nil ? .advance : .pause
+        let action: AVPlayer.ActionAtItemEnd = advancesAutomatically && queued != nil ? .advance : .pause
+        if player.actionAtItemEnd != action { player.actionAtItemEnd = action }
     }
 
     // MARK: - Observation

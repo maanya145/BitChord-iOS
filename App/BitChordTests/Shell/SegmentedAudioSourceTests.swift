@@ -169,6 +169,95 @@ final class SegmentedAudioSourceTests: XCTestCase {
         XCTAssertTrue(whole, "the copy playing is whole")
     }
 
+    /// A copy the engine's gapless preload opens ahead of time isn't playing when the delay has
+    /// passed: the fetch waits for the row to become current, however long after its open, and
+    /// only then fills what is missing.
+    @MainActor
+    func testACopyOpenedAheadIsFetchedWholeHoweverLateItsRowBecomesCurrent() async throws {
+        let cache = try makeTestCache(in: makeTemporaryDirectory(self))
+        let factory = PlaybackSourceFactory(resolver: FakeStreamResolver(), youTube: nil, cache: cache, facts: StreamFactsBook(),
+                                            request: { .playback(.lossless) }, atmosAllowed: { true })
+        factory.completionDelay = .milliseconds(100)
+        factory.isUnmetered = { true }
+        let current = Locked(false)
+        factory.isPlaying = { _ in current.value }
+        let key = AudioCacheKey.substitute(videoId: "segmented18", atmosAllowed: true)
+        let source = try await layOut()
+        factory.playingKeys.set(key.rawValue, for: key.trackID, item: key.trackID)
+
+        factory.completeLater(key, source: source, videoId: key.trackID)
+
+        // Well past the delay the row still isn't current, and nothing has been fetched for it.
+        try await Task.sleep(for: .milliseconds(400))
+        let early = await cache.cachedPrefixBytes(of: key)
+        XCTAssertEqual(early, 0, "nothing is fetched while the row isn't current")
+        // The row becomes current (a skip onto the preloaded copy opens nothing).
+        current.value = true
+        var whole = false
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !whole, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+            whole = await cache.isFullyCached(key)
+        }
+        XCTAssertTrue(whole, "the copy is fetched whole once its row becomes current")
+    }
+
+    /// A copy waiting for its row to become current gives up once the queue has let go of the
+    /// row: nothing is fetched for it, even once the recording plays again afterwards.
+    @MainActor
+    func testACopyWaitingForARowTheQueueLetsGoOfIsNeverFetched() async throws {
+        let cache = try makeTestCache(in: makeTemporaryDirectory(self))
+        let factory = PlaybackSourceFactory(resolver: FakeStreamResolver(), youTube: nil, cache: cache, facts: StreamFactsBook(),
+                                            request: { .playback(.lossless) }, atmosAllowed: { true })
+        factory.completionDelay = .milliseconds(100)
+        factory.isUnmetered = { true }
+        let queued = Locked(true)
+        factory.isQueued = { _ in queued.value }
+        let current = Locked(false)
+        factory.isPlaying = { _ in current.value }
+        let key = AudioCacheKey.substitute(videoId: "segmented19", atmosAllowed: true)
+        let source = try await layOut()
+        factory.playingKeys.set(key.rawValue, for: key.trackID, item: key.trackID)
+
+        factory.completeLater(key, source: source, videoId: key.trackID)
+        // The copy waits, its row ahead in the queue.
+        try await Task.sleep(for: .milliseconds(100))
+        // The row is removed from the queue; the wait lets go of the copy.
+        queued.value = false
+        try await Task.sleep(for: .milliseconds(300))
+        // The recording plays again later: a wait that ended is not woken up for it.
+        current.value = true
+        try await Task.sleep(for: .milliseconds(400))
+        let bytes = await cache.cachedPrefixBytes(of: key)
+        XCTAssertEqual(bytes, 0, "the copy of a row the queue let go of is left as it was")
+    }
+
+    /// No wait for a row that never becomes current goes on forever: past the deadline the copy is
+    /// let go of, and nothing is fetched for it even once its row is reached after that.
+    @MainActor
+    func testACopyWhoseRowNeverBecomesCurrentIsLetGoOfAtTheDeadline() async throws {
+        let cache = try makeTestCache(in: makeTemporaryDirectory(self))
+        let factory = PlaybackSourceFactory(resolver: FakeStreamResolver(), youTube: nil, cache: cache, facts: StreamFactsBook(),
+                                            request: { .playback(.lossless) }, atmosAllowed: { true })
+        factory.completionDelay = .milliseconds(100)
+        factory.completionWait = .milliseconds(150)
+        factory.isUnmetered = { true }
+        let current = Locked(false)
+        factory.isPlaying = { _ in current.value }
+        let key = AudioCacheKey.substitute(videoId: "segmented20", atmosAllowed: true)
+        let source = try await layOut()
+        factory.playingKeys.set(key.rawValue, for: key.trackID, item: key.trackID)
+
+        factory.completeLater(key, source: source, videoId: key.trackID)
+
+        // Past the deadline the wait has let go of the copy.
+        try await Task.sleep(for: .milliseconds(400))
+        current.value = true
+        try await Task.sleep(for: .milliseconds(400))
+        let bytes = await cache.cachedPrefixBytes(of: key)
+        XCTAssertEqual(bytes, 0, "no wait outlives its deadline")
+    }
+
     /// An entry already holding part of another file (the add-on's FLAC, now its Atmos mix) is
     /// never spliced: the layout states its length, so the entry is dropped before anything is read
     /// from it, and the copy is cached clean from its first byte.
@@ -906,6 +995,103 @@ final class SegmentedAudioSourceTests: XCTestCase {
         XCTAssertTrue(SegmentedAudioSource.handles(stream))
         let file = ResolvedStream(url: URL(string: "https://cdn.example/track.flac")!, origin: .addon, mimeType: "audio/flac", format: StreamFormat(codec: "flac"))
         XCTAssertFalse(SegmentedAudioSource.handles(file))
+    }
+
+    /// The blocks an opening reads one after another to find every `moof` (two requests in turn
+    /// each on an iPad, 15-20 s a song) are fetched together, onto the disk, before it reads them.
+    func testTheBlocksAnOpeningWalksAreFetchedTogetherOntoTheDisk() async throws {
+        let count = 30
+        var bodies = ["init.mp4": Self.initSegment]
+        var file = Self.initSegment
+        var text = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:4\n#EXT-X-MAP:URI=\"https://cdn.example/init.mp4\"\n"
+        for index in 0..<count {
+            bodies["seg\(index).m4s"] = Self.segment(UInt8(index + 1), bytes: 200_000)
+            file += Self.fragment(UInt8(index + 1), bytes: 200_000)
+            text += "#EXTINF:4,\nhttps://cdn.example/seg\(index).m4s\n"
+        }
+        let playlist = text + "#EXT-X-ENDLIST\n"
+        let served = bodies
+        let inFlight = InFlight()
+        let source = try await SegmentedAudioSource.make(stream, playlistText: { _, _ in playlist }, fetch: { url, _, range in
+            guard let body = served[url.lastPathComponent] else { throw URLError(.fileDoesNotExist) }
+            let slice = (range ?? 0..<Int64(body.count)).clamped(to: 0..<Int64(body.count))
+            if slice.count > SegmentedAudioSource.headBytes { try await inFlight.serve() }
+            return (body.subdata(in: Int(slice.lowerBound)..<Int(slice.upperBound)), Int64(body.count))
+        })
+        let cache = try makeTestCache(in: makeTemporaryDirectory(self))
+        let key = AudioCacheKey.substitute(videoId: "segmented30", atmosAllowed: true)
+        let blocks = source.walkBlocks
+        for part in source.parts.dropFirst() {
+            XCTAssertTrue(blocks.contains { $0.contains(part.offset) }, "the moof at \(part.offset) is in a block")
+        }
+
+        // The opening is the player's own first read, not a walk block, and a reader needs it.
+        await cache.warmRange(key, source: source, range: 0..<blocks[0].lowerBound)
+        await cache.warmRanges(key, source: source, ranges: blocks, concurrency: 16)
+
+        XCTAssertGreaterThanOrEqual(inFlight.most, 8, "fetched together, not one after another")
+        let onDisk = await cache.cachedRanges(of: key)
+        let found = await cache.reader(for: key, requireComplete: false)
+        let reader = try XCTUnwrap(found)
+        for block in blocks {
+            XCTAssertTrue(onDisk.contains { $0.lowerBound <= block.lowerBound && block.upperBound <= $0.upperBound }, "\(block) is on disk")
+            let read = await reader.read(at: block.lowerBound, count: block.count)
+            XCTAssertEqual(read, file.subdata(in: Int(block.lowerBound)..<Int(block.upperBound)), "\(block) holds the file's bytes")
+        }
+    }
+
+    /// On a real fragmented MP4 with every request 150 ms late, an opening whose walked blocks are
+    /// on disk is several times quicker than the same copy opened cold, which reads them from the
+    /// network one after another. Also checks the 64 KB blocks are the ones AVFoundation reads.
+    func testAnOpeningWhoseWalkIsOnDiskDoesNotWalkTheNetwork() async throws {
+        let directory = makeTemporaryDirectory(self)
+        let copy = try await fragmentedHLS(of: TestAudio.tone(seconds: 240, in: directory, name: "walkBody"), every: 6)
+        let playlist = copy.playlist
+        let bodies = copy.bodies
+        let stream = self.stream
+        let make = {
+            try await SegmentedAudioSource.make(stream, playlistText: { _, _ in playlist }, fetch: { url, _, range in
+                guard let body = bodies[url.lastPathComponent] else { throw URLError(.fileDoesNotExist) }
+                let slice = (range ?? 0..<Int64(body.count)).clamped(to: 0..<Int64(body.count))
+                if slice.count > SegmentedAudioSource.headBytes { try await Task.sleep(for: .milliseconds(150)) }
+                return (body.subdata(in: Int(slice.lowerBound)..<Int(slice.upperBound)), Int64(body.count))
+            })
+        }
+        let cache = try makeTestCache(in: directory)
+        // What an open waits on (AudioPlayerEngine.makeEntry).
+        func timeToOpen(_ key: AudioCacheKey, _ source: SegmentedAudioSource) async throws -> Duration {
+            let started = ContinuousClock.now
+            let asset = cache.makeAsset(for: key, source: source)
+            _ = try await asset.loadTracks(withMediaType: .audio)
+            _ = try await asset.load(.providesPreciseDurationAndTiming)
+            return ContinuousClock.now - started
+        }
+
+        let cold = try await timeToOpen(.substitute(videoId: "walkCold", atmosAllowed: true), make())
+        let source = try await make()
+        let key = AudioCacheKey.substitute(videoId: "walkWarm", atmosAllowed: true)
+        await cache.warmRanges(key, source: source, ranges: source.walkBlocks, concurrency: 16)
+        let warm = try await timeToOpen(key, source)
+
+        XCTAssertLessThan(warm * 3, cold, "opened cold in \(cold), with its walk on disk in \(warm)")
+    }
+}
+
+/// Requests under way at once, and the most there have been.
+private final class InFlight: @unchecked Sendable {
+    private let lock = NSLock()
+    private var now = 0
+    private var peak = 0
+    var most: Int { lock.withLock { peak } }
+
+    /// One request, held a moment so those asked together overlap.
+    func serve() async throws {
+        lock.withLock {
+            now += 1
+            peak = max(peak, now)
+        }
+        defer { lock.withLock { now -= 1 } }
+        try await Task.sleep(for: .milliseconds(50))
     }
 }
 

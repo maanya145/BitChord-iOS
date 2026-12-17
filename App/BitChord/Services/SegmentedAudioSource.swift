@@ -98,6 +98,35 @@ struct SegmentedAudioSource: AudioRangeDataSource {
 
     var statedContentLength: Int64? { contentLength }
 
+    /// How AVFoundation reads the file: in blocks this size, aligned to it (an iPad log's stalled
+    /// reads began at 327680, 9437184 and 14090240).
+    static let walkBlockBytes: Int64 = 64 * 1_024
+    /// Room past a segment's start for its `moof` and the `mdat` header after it.
+    static let moofBytes: Int64 = 4 * 1_024
+
+    /// The blocks an opening reads to find each segment's `moof`, one after another: AVFoundation
+    /// reports no tracks before it has read them all. Each starts in the previous segment's tail,
+    /// so from the network a block costs two requests in turn (318 ms on an iPad, 15-20 s for a
+    /// song). The layout knows where they are, so they can be fetched together beforehand. The
+    /// first segment's is the file's opening, which the player reads first anyway.
+    /// ponytail: assumes AVFoundation's 64 KB reads; if that changes, the walk goes back to the
+    /// network for what these miss, never to wrong bytes.
+    var walkBlocks: [Range<Int64>] {
+        let block = Self.walkBlockBytes
+        var blocks: [Range<Int64>] = []
+        for part in parts.dropFirst() {
+            let start = part.offset / block * block
+            let end = min(contentLength, (part.offset + Self.moofBytes + block - 1) / block * block)
+            // Segments smaller than a block share one.
+            if let last = blocks.last, start < last.upperBound {
+                blocks[blocks.count - 1] = last.lowerBound..<max(last.upperBound, end)
+            } else {
+                blocks.append(start..<end)
+            }
+        }
+        return blocks
+    }
+
     /// How much of each segment's opening is read to find its `moof`: `styp` and `sidx` together
     /// are well under a hundred bytes.
     static let headBytes: Int64 = 1_024

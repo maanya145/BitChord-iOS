@@ -140,7 +140,9 @@ final class AppRouter {
         case .route(let route):
             nowPlaying.close()
             sheet = nil
-            open(route)
+            // A screen link arriving while its page is already on top (a Shortcut tapped twice)
+            // must not stack a second copy of it.
+            if paths[selectedTab]?.last?.page != route.page { open(route) }
         case .search(let query, let play):
             nowPlaying.close()
             sheet = nil
@@ -153,10 +155,17 @@ final class AppRouter {
             pendingPartyInvite = ParsedInvite(code: code, server: server)
             if paths[selectedTab]?.last != .listenTogether { open(.listenTogether) }
         case .player:
-            if player?.currentSong != nil { nowPlaying.open() }
+            // The cover is presented by the same host as any sheet, and SwiftUI presents one thing
+            // at a time: an open sheet would keep the player off the screen until it was dismissed.
+            // Nothing to present, and the open sheet is left alone.
+            if player?.currentSong != nil {
+                sheet = nil
+                nowPlaying.open()
+            }
         case .resume:
             player?.play()
         case .track(let videoId):
+            sheet = nil
             Task { @MainActor in
                 let song = await resolveTrack(videoId) ?? Song(videoId: videoId, title: "", artist: "")
                 player?.playSong(song, source: QueueSource(title: L10n.sharedLink, type: .sharedLink, id: videoId))

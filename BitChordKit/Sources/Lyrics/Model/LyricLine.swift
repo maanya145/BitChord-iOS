@@ -58,6 +58,11 @@ public struct LyricLine: Sendable {
     public var words: [LyricWord] { didSet { invalidate() } }
     public var sungUntilMs: Int? { didSet { invalidate() } }
     public var alignment: LyricAlignment
+    /// The page's first move once this line has been sung (`LyricFocus.leavingMs`). The words
+    /// settle back down over the move and are down as the page lands, as on Apple Music: settled
+    /// after it, a line already at rest was seen sinking. Nil where no move follows, and the line
+    /// settles a beat after its last word.
+    public var leavingMs: Range<Int>?
 
     public var background: LyricLine? {
         get { backgroundBox?.line }
@@ -127,24 +132,30 @@ public struct LyricLine: Sendable {
     public func isLifted(_ positionMs: Int) -> Bool {
         guard let first = words.first else { return false }
         if positionMs <= first.startMs { return false }
-        // A word animated letter by letter runs on past the ordinary fall — its last letter
-        // only starts moving as the word ends. Stopping at the fall would drop that letter
+        // A word animated letter by letter runs on past the line's settle — its last letter
+        // only starts moving as the word ends. Stopping at the settle would drop that letter
         // back to the line mid-swell.
-        return Float(positionMs) < Float(words[words.count - 1].endMs) + lyricRiseMs || isGrowing(positionMs)
+        let settle = settle
+        return Float(positionMs) < settle.atMs + settle.overMs || isGrowing(positionMs)
     }
 
-    /// How far the word covering `positionMs` has lifted, 0…1.
+    /// How far word `index` has lifted at `positionMs`, 0…1.
     ///
-    /// Apple Music's words don't only light up, they rise as they land and settle back once
-    /// they are past — the lift travelling along the line is most of what separates singing
-    /// from a bar sliding across the text. Up from the word's own start and down from its
-    /// own end, both over `lyricRiseMs`, so a word held longer than that reaches the top and
-    /// rests there while patter only ever gets part of the way up.
+    /// As on Apple Music, read frame by frame off a recording of it: each word climbs as it is
+    /// sung, every one the same height, and stays up until the line is done, so the line ends a
+    /// row of lifted words rather than a bump travelling along it. A word bobbing up and back down
+    /// on its own beat made patter look hurried against the singing. Up from the word's own start
+    /// (`lyricRise`), however quick the word; down with the rest of the line (`wordFall`).
     public func wordLift(_ index: Int, _ positionMs: Int) -> Float {
         guard let word = words.kGet(index) else { return 0 }
-        let rising = kClamp(Float(positionMs - word.startMs) / lyricRiseMs, 0, 1)
-        let falling = kClamp(1 - Float(positionMs - word.endMs) / lyricRiseMs, 0, 1)
-        return lyricSmooth(min(rising, falling))
+        return min(lyricRise(Float(positionMs - word.startMs)), wordFall(index, positionMs))
+    }
+
+    /// When the line starts to settle, and how long it takes: over the page's move to the next
+    /// line, or failing that a beat after its last word.
+    private var settle: (atMs: Float, overMs: Float) {
+        if let leavingMs, !leavingMs.isEmpty { return (Float(leavingMs.lowerBound), Float(leavingMs.count)) }
+        return (Float(words.last?.endMs ?? timeMs) + lyricHoldMs, lyricSettleMs)
     }
 
     /// Whether anything actually told us when the singing stops, rather than only when it
@@ -203,24 +214,27 @@ public struct LyricLine: Sendable {
         return Float(text.kLength)
     }
 
-    /// How much of a word's lift is left at `positionMs` — 1 while it is being sung, easing
-    /// to 0 over `lyricRiseMs` once it is past. Split out of `wordLift` because a word
-    /// animated letter by letter has its own way up but settles back down the same way
-    /// every other word does.
+    /// How much of word `index`'s lift is left at `positionMs`: all of it until the line settles,
+    /// then easing to 0 (see `settle`), every word of the line together. Split out of
+    /// `wordLift` because a word animated letter by letter has its own way up but comes down
+    /// with the rest of the line.
     public func wordFall(_ index: Int, _ positionMs: Int) -> Float {
-        guard let word = words.kGet(index) else { return 0 }
-        return lyricSmooth(kClamp(1 - Float(positionMs - word.endMs) / lyricRiseMs, 0, 1))
+        guard words.kGet(index) != nil else { return 0 }
+        let settle = settle
+        return lyricSmooth(kClamp(1 - (Float(positionMs) - settle.atMs) / settle.overMs, 0, 1))
     }
 
     /// The words held long enough to be worth animating letter by letter.
     ///
-    /// A word carried for a second and a half is the one moment in a line where there is
-    /// time to see anything happen to it; each letter of one swells, lifts and lights in
-    /// turn — see `GrowingWord`. Rare by design: most lines have none at all.
+    /// A carried note is the one moment in a line where there is time to see anything happen
+    /// to a word; each letter of one swells, lifts and lights in turn (see `GrowingWord`). The
+    /// treatment fades in with the hold, from an ordinary word with a faint swell to the full
+    /// move, so every word with any of it is here.
     public var growingWords: [GrowingWord] {
         cache.growingWords { [words] in
-            words.enumerated().compactMap { index, word in
-                word.canGrow ? GrowingWord(index: index, word: word) : nil
+            words.enumerated().compactMap { index, word -> GrowingWord? in
+                let strength = word.growStrength
+                return strength > 0 ? GrowingWord(index: index, word: word, strength: strength) : nil
             }
         }
     }
@@ -241,6 +255,7 @@ extension LyricLine: Equatable {
         lhs.timeMs == rhs.timeMs && lhs.text == rhs.text && lhs.words == rhs.words
             && lhs.sungUntilMs == rhs.sungUntilMs && lhs.alignment == rhs.alignment
             && lhs.background == rhs.background && lhs.timingSource == rhs.timingSource
+            && lhs.leavingMs == rhs.leavingMs
     }
 }
 
@@ -328,8 +343,25 @@ private final class LyricLineCache: @unchecked Sendable {
     }
 }
 
-/// How long a word takes to rise, and to settle back down once it is past.
-let lyricRiseMs: Float = 700
+/// How quickly a word rises: the spring's natural frequency, in radians a second.
+let lyricRiseRate: Float = 4.5
+
+/// How long the line takes to settle back down once it is done.
+let lyricSettleMs: Float = 700
+
+/// How long the line stays lifted after its last word, before it settles.
+let lyricHoldMs: Float = 400
+
+/// How far up a word is `elapsedMs` after it starts, 0…1: a critically damped spring, setting
+/// off gently and gliding to a stop with no overshoot, a quarter of the way at about 210 ms, half
+/// at 370 and nine tenths at 860. Fitted to Apple Music's words, read frame by frame off a
+/// recording of it; an ease-out over a second had them up about 100 ms early.
+@inline(__always)
+func lyricRise(_ elapsedMs: Float) -> Float {
+    guard elapsedMs > 0 else { return 0 }
+    let phase = lyricRiseRate * elapsedMs / 1_000
+    return 1 - (1 + phase) * exp(-phase)
+}
 
 /// Ease in and out of the ends, so the lift has no corners on it.
 @inline(__always)

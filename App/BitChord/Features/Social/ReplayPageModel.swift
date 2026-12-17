@@ -272,10 +272,9 @@ enum ReplayText {
     }
 
     /// Whether a genre chart can be drawn at all on this build and these settings (Android's
-    /// `ArtistFacts.genresAvailable`): the setting is on and there is a Last.fm key to ask with.
-    @MainActor static func genresAvailable(settings: AppSettings, bundle: Bundle = .main) -> Bool {
-        let key = (bundle.object(forInfoDictionaryKey: "LASTFM_API_KEY") as? String) ?? ""
-        return settings.replayGenres && !key.trimmingCharacters(in: .whitespaces).isEmpty
+    /// `ArtistFacts.genresAvailable`): the setting alone — MusicBrainz needs no key.
+    @MainActor static func genresAvailable(settings: AppSettings) -> Bool {
+        settings.replayGenres
     }
 }
 

@@ -9,6 +9,7 @@ import Playback
 import PlaybackPolicy
 import PlaybackQueue
 import Sources
+import StreamResolution
 import XCTest
 @testable import BitChord
 
@@ -781,6 +782,9 @@ final class FakeUpgradeSearch: QualityUpgradeSearching, @unchecked Sendable {
     /// Searches ("search") and drops of the completed answers ("clear"), in order.
     var trail: [String] { lock.withLock { steps } }
     private var steps: [String] = []
+    /// Whether each search, in order, was for the immersive mix alone.
+    var mixOnlySearches: [Bool] { lock.withLock { mixOnly } }
+    private var mixOnly: [Bool] = []
 
     var canSubstituteForYouTube: Bool { true }
 
@@ -789,7 +793,9 @@ final class FakeUpgradeSearch: QualityUpgradeSearching, @unchecked Sendable {
     }
 
     func findUpgrade(for target: QualityUpgrade.Target, playing: StreamFormat?, excluding servedBy: String?,
+                     atmosOnly: Bool,
                      isWorthSwapping: @escaping @Sendable (ResolvedStream) -> Bool) async throws -> ResolvedStream? {
+        lock.withLock { mixOnly.append(atmosOnly) }
         let found: ResolvedStream? = lock.withLock {
             log.append(target.title)
             steps.append("search")
@@ -873,7 +879,9 @@ final class QualityUpgradeWiringTests: XCTestCase {
     /// - Parameters:
     ///   - minRemaining: how much track a swap needs left; none by default, as these tracks run seconds.
     ///   - ceiling: the ceiling followed, when a test lowers it; lossless throughout otherwise.
+    ///   - atmos: whether the listener prefers the immersive mix (the app's Atmos switch).
     private func controller(_ harness: PlayerHarness, search: FakeUpgradeSearch, pinned: @escaping (String) -> Bool = { _ in false },
+                            atmos: @escaping @Sendable () -> Bool = { false },
                             minRemaining: TimeInterval = 0, ceiling: PlaybackQualityCeiling? = nil,
                             proofClock: QualityUpgradeController.ProofClock = QualityUpgradeController.standardProof,
                             prove: (@MainActor (Song, ResolvedStream, String) async -> TimeInterval?)? = nil,
@@ -882,7 +890,7 @@ final class QualityUpgradeWiringTests: XCTestCase {
         let request: @Sendable () -> StreamRequest
         if let ceiling { request = { ceiling.currentRequest } } else { request = { .playback(.lossless) } }
         let upgrades = QualityUpgradeController(
-            upgrade: QualityUpgrade(search: search, requestForNow: request, streamChoice: StreamChoice(), nerdStats: stats),
+            upgrade: QualityUpgrade(search: search, requestForNow: request, atmosWanted: atmos, streamChoice: StreamChoice(), nerdStats: stats),
             nerdStats: stats,
             settings: harness.settings,
             isPinned: pinned,
@@ -906,6 +914,12 @@ final class QualityUpgradeWiringTests: XCTestCase {
         let url = try TestAudio.tone(seconds: seconds, format: .wav, in: harness.directory, name: name)
         return ResolvedStream(url: url, origin: .addon, mimeType: "audio/wav", format: StreamFormat(codec: "flac", sampleRateHz: 44_100, bitDepth: 16),
                               durationSeconds: Int(seconds), sourceConfigId: "lossless-addon")
+    }
+
+    private func atmosCopy(_ harness: PlayerHarness, seconds: Double, name: String) throws -> ResolvedStream {
+        let url = try TestAudio.tone(seconds: seconds, format: .wav, in: harness.directory, name: name)
+        return ResolvedStream(url: url, origin: .addon, mimeType: "audio/wav", format: StreamFormat(codec: "eac3-joc", channels: 6),
+                              durationSeconds: Int(seconds), sourceConfigId: "atmos-addon")
     }
 
     func testABelowRequestStreamIsSwappedForTheBetterCopyOnce() async throws {
@@ -1167,13 +1181,32 @@ final class QualityUpgradeWiringTests: XCTestCase {
         XCTAssertEqual(search.searchedTitles, [first.title])
     }
 
+    /// The same row, with the immersive mix preferred by then: its lossless copy off the disk gets a
+    /// look for the mix, which goes into the other slot, never over the copy playing.
+    func testAnUpgradedRowOpenedWholeOffTheDiskStillLooksForTheMix() async throws {
+        let atmos = AtomicFlag(false)
+        let (harness, first, _, search) = try await upgradedAndSkippedPast("slotMix0001", atmos: { atmos.value })
+        let cache = try XCTUnwrap(harness.cache)
+        let found = try XCTUnwrap(search.answer(for: first.title))
+        let filled = await cache.cacheCompletely(AudioCacheKey(trackID: first.videoId, rendition: "hifi"),
+                                                 source: HTTPAudioSource(stream: found, session: FileRangeProtocol.session()))
+        XCTAssertTrue(filled)
+        search.answer(first.title, with: try atmosCopy(harness, seconds: 12, name: "slotMixAtmos"))
+        atmos.value = true
+
+        harness.player.play([first], startAt: 0)
+        await waitUntil("the mix is swapped in", timeout: 20) { harness.engine.currentItem?.id.hasSuffix("#hifi-2") == true }
+        XCTAssertEqual(search.searchedTitles, [first.title, first.title], "one more look, for the mix")
+        XCTAssertEqual(search.mixOnlySearches, [false, true], "the second look asks for the mix alone")
+    }
+
     /// Two rows; the first played below the request and upgraded to a lossless copy served over
     /// HTTP, so its bytes land in the cache's `#hifi` slot; then the queue moves on to the second.
-    private func upgradedAndSkippedPast(_ id: String) async throws -> (PlayerHarness, Song, Song, FakeUpgradeSearch) {
+    private func upgradedAndSkippedPast(_ id: String, atmos: @escaping @Sendable () -> Bool = { false }) async throws -> (PlayerHarness, Song, Song, FakeUpgradeSearch) {
         let cache = try makeTestCache(in: makeTemporaryDirectory(self))
         let harness = PlayerHarness(test: self, cache: cache, session: FileRangeProtocol.session())
         let search = FakeUpgradeSearch()
-        _ = controller(harness, search: search)
+        _ = controller(harness, search: search, atmos: atmos)
         let first = try harness.song(id, seconds: 12)
         let second = try harness.song("\(id)b", seconds: 12)
         harness.resolver.markBelowRequest(first.videoId)
@@ -1444,6 +1477,29 @@ final class QualityUpgradeWiringTests: XCTestCase {
         XCTAssertTrue(lines.contains { $0.contains("'\(song.title)'") && $0.contains("from cache; no second look needed") }, "\(lines)")
     }
 
+    /// The same lossless bytes with the immersive mix preferred: the copy off the disk still gets
+    /// its look, at Atmos alone, and the mix swaps in.
+    func testACachedLosslessTrackIsUpgradedToTheImmersiveCopyWhileAtmosIsPreferred() async throws {
+        let cache = try makeTestCache(in: makeTemporaryDirectory(self))
+        let harness = PlayerHarness(test: self, cache: cache)
+        let search = FakeUpgradeSearch()
+        let upgrades = controller(harness, search: search, atmos: { true })
+        let song = try harness.song("cachedAtmos1", seconds: 10)
+        let filled = await cache.fillFullyCachedYouTube(
+            song.videoId,
+            from: try TestAudio.tone(seconds: 10, format: .wav, in: harness.directory, name: "cachedAtmosBytes"),
+            mimeType: "audio/wav"
+        )
+        XCTAssertTrue(filled)
+        search.answer(song.title, with: try atmosCopy(harness, seconds: 10, name: "cachedAtmosMix"))
+
+        harness.player.play([song], startAt: 0)
+        await waitUntil("the immersive copy is swapped in", timeout: 20) { self.upgradeAsked(harness) }
+        XCTAssertEqual(search.searchedTitles, [song.title], "one look, not one per start")
+        guard case .upgraded(_, let to)? = upgrades.status?.phase else { return XCTFail("the badge says upgraded") }
+        XCTAssertEqual(to.codec, "eac3-joc")
+    }
+
     /// A downloaded track owns its bytes on this device; the cached-track path must not spend data
     /// replacing the file the listener saved. A control row proves the same harness upgrades a
     /// stream row, so the refusal is the download guard and not the path being asleep.
@@ -1496,6 +1552,86 @@ final class QualityUpgradeWiringTests: XCTestCase {
             harness.engine.currentItem?.id.hasSuffix("#hifi") == true
         }
         XCTAssertEqual(search.searchedTitles, [song.title])
+    }
+
+    /// A lossless copy that answered the start's race while the immersive mix is preferred: the
+    /// copy that answered starts the track — nothing is held back for a slower source — and the
+    /// Atmos copy is swapped in when the second look lands it.
+    func testALosslessStartIsUpgradedToTheImmersiveCopyWhileAtmosIsPreferred() async throws {
+        let harness = PlayerHarness(test: self)
+        let search = FakeUpgradeSearch()
+        let upgrades = controller(harness, search: search, atmos: { true })
+        let song = try harness.song("atmosRace1", seconds: 10, format: .wav)
+        search.answer(song.title, with: try atmosCopy(harness, seconds: 10, name: "atmosRaceMix"))
+
+        harness.player.play([song], startAt: 0)
+        await waitUntil("the track starts on the copy that answered") { harness.engine.isPlaying }
+        await waitUntil("the immersive copy is swapped in", timeout: 20) { self.upgradeAsked(harness) }
+        XCTAssertEqual(search.searchedTitles, [song.title], "one look, not one per start")
+        guard case .upgraded(_, let to)? = upgrades.status?.phase else { return XCTFail("the badge says upgraded") }
+        XCTAssertEqual(to.codec, "eac3-joc")
+    }
+
+    /// A lossless copy kept from an earlier visit is not the mix: a look for the mix searches past it.
+    func testALookForTheImmersiveCopyPassesOverAShelvedLosslessCopy() async throws {
+        let harness = PlayerHarness(test: self)
+        let search = FakeUpgradeSearch()
+        let upgrades = controller(harness, search: search, atmos: { true })
+        let song = try harness.song("atmosShelf1", seconds: 10, format: .wav)
+        upgrades.upgrade.shelve(song.videoId, stream: try losslessCopy(harness, seconds: 10, name: "atmosShelfFlac"))
+        search.answer(song.title, with: try atmosCopy(harness, seconds: 10, name: "atmosShelfMix"))
+
+        harness.player.play([song], startAt: 0)
+        await waitUntil("the immersive copy is swapped in", timeout: 20) { self.upgradeAsked(harness) }
+        XCTAssertEqual(search.searchedTitles, [song.title], "the shelved lossless copy did not stand in for the look")
+        await waitUntil("the mix plays") { harness.player.currentStream?.format.codec == "eac3-joc" }
+    }
+
+    /// The mix stopped being wanted while the look was open: the copy it found is not one to cut
+    /// the audio for, and nothing is swapped in.
+    func testTheImmersiveCopyIsNotSwappedInWhenTheMixStoppedBeingWantedDuringTheLook() async throws {
+        let harness = PlayerHarness(test: self)
+        let search = FakeUpgradeSearch()
+        let atmos = AtomicFlag(true)
+        let upgrades = controller(harness, search: search, atmos: { atmos.value })
+        let song = try harness.song("atmosFlip1", seconds: 10, format: .wav)
+        search.answer(song.title, with: try atmosCopy(harness, seconds: 10, name: "atmosFlipMix"))
+        search.hold()
+
+        harness.player.play([song], startAt: 0)
+        await waitUntil("the look is open") { search.searchedTitles == [song.title] }
+        atmos.value = false
+        search.release()
+
+        await waitUntil("the refusal is logged", timeout: 15) {
+            TrackLog.shared.heldLines.contains { $0.text.contains("the immersive mix is no longer wanted") }
+        }
+        XCTAssertFalse(upgradeAsked(harness), "the mix is not swapped in")
+        XCTAssertNil(upgrades.status, "the refused look leaves no badge")
+        XCTAssertTrue(harness.engine.isPlaying, "the track plays on, uninterrupted")
+    }
+
+    /// A look for the mix alone is silent: no "Upgrading quality" while it runs and no
+    /// "unavailable" when it finds nothing — the badge describes a copy in hand, and only then.
+    func testACachedLosslessTrackWithoutAnImmersiveCopyLightsNoBadgeWhileAtmosIsPreferred() async throws {
+        let cache = try makeTestCache(in: makeTemporaryDirectory(self))
+        let harness = PlayerHarness(test: self, cache: cache)
+        let search = FakeUpgradeSearch()
+        let upgrades = controller(harness, search: search, atmos: { true })
+        let song = try harness.song("cachedSilent1", seconds: 10)
+        let filled = await cache.fillFullyCachedYouTube(
+            song.videoId,
+            from: try TestAudio.tone(seconds: 10, format: .wav, in: harness.directory, name: "cachedSilentBytes"),
+            mimeType: "audio/wav"
+        )
+        XCTAssertTrue(filled)
+
+        harness.player.play([song], startAt: 0)
+        await waitUntil("the look has run", timeout: 20) { search.searchedTitles == [song.title] }
+        try await Task.sleep(for: .seconds(1.5))
+        XCTAssertNil(upgrades.status, "a look for the mix alone never lights the badge")
+        XCTAssertNil(harness.player.qualityUpgrade)
+        XCTAssertFalse(upgradeAsked(harness), "nothing is swapped in")
     }
 
     /// The upgrade's header and the bytes at the swap point are on disk before the swap, and
@@ -3262,6 +3398,66 @@ final class ReadAheadWiringTests: XCTestCase {
         await cache.cancelPrefetch()
     }
 
+    func testOffReadsAheadTheAddonCopyTheBackgroundOpenFoundWhenTheQuickSourceHasNone() async throws {
+        let (factory, cache, racer, _, file) = try offFactoryWithAQuickCopy("addonNext")
+        let song = Song(videoId: "addonNext01", title: "Add-on Next", artist: "Artist", durationText: "0:20")
+        let remote = URL(string: "http://addon.test/addonNext.wav")!
+        FileRangeProtocol.serve(remote, from: file)
+        racer.serve(song.videoId, from: remote, format: StreamFormat(codec: "flac"))
+        factory.quickCopy = { _, _ in nil }
+        factory.soundingWait = .seconds(30)
+
+        guard case .resolvedAsset(let open) = factory.item(for: song).source else { return XCTFail("a streamed row opens an asset") }
+        _ = try await open()
+        await cache.prefetch(factory.prefetchItems(for: [song]))
+
+        let key = AudioCacheKey.substitute(videoId: song.videoId, atmosAllowed: true)
+        let whole = await waitForFullCache(cache, key, timeout: 3)
+        XCTAssertTrue(whole, "the open's add-on copy is fetched without the 35-second look-ahead wait")
+        let bytes = try Data(contentsOf: file)
+        let reader = await cache.reader(for: key, requireComplete: true)
+        let onDisk = await reader?.read(at: 0, count: bytes.count)
+        XCTAssertEqual(onDisk, bytes)
+        XCTAssertEqual(factory.facts.stream(for: factory.engineItemID(for: song))?.url, remote)
+        XCTAssertEqual(racer.requestedIds, [song.videoId], "read-ahead fetches the open's answer without another lookup")
+        await cache.cancelPrefetch()
+    }
+
+    func testOffWarmsTheFullLookupWhenYouTubeRefuses() async throws {
+        let song = Song(videoId: "refusedNext1", title: "Refused Next", artist: "Artist", durationText: "0:20")
+        let addons = FakeStreamResolver()
+        addons.serve(song.videoId, from: URL(string: "https://addon.test/refusedNext.wav")!, format: StreamFormat(codec: "flac"))
+        let youTube = RefusingYouTubeResolver()
+        let cache = try makeTestCache(in: makeTemporaryDirectory(self), prefetchDelay: .zero)
+        let factory = PlaybackSourceFactory(resolver: addons, youTube: youTube, cache: cache, facts: StreamFactsBook(),
+                                            request: { .playback(.lossless) }, atmosAllowed: { true })
+        factory.isPinnedToOriginal = { _ in false }
+        let item = try XCTUnwrap(factory.prefetchItems(for: [song]).first)
+        // Calling the warm-up directly waits for both lookups and their permanent outcome.
+        do {
+            try await item.warmUp?()
+            XCTFail("YouTube's refusal remains the warm-up outcome after the full lookup")
+        } catch let error as StreamResolutionError {
+            XCTAssertTrue(error.isPermanent)
+        }
+        XCTAssertEqual(addons.requestedIds, [song.videoId], "the add-on answer is warmed before the track is reached")
+        XCTAssertEqual(addons.requests.first?.request.waitsForSources, false, "Off keeps its normal race request")
+
+        XCTAssertEqual(youTube.asked, 1)
+
+        let withoutYouTube = PlaybackSourceFactory(resolver: youTube, youTube: nil, cache: cache, facts: StreamFactsBook(),
+                                                   request: { .playback(.lossless) }, atmosAllowed: { true })
+        withoutYouTube.isPinnedToOriginal = { _ in false }
+        let fullLookup = try XCTUnwrap(withoutYouTube.prefetchItems(for: [song]).first?.warmUp)
+        do {
+            try await fullLookup()
+            XCTFail("the full lookup's refusal is propagated")
+        } catch let error as StreamResolutionError {
+            XCTAssertTrue(error.isPermanent)
+        }
+        XCTAssertEqual(youTube.asked, 2, "without a separate YouTube resolver, the full lookup is only asked once")
+    }
+
     /// Off: a row reached before its quick copy answers races as before, and the late answer is let
     /// go of, so nothing is fetched under the key the race's copy fills.
     func testOffARowReachedBeforeItsQuickCopyAnswersRacesAndKeepsNothing() async throws {
@@ -3561,6 +3757,18 @@ private final class QuickCopyStub: @unchecked Sendable {
         lock.withLock { log.append(song.videoId) }
         while !lock.withLock({ released }) { try await Task.sleep(for: .milliseconds(20)) }
         return stream
+    }
+}
+
+private final class RefusingYouTubeResolver: StreamResolving, @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    var asked: Int { lock.withLock { count } }
+
+    func resolveStream(for song: Song, request: StreamRequest) async throws -> ResolvedStream {
+        lock.withLock { count += 1 }
+        throw StreamResolutionError.permanentlyUnplayable(reason: "Not available in this region")
     }
 }
 

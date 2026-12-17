@@ -17,6 +17,5 @@ final class LyricsSourceIdentityTests: XCTestCase {
         let core: [BitChordCore.LyricsSource] = [.genius, .lrcLib]
         let preferences = LyricsPreferences(enabledSources: Set(core), sourceOrder: core)
         XCTAssertEqual(preferences.sourceOrder, core)
-        XCTAssertEqual(LyricsSource.sourceOrder(stored: LyricsSource.storageString(core)).prefix(2), [.genius, .lrcLib])
     }
 }

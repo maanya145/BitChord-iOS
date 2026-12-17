@@ -30,6 +30,9 @@ struct RootView: View {
 struct AppShell: View {
     let model: AppModel
     @Environment(\.scenePhase) private var scenePhase
+    @State private var updateNotice = AppUpdateNotice.shared
+    @State private var crashReports = CrashReports.shared
+    @State private var showsWelcome = false
 
     var body: some View {
         RootTabView()
@@ -54,5 +57,35 @@ struct AppShell: View {
                 model.scenePhaseChanged(phase)
             }
             .task { model.start() }
+            // There from the first frame, so no way in; on the way out it drops onto the app like any
+            // other cover. Left to animate, Home showed for half a second before it.
+            .onAppear {
+                guard Welcome.isDue() else { return }
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) { showsWelcome = true }
+            }
+            .fullScreenCover(isPresented: $showsWelcome) {
+                OnboardingScreen { showsWelcome = false }
+                    .environment(model)
+                    .environment(model.router)
+                    .preferredColorScheme(model.settings.themeMode.colorScheme)
+                    .environment(\.locale, LanguageBundle.locale)
+                    .environment(\.layoutDirection, LanguageBundle.layoutDirection)
+            }
+            .task(id: crashReports.isAsking && !showsWelcome) {
+                if !showsWelcome { await crashReports.ask() }
+            }
+            .task { updateNotice.checkOnce() }
+            .task(id: updateIsDue) {
+                if updateIsDue { await updateNotice.showOnce(in: model.router) }
+            }
+    }
+
+    /// The update comes up by itself only after the welcome, a crash question, and whatever the
+    /// router has open. Not in the background, where music can keep the app running for hours.
+    private var updateIsDue: Bool {
+        updateNotice.isWaitingToShow && scenePhase == .active && !showsWelcome && !crashReports.isAsking
+            && model.router.sheet == nil && !model.router.nowPlaying.isPresented
     }
 }

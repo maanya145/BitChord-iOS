@@ -36,6 +36,7 @@ struct SettingsScreen: View {
     @State private var exportStatus: String?
     @State private var importStatus: String?
     @State private var confirmImport = false
+    @State private var confirmClearSongCache = false
     @State private var exportDocument: SettingsBackupDocument?
     @State private var exportMonths = 0
     @State private var showExporter = false
@@ -77,11 +78,14 @@ struct SettingsScreen: View {
                 if search.isBlank {
                     Section {
                         SettingsColophon()
+                            .padding(.top, 8)
+                            .padding(.bottom, 16)
                             .listRowBackground(Color.clear)
                     }
                 }
             }
             .settingsGroupList()
+            .collectionsListBottomInset()
             // What is left after a keystroke is a different list, and the offset the last one was
             // scrolled to means nothing in it.
             .onChange(of: query) { _, _ in
@@ -115,6 +119,17 @@ struct SettingsScreen: View {
         } message: {
             Text(L10n.importBackupWarning)
         }
+        .alert(L10n.clearSongCacheTitle, isPresented: $confirmClearSongCache) {
+            Button(L10n.clear, role: .destructive) {
+                Task {
+                    await SettingsStorage.clearSongCache(app.audioCache)
+                    player.notice = QueueNotice(message: L10n.songCacheCleared, symbol: "trash")
+                }
+            }
+            Button(L10n.cancel, role: .cancel) {}
+        } message: {
+            Text(L10n.clearSongCacheWarning)
+        }
         .fileExporter(isPresented: $showExporter, document: exportDocument, contentType: .json,
                       defaultFilename: ReplayBackup.suggestedName()) { result in
             switch result {
@@ -140,7 +155,8 @@ struct SettingsScreen: View {
                            animatedCanvas: settings.animatedCanvas,
                            syncedLyrics: settings.syncedLyrics,
                            alternateIcons: UIApplication.shared.supportsAlternateIcons,
-                           diagnosticLog: settings.keepDiagnosticLog)
+                           diagnosticLog: settings.keepDiagnosticLog,
+                           crashReports: CrashReports.isAvailable)
     }
 
     private var backup: SettingsBackup {
@@ -190,7 +206,7 @@ struct SettingsScreen: View {
             // a feature the app doesn't have; a disabled one says the phone has no decoder. The
             // stored preference is left untouched either way.
             let supported = DeviceCodecs.shared.playsDolbyAtmos
-            SettingsToggleRow(symbol: "hifispeaker.2.fill", title: L10n.dolbyAtmos,
+            SettingsToggleRow(symbol: SettingsIcon.assetPrefix + "DolbyAtmosFramed", title: L10n.dolbyAtmos,
                               subtitle: supported ? L10n.dolbyAtmosSubtitle : L10n.dolbyAtmosUnavailable,
                               enabled: supported,
                               isOn: Binding(get: { settings.dolbyAtmos && supported }, set: { settings.dolbyAtmos = $0 }))
@@ -300,7 +316,7 @@ struct SettingsScreen: View {
             SettingsToggleRow(symbol: "aqi.medium", title: L10n.blurUnfocusedLyrics,
                               subtitle: L10n.blurUnfocusedLyricsSubtitle, isOn: $settings.lyricsBlur)
         case .lyricsSources:
-            let names = LyricsSource.allCases.filter { settings.lyricsSources.contains($0) }.map(\.label)
+            let names = LyricsSource.offered.filter { settings.lyricsSources.contains($0) }.map(\.label)
             SettingsRow(symbol: "globe", title: L10n.lyricsSources,
                         subtitle: names.isEmpty ? L10n.noLyricsSourcesEnabled : names.joined(separator: ", ")) {
                 router.present(.lyricsSources)
@@ -319,17 +335,14 @@ struct SettingsScreen: View {
             let mb = SongCacheLimit.megabytes(ofBytes: settings.audioCacheLimitBytes)
             SettingsSliderRow(symbol: "internaldrive", title: L10n.songCacheLimit,
                               subtitle: SongCacheLimit.subtitle(megabytes: mb),
-                              value: SongCacheLimit.format(megabytes: mb),
+                              value: SongCacheLimit.label(megabytes: mb),
                               sliderValue: Binding(get: { Double(SongCacheLimit.megabytes(ofBytes: settings.audioCacheLimitBytes)) },
                                                    set: { settings.audioCacheLimitBytes = SongCacheLimit.bytes(ofMegabytes: Int($0.rounded())) }),
-                              range: Double(SongCacheLimit.minMB)...Double(SongCacheLimit.maxMB),
+                              range: Double(SongCacheLimit.minMB)...Double(SongCacheLimit.unlimitedStopMB),
                               step: Double(SongCacheLimit.stepMB))
         case .clearSongCache:
             SettingsRow(symbol: "trash", title: L10n.clearSongCache, subtitle: L10n.clearSongCacheSubtitle) {
-                Task {
-                    await SettingsStorage.clearSongCache(app.audioCache)
-                    player.notice = QueueNotice(message: L10n.songCacheCleared, symbol: "trash")
-                }
+                confirmClearSongCache = true
             }
         case .clearImageCache:
             SettingsRow(symbol: "trash", title: L10n.clearImageCache, subtitle: L10n.clearImageCacheSubtitle) {
@@ -379,9 +392,15 @@ struct SettingsScreen: View {
         case .smartVersionAlignment:
             SettingsToggleRow(symbol: "waveform", title: L10n.smartVersionAlignment,
                               subtitle: L10n.smartVersionAlignmentSubtitle, isOn: $settings.smartVersionAlignment)
+        case .showBestPart:
+            SettingsToggleRow(symbol: AppSymbol.musicNote, title: L10n.showBestPart,
+                              subtitle: L10n.showBestPartSubtitle, isOn: $settings.showBestPart)
         case .showNerdStats:
             SettingsToggleRow(symbol: "chart.bar.xaxis", title: L10n.showNerdStats,
                               subtitle: L10n.showNerdStatsSubtitle, isOn: $settings.showNerdStats)
+        case .sendCrashReports:
+            SettingsToggleRow(symbol: "ladybug", title: L10n.sendCrashReports,
+                              subtitle: L10n.sendCrashReportsSubtitle, isOn: $settings.sendCrashReports)
         case .keepDiagnosticLog:
             SettingsToggleRow(symbol: "doc.text", title: L10n.keepDiagnosticLog,
                               subtitle: L10n.keepDiagnosticLogSubtitle, isOn: $settings.keepDiagnosticLog)

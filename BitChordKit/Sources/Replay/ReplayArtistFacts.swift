@@ -15,10 +15,13 @@ import BitChordCore
 // ## One store, two sources, two gates
 //
 // The picture and the page come from a YouTube Music artist search, which the app is already
-// talking to constantly. The genre comes from Last.fm's `artist.getTopTags` and *is* gated
-// (`genresEnabled`, wired by the app to the `replayGenres` setting and its Last.fm key): it sends
-// an artist's name and nothing else, and turned off, the genre chart simply isn't drawn while
-// every other chart is unaffected.
+// talking to constantly. The genre comes from a MusicBrainz artist search and *is* gated
+// (`genresEnabled`, wired by the app to the `replayGenres` setting): it sends an artist's name
+// and nothing else, and turned off, the genre chart simply isn't drawn while every other chart
+// is unaffected.
+//
+// It used to be Last.fm's `artist.getTopTags`, until Last.fm put everything but scrobbling
+// behind a Pro subscription on the key's owner (December 2026). MusicBrainz needs no key at all.
 //
 // Both are asked once per artist and kept on this device for good.
 //
@@ -29,7 +32,7 @@ import BitChordCore
 // the app: `noticed(_:)` queues, and the app drains the queue with `resolvePending()` (for
 // example from a background task while music plays — enrichment must never cost a stream a
 // millisecond of latency). Network access arrives as two injected closures, so this module stays
-// offline-testable and the Last.fm JSON parsing lives with the app's networking.
+// offline-testable and the MusicBrainz JSON parsing lives with the app's networking.
 
 /// The picture and page a YouTube Music artist search returned for a name.
 public struct ReplayArtistCard: Hashable, Sendable {
@@ -50,6 +53,9 @@ public final class ReplayArtistFacts: ReplayArtistFactsReading, @unchecked Senda
     /// An artist neither service has heard of is asked about again after this long — the reason
     /// for a miss is as often a dropped connection as an unknown artist.
     public static let retryIntervalDays = 14
+    /// How long after a failed genre request the artist may be asked again. A failure stamps
+    /// nothing, so this gap is all that keeps a device with no connection from asking per sample.
+    public static let genreFailureRetryMs: Int64 = 60_000
     public static let maxNameLength = 120
     public static let maxGenresPerArtist = 2
     public static let maxArtists = 4_000
@@ -71,17 +77,21 @@ public final class ReplayArtistFacts: ReplayArtistFactsReading, @unchecked Senda
     private let store: JSONFileStore
     private let nowMillis: () -> Int64
     /// Whether genre lookups may run and their answers count. The app wires this to its
-    /// `replayGenres` setting and the presence of a Last.fm key.
+    /// `replayGenres` setting.
     public var genresEnabled: Bool
     /// A YouTube Music artist search for the name, or nil when the app hasn't wired one.
     public var cardProvider: (@Sendable (String) async -> ReplayArtistCard?)?
-    /// Raw Last.fm `artist.getTopTags` tag names for the name (highest first), or nil unwired.
-    public var tagProvider: (@Sendable (String) async -> [String])?
+    /// The artist's raw tag names from a MusicBrainz search, most voted first; nil when the
+    /// request failed, and nil when the app hasn't wired one.
+    public var tagProvider: (@Sendable (String) async -> [String]?)?
 
     private let lock = NSLock()
     private var known: [String: StoredArtist] = [:]
     private var queued: Set<String> = []
     private var pending: [String] = []
+    /// When a failed genre request may be tried again, keyed by artist. In memory only: a
+    /// failure is worth trying again on the next run of the app, not for another of these.
+    private var genreRetryAt: [String: Int64] = [:]
     private var dirty = false
     private var revisionValue = 0
 
@@ -142,6 +152,10 @@ public final class ReplayArtistFacts: ReplayArtistFactsReading, @unchecked Senda
             let k = key(trimmed)
             if k.isEmpty || k.count > Self.maxNameLength { return }
             if let entry = known[k], !wants(entry, genresEnabled: enabled) { return }
+            // A genre request that failed is tried again only once its gap has passed: samples
+            // arrive every few seconds, and a device with no connection must not make a request
+            // per one.
+            if enabled, nowMillis() < (genreRetryAt[k] ?? 0) { return }
             if queued.contains(k) { return }
             queued.insert(k)
             pending.append(trimmed)
@@ -188,17 +202,23 @@ public final class ReplayArtistFacts: ReplayArtistFactsReading, @unchecked Senda
             }
             let enabled = lock.withLock { genresEnabled }
             if enabled, let tagProvider, (lock.withLock { known[key(name)]?.genres.isEmpty ?? true }) {
-                let tags = await tagProvider(name)
-                let genres = tags.lazy.compactMap(Self.canonical).reduce(into: [String]()) { acc, genre in
-                    if !acc.contains(genre) { acc.append(genre) }
-                }.prefix(Self.maxGenresPerArtist)
-                lock.withLock {
-                    let k = key(name)
-                    var entry = known[k] ?? StoredArtist(key: k)
-                    entry.genres = Array(genres)
-                    entry.genresAt = nowMillis()
-                    known[k] = entry
-                    dirty = true
+                if let tags = await tagProvider(name) {
+                    let genres = tags.lazy.compactMap(Self.canonical).reduce(into: [String]()) { acc, genre in
+                        if !acc.contains(genre) { acc.append(genre) }
+                    }.prefix(Self.maxGenresPerArtist)
+                    lock.withLock {
+                        let k = key(name)
+                        var entry = known[k] ?? StoredArtist(key: k)
+                        entry.genres = Array(genres)
+                        entry.genresAt = nowMillis()
+                        known[k] = entry
+                        dirty = true
+                    }
+                } else {
+                    // A nil answer is a failed request — no network, a 503, any non-200 — not an
+                    // answer. Genres and genresAt are left alone, so the artist is asked again
+                    // once the failure's gap has passed rather than 14 days later.
+                    lock.withLock { genreRetryAt[key(name)] = nowMillis() + Self.genreFailureRetryMs }
                 }
             }
             lock.withLock {
@@ -211,9 +231,9 @@ public final class ReplayArtistFacts: ReplayArtistFactsReading, @unchecked Senda
 
     // MARK: Genres
 
-    /// A Last.fm tag as a genre, or nil if it isn't one.
+    /// A tag as a genre, or nil if it isn't one.
     ///
-    /// Last.fm tags are folksonomy, not taxonomy: alongside "shoegaze" sit "seen live",
+    /// MusicBrainz tags are folksonomy, not taxonomy: alongside "shoegaze" sit "seen live",
     /// "favourites" and "albums i own". A tag only counts if it matches the fixed vocabulary, and
     /// an artist with no matching tag contributes nothing rather than a wrong answer. Spelling
     /// variants ("hip-hop" vs "hip hop", "r&b" vs "rnb") fold to one row, because splitting one

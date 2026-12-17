@@ -30,6 +30,10 @@ final class QualityUpgradeLifecycleTests: XCTestCase {
         Streams.make("aac.saavncdn.com", codec: "aac", kbps: 320, durationSeconds: duration, sourceConfigId: source)
     }
 
+    private func atmos(duration: Int = 143, source: String = "addon-1") -> ResolvedStream {
+        Streams.make("tidal.example", codec: "eac3-joc", kbps: 768, durationSeconds: duration, sourceConfigId: source)
+    }
+
     // MARK: Becoming a candidate
 
     func testSettlingForLessMarksTheTrackPendingAndLightsTheBadge() {
@@ -106,6 +110,85 @@ final class QualityUpgradeLifecycleTests: XCTestCase {
         XCTAssertEqual(search.refused, [aac320()])
         XCTAssertFalse(stats.isRacing(id), "a no ends the race")
         XCTAssertTrue(upgrade.hasAnswered(id))
+    }
+
+    // MARK: The immersive look
+
+    /// A lossless copy that won the start's race is not the end of the question while the immersive
+    /// mix is preferred — but the look it earns is for Atmos alone, so another source's FLAC is not
+    /// worth the seam.
+    func testALosslessStartIsUpgradedOnlyToTheImmersiveMixWhileAtmosIsPreferred() async {
+        let atmosUpgrade = QualityUpgrade.testInstance(search: search, atmos: true, nerdStats: stats)
+        search.candidates = [flac(source: "addon-2"), atmos()]
+        atmosUpgrade.settledForLess(id, target: target, playing: StreamFormat(codec: "flac"))
+
+        let found = await atmosUpgrade.lookAgain(id, playingDurationSec: 143)
+
+        XCTAssertEqual(found, atmos())
+        XCTAssertEqual(search.refused, [flac(source: "addon-2")])
+    }
+
+    /// A lossless copy whole on disk is not settled either while the immersive mix is preferred:
+    /// it is adopted for one look, at Atmos alone.
+    func testALosslessCachedTrackIsAdoptedForOneAtmosLook() async {
+        let atmosUpgrade = QualityUpgrade.testInstance(search: search, atmos: true, nerdStats: stats)
+        search.candidates = [atmos()]
+        XCTAssertTrue(atmosUpgrade.adoptUnresolved(id, uri: uri, target: target, playingMime: "audio/flac", playing: nil))
+        XCTAssertTrue(atmosUpgrade.isPending(id))
+
+        let found = await atmosUpgrade.lookAgain(id, playingDurationSec: 143)
+
+        XCTAssertEqual(found, atmos())
+        XCTAssertFalse(atmosUpgrade.couldStillUpgrade(id, uri: uri), "one look per start")
+    }
+
+    /// A look that found no immersive copy is not repeated for the same song this session, on a
+    /// later start or by adoption; a press reopens the question.
+    func testAnEmptyAtmosLookIsNotRepeatedInTheSameSession() async {
+        let atmosUpgrade = QualityUpgrade.testInstance(search: search, atmos: true, nerdStats: stats)
+        search.candidates = [flac(source: "addon-2")]
+        XCTAssertTrue(atmosUpgrade.adoptUnresolved(id, uri: uri, target: target, playingMime: "audio/flac", playing: nil))
+        let found = await atmosUpgrade.lookAgain(id, playingDurationSec: 143)
+        XCTAssertNil(found, "the FLAC is not the immersive mix")
+
+        // A later start of the same song: the playback-scoped verdict reopens, the session's does not.
+        atmosUpgrade.onPlaybackStarted(id, rendition: nil)
+        XCTAssertFalse(atmosUpgrade.adoptUnresolved(id, uri: uri, target: target, playingMime: "audio/flac", playing: nil))
+        XCTAssertTrue(atmosUpgrade.hasAnswered(id))
+        XCTAssertEqual(search.calls.count, 1, "no second search this session")
+
+        atmosUpgrade.askByHand(id)
+        XCTAssertTrue(atmosUpgrade.adoptUnresolved(id, uri: uri, target: target, playingMime: "audio/flac", playing: nil))
+    }
+
+    /// A look the search did not answer (no network, a source failed) records nothing: the
+    /// question stays open, and a later start asks again.
+    func testAnAtmosLookTheSearchDidNotAnswerIsAskedAgainOnALaterStart() async {
+        let atmosUpgrade = QualityUpgrade.testInstance(search: search, atmos: true, nerdStats: stats)
+        search.error = URLError(.notConnectedToInternet)
+        XCTAssertTrue(atmosUpgrade.settledForLess(id, target: target, playing: StreamFormat(codec: "flac")))
+        let first = await atmosUpgrade.lookAgain(id, playingDurationSec: 143)
+        XCTAssertNil(first)
+        XCTAssertTrue(atmosUpgrade.isPending(id), "the question is still open")
+
+        let second = await atmosUpgrade.lookAgain(id, playingDurationSec: 143)
+        XCTAssertNil(second)
+        XCTAssertEqual(search.calls.count, 2, "nothing was recorded; a later start asks again")
+    }
+
+    /// A lossless start does not reopen the immersive look the session's "none" closed; the
+    /// verdict never blocks an ordinary upgrade.
+    func testALosslessStartDoesNotReopenTheAtmosLookTheSessionClosed() async {
+        let atmosUpgrade = QualityUpgrade.testInstance(search: search, atmos: true, nerdStats: stats)
+        search.candidates = []
+        XCTAssertTrue(atmosUpgrade.settledForLess(id, target: target, playing: StreamFormat(codec: "flac")))
+        let found = await atmosUpgrade.lookAgain(id, playingDurationSec: 143)
+        XCTAssertNil(found)
+
+        XCTAssertFalse(atmosUpgrade.settledForLess(id, target: target, playing: StreamFormat(codec: "flac")),
+                       "the session's verdict stands; a later start does not look again")
+        XCTAssertTrue(atmosUpgrade.settledForLess(id, target: target, playing: StreamFormat(codec: "aac", kbps: 128)),
+                     "an ordinary upgrade is never blocked by it")
     }
 
     // MARK: The late lookup
@@ -402,6 +485,16 @@ final class QualityUpgradeLifecycleTests: XCTestCase {
         XCTAssertFalse(QualityUpgrade.worthSwapping(StreamFormat(codec: "flac"), over: atmos))
         XCTAssertTrue(QualityUpgrade.worthSwapping(atmos, over: atmos))
         XCTAssertTrue(QualityUpgrade.worthSwapping(atmos, over: StreamFormat(codec: "opus", kbps: 160)))
+    }
+
+    /// The look a lossless copy earns while the immersive mix is preferred is satisfied by Atmos
+    /// alone; without the preference the bar is as it was, and lossless always cleared it.
+    func testWithAtmosPreferredOnlyTheImmersiveMixIsWorthASeamOverALosslessCopy() {
+        let flac = StreamFormat(codec: "flac", bitDepth: 24)
+        XCTAssertTrue(QualityUpgrade.worthSwapping(StreamFormat(codec: "eac3-joc", kbps: 768), over: flac, atmosOnly: true))
+        XCTAssertFalse(QualityUpgrade.worthSwapping(StreamFormat(codec: "alac"), over: flac, atmosOnly: true))
+        XCTAssertFalse(QualityUpgrade.worthSwapping(StreamFormat(codec: "aac", kbps: 320), over: flac, atmosOnly: true))
+        XCTAssertTrue(QualityUpgrade.worthSwapping(StreamFormat(codec: "alac"), over: flac))
     }
 
     func testSameRecordingAllowsTwoSecondsOfRounding() {

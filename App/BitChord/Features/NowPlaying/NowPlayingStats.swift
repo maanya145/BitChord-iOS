@@ -2,6 +2,7 @@ import BitChordCore
 import Foundation
 import Playback
 import PlaybackPolicy
+import UIKit
 
 // What the player says about the stream: stats for nerds (PlayerControls.kt's PlayerNerdStatsOverlay and
 // `NerdStats.Snapshot.describe`), the quality badge between the timestamps (`LosslessOrStats`), the
@@ -114,11 +115,14 @@ extension PlaybackQualityBadge {
         }
     }
 
-    /// The SF Symbol drawn ahead of the label.
-    var playerSymbol: String {
+    /// The glyph ahead of the label, as on Android: Dolby's double-D for Atmos, Apple Music's
+    /// lossless wave for lossless and the search for it, at their own sizes in points; nil draws
+    /// headphones.
+    var playerAsset: (name: String, size: CGSize)? {
         switch self {
-        case .dolbyAtmos: return "dot.radiowaves.left.and.right"
-        default: return "headphones"
+        case .dolbyAtmos: return ("DolbyAtmos", CGSize(width: 13, height: 9))
+        case .lossless, .hiResLossless, .upgrading: return ("LosslessWave", CGSize(width: 15, height: 8))
+        case .highQuality, .dataSaver, .mediumQuality: return nil
         }
     }
 }
@@ -126,11 +130,12 @@ extension PlaybackQualityBadge {
 // MARK: - Output names
 
 enum PlayerOutputLabel {
-    /// What to call an output on screen. Devices that carry their own name keep it; the phone's
-    /// speaker and wired headphones get a label from here ("Kushagra's Phone", "Wired headphones").
-    static func label(for device: AudioRouting.Device, accountName: String?) -> String {
+    /// What to call an output on screen. Devices that carry their own name keep it; the built-in
+    /// speaker and wired headphones get a label from here ("Kushagra's Phone", "This iPad",
+    /// "Wired headphones").
+    static func label(for device: AudioRouting.Device, accountName: String?, idiom: UIUserInterfaceIdiom) -> String {
         switch device.kind {
-        case .phone: return phone(accountName: accountName)
+        case .phone: return builtIn(accountName: accountName, idiom: idiom)
         case .wired: return L10n.wiredHeadphones
         default: break
         }
@@ -141,30 +146,43 @@ enum PlayerOutputLabel {
         case .hdmi: return L10n.hdmiOutput
         case .airPlay: return "AirPlay"
         case .car: return "CarPlay"
-        case .phone, .wired, .bluetooth, .other: return phone(accountName: accountName)
+        case .phone: return builtIn(accountName: accountName, idiom: idiom)
+        // Only the built-in output is the iPad's; a nameless external route keeps the old fallback.
+        case .wired, .bluetooth, .other: return builtIn(accountName: accountName, idiom: .phone)
         }
     }
 
     /// The name of whatever is playing the music, for the caption under the transport — derived
     /// from the same list the output sheet shows, so the two never disagree.
-    static func activeName(of devices: [AudioRouting.Device], accountName: String?) -> String {
-        guard let active = devices.first(where: \.isActive) ?? devices.first else { return phone(accountName: accountName) }
-        return label(for: active, accountName: accountName)
+    static func activeName(of devices: [AudioRouting.Device], accountName: String?, idiom: UIUserInterfaceIdiom) -> String {
+        guard let active = devices.first(where: \.isActive) ?? devices.first else {
+            return builtIn(accountName: accountName, idiom: idiom)
+        }
+        return label(for: active, accountName: accountName, idiom: idiom)
     }
 
-    /// "Kushagra's Phone" when the account has a name, "This phone" otherwise.
-    static func phone(accountName: String?) -> String {
+    /// "Kushagra's iPad" when the account has a name, "This iPad" otherwise; the phone's wording
+    /// everywhere else. The idiom is a parameter rather than read here so both cases are testable.
+    static func builtIn(accountName: String?, idiom: UIUserInterfaceIdiom) -> String {
         let first = accountName?
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .split(whereSeparator: \.isWhitespace)
             .first
+        if isPad(idiom) {
+            if let first, !first.isEmpty { return L10n.personalIpad(String(first)) }
+            return L10n.thisIpad
+        }
         if let first, !first.isEmpty { return L10n.personalPhone(String(first)) }
         return L10n.thisPhone
     }
 
-    static func symbol(for kind: AudioRouting.Kind) -> String {
+    /// The built-in output belongs to an iPad, so it is named and drawn as one. The sheet's glyph
+    /// and the caption both come through here, so they never disagree.
+    static func isPad(_ idiom: UIUserInterfaceIdiom) -> Bool { idiom == .pad }
+
+    static func symbol(for kind: AudioRouting.Kind, idiom: UIUserInterfaceIdiom) -> String {
         switch kind {
-        case .phone: return "iphone"
+        case .phone: return isPad(idiom) ? "ipad" : "iphone"
         case .wired: return "headphones"
         case .usb: return "cable.connector"
         case .bluetooth: return "hifispeaker"

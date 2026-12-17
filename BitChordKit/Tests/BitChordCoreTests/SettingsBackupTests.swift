@@ -76,16 +76,17 @@ final class SettingsBackupTests: XCTestCase {
         s.lastfmSessionKey = "session"
         s.listenBrainzToken = "token"
         s.spotifySpdcToken = "spdc"
-        s.setPaxSenixApiKey("pax")
         s.discordToken = "discord"
         s.configureSMB(host: "h", share: "s", basePath: "", username: "u", password: "pw")
         _ = s.consumeVersionUpdate(currentVersionCode: 5)
         s.keepDiagnosticLog = false
+        s.sendCrashReports = true
         let exported = s.exportPrefs()
         for key in AppSettings.CredentialKey.allCases {
             XCTAssertNil(exported[key.rawValue], "\(key.rawValue) must not leave the device")
         }
         XCTAssertNil(exported["last_version_code"])
+        XCTAssertNil(exported["send_crash_reports"], "a yes given on one device is not a yes on another")
         XCTAssertNil(exported["keep_diagnostic_log"], "the log file belongs to this device")
         XCTAssertEqual(exported["smb_host"], .string("h"))
         let values = exported.values.compactMap(\.stringValue)
@@ -137,7 +138,7 @@ final class SettingsBackupTests: XCTestCase {
         XCTAssertEqual(s.repeatMode, .all)
         XCTAssertFalse(s.autoplay)
         XCTAssertEqual(s.themeMode, .light)
-        XCTAssertEqual(s.lyricsSources, [.lrcLib, .genius])
+        XCTAssertEqual(s.lyricsSources, [.lrcLib, .lrcRed, .genius], "the backup predates lrc.red, so it comes on")
         XCTAssertEqual(s.detailSongSort(for: "MPREb_abc"), .titleDesc)
         XCTAssertEqual(s.pinnedPlaylists, ["VLPL1", "VLPL2"])
         XCTAssertEqual(s.scrobbleDelayPercent, 0.75)

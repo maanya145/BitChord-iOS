@@ -34,11 +34,12 @@ final class AlbumPlaylistPageTests: XCTestCase {
     }
 
     /// The page is drawn from what the card knew, then filled in from the header: an album's
-    /// header subtitle (with its year) replaces the card's, the description is kept for About.
+    /// header title and subtitle (with its year) replace the ones it was opened with (a song's menu
+    /// may know only the song's title), the description is kept for About.
     func testAnOpenedAlbumTakesItsHeaderAndDescription() async {
         let (store, service) = makeCollectionsStore()
         service.songPages[CollectionsFixtures.albumId] = CollectionsFixtures.albumPage
-        let seed = BrowseItem(browseId: CollectionsFixtures.albumId, title: "Discovery", subtitle: "Daft Punk", thumbnailUrl: nil, type: .album)
+        let seed = BrowseItem(browseId: CollectionsFixtures.albumId, title: "One More Time", subtitle: "Daft Punk", thumbnailUrl: nil, type: .album)
         await store.openPage(CollectionsFixtures.albumId, seed: seed, type: .album)
         let page = store.page(CollectionsFixtures.albumId)
         XCTAssertEqual(page?.title, "Discovery")
@@ -217,6 +218,28 @@ final class LibraryTests: XCTestCase {
             ],
             likedContinuation: "liked-more"
         )
+    }
+
+    /// "Download all" on a playlist kept on this device draws no second card; once the playlist is
+    /// deleted, the downloaded copy shows like any playlist downloaded whole.
+    func testADownloadedDevicePlaylistHasOneCardUntilThePlaylistIsDeleted() throws {
+        let (store, _) = makeCollectionsStore()
+        let kept = DevicePlaylist(id: "sp_local_1", title: "Drive", songs: [CollectionsFixtures.song("a", "A")])
+        var filed: DownloadTarget?
+        store.enqueueDownloads = { filed = $1 }
+        store.downloadAll(kept.songs, item: kept.browseItem)
+        let target = try XCTUnwrap(filed)
+        let copy = SavedCollection(id: target.id, title: target.title, subtitle: target.subtitle, playlist: target.playlist,
+                                   videoIds: ["a"])
+        func cards(_ devicePlaylists: [DevicePlaylist]) -> [String] {
+            LibraryShelves.onDevice(settings: makeTestSettings(), downloadedPlaylists: [copy], devicePlaylists: devicePlaylists)
+                .items.filter { $0.title == "Drive" }.compactMap(\.browseId)
+        }
+
+        XCTAssertEqual(cards([kept]), [kept.browseId])
+        let orphan = cards([])
+        XCTAssertEqual(orphan, [DownloadLibrary.pageId(for: copy.id)])
+        XCTAssertEqual(orphan.first.flatMap(DownloadLibrary.recordId(of:)), copy.id, "it opens the downloaded songs")
     }
 
     /// PORTING.md "Library": the signed-in library's shelves, Liked Music among the playlists, and
@@ -404,6 +427,58 @@ final class LibraryTests: XCTestCase {
         XCTAssertFalse(signedOut.calls.contains("library"))
     }
 
+    /// Signed out, as on Android, the Playlists shelf sits above the sign-in message with the
+    /// Import Spotify tile (an import is saved on this device). New playlist is left off: signed
+    /// out it can't make anything.
+    func testSignedOutTheLibraryOffersImportSpotifyButNotNewPlaylist() async {
+        await enableAccessibilityTree()
+        let signedOut = FakeCollectionsService()
+        signedOut.isSignedIn = false
+        let (model, _, _) = makeCollectionsTestModel(self, service: signedOut)
+        let host = await host(LibraryScreen(), model: model, inScene: true, settle: 0.8)
+        await waitUntil("the Library's shelves are on screen") { host.view.renderedLabels.contains { $0.contains(L10n.importSpotify) } }
+        let labels = host.view.renderedLabels
+        XCTAssertTrue(labels.contains { $0.contains(L10n.importSpotify) }, "\(labels)")
+        XCTAssertTrue(labels.contains { $0.contains(L10n.librarySignInDescription) }, "\(labels)")
+        XCTAssertFalse(labels.contains { $0.contains(L10n.newPlaylist) }, "\(labels)")
+        XCTAssertFalse(signedOut.calls.contains("library"))
+    }
+
+    /// Signed out, the playlists kept on this device follow Import Spotify on the Playlists shelf,
+    /// newest first. Its Show all lists them and nothing else: not On device's folders, and no New
+    /// playlist tile, which makes nothing while signed out.
+    func testSignedOutThePlaylistsShelfHoldsTheDevicePlaylists() async throws {
+        await enableAccessibilityTree()
+        let signedOut = FakeCollectionsService()
+        signedOut.isSignedIn = false
+        let (model, store, _) = makeCollectionsTestModel(self, service: signedOut)
+        for number in 1...5 {
+            _ = store.saveDevicePlaylist(title: "Import \(number)", songs: [CollectionsFixtures.song("d\(number)", "Song")])
+        }
+        let host = await host(LibraryScreen(), model: model, inScene: true, settle: 0.8)
+        await waitUntil("the device playlists are on screen") { host.view.renderedLabels.contains { $0.contains("Import 4") } }
+        let labels = host.view.renderedLabels
+        let spotify = try XCTUnwrap(labels.firstIndex { $0.contains(L10n.importSpotify) }, "\(labels)")
+        let newest = try XCTUnwrap(labels.firstIndex { $0.contains("Import 5") }, "\(labels)")
+        let older = try XCTUnwrap(labels.firstIndex { $0.contains("Import 4") }, "\(labels)")
+        XCTAssertLessThan(spotify, newest, "\(labels)")
+        XCTAssertLessThan(newest, older, "\(labels)")
+
+        // On device's own Show all comes first, the Playlists shelf's second.
+        let showAll = host.view.accessibleControls(identifier: "showAll", label: L10n.showAll)
+        XCTAssertGreaterThan(showAll.count, 1, "both shelves offer Show all: \(labels)")
+        XCTAssertTrue(try XCTUnwrap(showAll.last).accessibilityActivate(), "Show all took no tap")
+        let playlistsKey = LibraryShelves.keyPrefix + YTMusicRepository.playlistsShelfTitle
+        XCTAssertEqual(model.router.path(for: model.router.selectedTab).last,
+                       .libraryShowAll(browseId: playlistsKey, title: localizedLibraryShelfTitle(YTMusicRepository.playlistsShelfTitle)))
+
+        let grid = await self.host(LibraryShowAllScreen(browseId: playlistsKey, title: L10n.playlists), model: model, inScene: true, settle: 0.8)
+        await waitUntil("the grid's cards are on screen") { grid.view.renderedLabels.contains { $0.contains("Import 1") } }
+        let gridLabels = grid.view.renderedLabels
+        for number in 1...5 { XCTAssertTrue(gridLabels.contains { $0.contains("Import \(number)") }, "\(gridLabels)") }
+        XCTAssertFalse(gridLabels.contains { $0.contains(L10n.downloads) || $0.contains(L10n.newPlaylist) }, "\(gridLabels)")
+    }
+
     /// "Show all" reads the shelf live, pins first; the Playlists grid keeps its New playlist tile.
     func testShowAllRendersTheWholeShelf() async {
         await enableAccessibilityTree()
@@ -525,6 +600,40 @@ final class PlaylistManagementTests: XCTestCase {
         XCTAssertEqual(store.playlists.first?.title, "Summer")
         XCTAssertEqual(store.library.value?.shelves.first?.items.first?.title, "Summer")
         XCTAssertEqual(store.page("VLPLnew1")?.title, "Summer")
+    }
+
+    /// MainViewModel's `createPlaylistWithVideoIds`: the first 50 ids go with the create, the rest
+    /// follow 50 at a time.
+    func testCreatingWith120SongsSendsThemInBatchesOf50() async throws {
+        let (store, service) = makeCollectionsStore()
+        service.libraryPage = LibraryPage(likedSongs: [], librarySongs: [],
+                                          shelves: [HomeShelf(title: "Playlists", items: [CollectionsFixtures.card("VLPLold", "Old")])])
+        await store.loadLibrary()
+        let songs = (1...120).map { CollectionsFixtures.song("b\($0)", "Song \($0)") }
+
+        let created = await store.createPlaylist(title: "Imported", privacy: .private, songs: songs)
+
+        XCTAssertEqual(service.createdPlaylists.map { $0.videoIds.count }, [50])
+        XCTAssertEqual(service.createdPlaylists.first?.videoIds, songs.prefix(50).map(\.videoId))
+        XCTAssertEqual(service.added.map { $0.playlistId }, ["PLnew1", "PLnew1"])
+        XCTAssertEqual(service.added.map { $0.videoIds }, [songs[50..<100].map(\.videoId), songs[100...].map(\.videoId)])
+        XCTAssertEqual(created?.browseId, "VLPLnew1")
+        let shelf = try XCTUnwrap(store.library.value?.shelves.first { $0.title == "Playlists" })
+        XCTAssertEqual(shelf.items.map(\.browseId), ["VLPLnew1", "VLPLold"])
+    }
+
+    func testARefusedCreateReturnsNilAndLeavesTheShelf() async throws {
+        let (store, service) = makeCollectionsStore()
+        service.libraryPage = LibraryPage(likedSongs: [], librarySongs: [],
+                                          shelves: [HomeShelf(title: "Playlists", items: [CollectionsFixtures.card("VLPLold", "Old")])])
+        await store.loadLibrary()
+        service.failWrites = true
+
+        let created = await store.createPlaylist(title: "Imported", privacy: .private, songs: [CollectionsFixtures.song("b1", "One")])
+
+        XCTAssertNil(created)
+        XCTAssertTrue(store.playlists.isEmpty)
+        XCTAssertEqual(store.library.value?.shelves.first { $0.title == "Playlists" }?.items.map(\.browseId), ["VLPLold"])
     }
 
     /// Removing a row takes it off the page at once; deleting a playlist takes its card, its picker
@@ -910,6 +1019,36 @@ final class SongActionsMenuTests: XCTestCase {
         XCTAssertNil(store.editablePlaylist("VLPLother"))
     }
 
+    /// On a playlist kept on this device, "Remove from this playlist" is offered signed out, where
+    /// the account rows are not, and never from the player (MainActivity's local-page removal).
+    func testRemoveIsOfferedOnADevicePlaylistSignedOutButNotFromThePlayer() async throws {
+        await enableAccessibilityTree()
+        let service = FakeCollectionsService()
+        service.isSignedIn = false
+        let (model, store, _) = makeCollectionsTestModel(self, service: service)
+        let harness = PlayerHarness(test: self)
+        harness.player.play([try harness.playerSong("dev1")])
+        await waitUntil("a song is current") { harness.player.currentSong != nil }
+        let song = try XCTUnwrap(harness.player.currentSong)
+        let saved = store.saveDevicePlaylist(title: "Road Trip", songs: [song])
+        model.router.open(.playlist(browseId: saved.browseId, seed: nil))
+
+        let fromPage = await host(SongActionsSheet(song: song), model: model, player: harness.player, inNavigation: false,
+                                  inScene: true, settle: 0.8)
+        let remove = await fromPage.view.control(identifier: "songActions.removeFromPlaylist", label: L10n.removeFromPlaylist)
+        XCTAssertNotNil(remove, "\(fromPage.view.renderedLabels)")
+        XCTAssertTrue(fromPage.view.accessibleControls(identifier: "songActions.like", label: L10n.like).isEmpty,
+                      "signed out has no Like: \(fromPage.view.renderedLabels)")
+
+        model.router.nowPlaying.open()
+        let fromPlayer = await host(SongActionsSheet(song: song), model: model, player: harness.player, inNavigation: false,
+                                    inScene: true, settle: 0.8)
+        let drawn = await fromPlayer.view.control(identifier: "songActions.playNext", label: L10n.playNext)
+        XCTAssertNotNil(drawn, "the menu drew its rows: \(fromPlayer.view.renderedLabels)")
+        XCTAssertTrue(fromPlayer.view.accessibleControls(identifier: "songActions.removeFromPlaylist", label: L10n.removeFromPlaylist).isEmpty,
+                      "\(fromPlayer.view.renderedLabels)")
+    }
+
     /// The sleep timer picker's rows arm and cancel the timer.
     func testTheSleepTimerPickerArmsAndCancels() async throws {
         await enableAccessibilityTree()
@@ -995,6 +1134,27 @@ final class BrowseActionsMenuTests: XCTestCase {
         XCTAssertTrue(draws(card, "browseActions.play", L10n.play), "\(card.view.renderedLabels)")
         XCTAssertTrue(draws(card, "browseActions.shuffle", L10n.shuffle), "\(card.view.renderedLabels)")
         XCTAssertTrue(draws(card, "browseActions.open", DetailText.openLabel(of: .playlist)), "\(card.view.renderedLabels)")
+    }
+
+    /// A playlist kept on this device is the listener's, signed in or out: Rename, Delete playlist
+    /// and Download all, but no Share, since it has no YouTube Music page (MainActivity.kt:5391-5418,5493).
+    func testADevicePlaylistCanBeRenamedDeletedAndDownloadedButNotShared() async throws {
+        await enableAccessibilityTree()
+        let service = FakeCollectionsService()
+        let (model, store, _) = makeCollectionsTestModel(self, service: service)
+        let item = store.saveDevicePlaylist(title: "Road Trip", songs: [CollectionsFixtures.song("r1", "One")]).browseItem
+        for signedIn in [false, true] {
+            service.isSignedIn = signedIn
+            let sheet = await host(BrowseActionsSheet(item: item), model: model, inNavigation: false, inScene: true, settle: 0.8)
+            let rename = await sheet.view.control(identifier: "browseActions.rename", label: L10n.rename)
+            XCTAssertNotNil(rename, "signed in: \(signedIn), \(sheet.view.renderedLabels)")
+            for (identifier, label) in [("browseActions.delete", L10n.deletePlaylist), ("browseActions.downloadAll", L10n.downloadAll)] {
+                XCTAssertFalse(sheet.view.accessibleControls(identifier: identifier, label: label).isEmpty,
+                               "\(label), signed in: \(signedIn), \(sheet.view.renderedLabels)")
+            }
+            XCTAssertTrue(sheet.view.accessibleControls(identifier: "browseActions.share", label: L10n.share).isEmpty,
+                          "signed in: \(signedIn), \(sheet.view.renderedLabels)")
+        }
     }
 }
 

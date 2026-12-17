@@ -2,6 +2,7 @@ import BitChordCore
 import Downloads
 import Foundation
 import InnerTube
+import Integrations
 import Observation
 import Replay
 
@@ -23,6 +24,8 @@ struct PlaylistAddSummary: Equatable {
 final class CollectionsStore {
     @ObservationIgnored let service: CollectionsService
     @ObservationIgnored let likeState: LikeState
+    /// Playlists kept on this device (Spotify imports saved here), whoever is signed in.
+    @ObservationIgnored let devicePlaylists: DevicePlaylistStore
     /// Shows a one-line confirmation above the mini player (Android's queue-notice toast).
     @ObservationIgnored var notify: (String, String?) -> Void = { _, _ in }
     /// Hands a batch to the download queue (MainActivity's `startDownload`).
@@ -30,9 +33,11 @@ final class CollectionsStore {
     /// Takes a deleted playlist's page off every tab's stack.
     @ObservationIgnored var closePages: (String) -> Void = { _ in }
 
-    init(service: CollectionsService, likeState: LikeState) {
+    /// `devicePlaylists` defaults to the app's, in `Application Support/BitChord/DevicePlaylists`.
+    init(service: CollectionsService, likeState: LikeState, devicePlaylists: DevicePlaylistStore? = nil) {
         self.service = service
         self.likeState = likeState
+        self.devicePlaylists = devicePlaylists ?? DevicePlaylistStore(files: .applicationSupport("DevicePlaylists"))
     }
 
     // MARK: - Registry
@@ -364,18 +369,41 @@ final class CollectionsStore {
     }
 
     /// Creates a playlist, seeded with the tracks that opened the picker in the same request, so it
-    /// can't half-succeed into an empty playlist (MainViewModel's `createPlaylist`).
-    func createPlaylist(title: String, privacy: PlaylistPrivacy, songs: [Song]) async {
-        guard service.isSignedIn else { return }
+    /// can't half-succeed into an empty playlist (MainViewModel's `createPlaylist`). Past 50 songs
+    /// the rest follow 50 at a time, as MainViewModel's `createPlaylistWithVideoIds` sends them.
+    /// The new playlist, or nil when it wasn't made.
+    @discardableResult
+    func createPlaylist(title: String, privacy: PlaylistPrivacy, songs: [Song]) async -> UserPlaylist? {
+        await createPlaylist(title: title, privacy: privacy, songs: songs, addRest: { rest, add in
+            // Android doesn't check these either: a refused batch leaves the playlist with what landed.
+            for start in stride(from: 0, to: rest.count, by: 50) {
+                _ = try? await add(rest[start..<min(start + 50, rest.count)].map(\.videoId))
+            }
+            return rest
+        })?.playlist
+    }
+
+    /// The create above with the songs past the first 50 left to `addRest`, which adds them through
+    /// `add` and answers the ones that landed; the card counts the first 50 and those. Nil when the
+    /// playlist wasn't made or the account changed meanwhile.
+    func createPlaylist(title: String, privacy: PlaylistPrivacy, songs: [Song],
+                        addRest: (_ rest: [Song], _ add: ([String]) async throws -> Void) async -> [Song]) async -> (playlist: UserPlaylist, landed: [Song])? {
+        guard service.isSignedIn else { return nil }
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let name = trimmed.isEmpty ? L10n.newPlaylist : trimmed
         let listener = service.listenerKey
-        guard let playlistId = try? await service.createPlaylist(title: name, privacy: privacy, videoIds: songs.map(\.videoId)),
-              listener == service.listenerKey else { return }
+        guard let playlistId = try? await service.createPlaylist(title: name, privacy: privacy, videoIds: songs.prefix(50).map(\.videoId)),
+              listener == service.listenerKey else { return nil }
+        let rest = await addRest(Array(songs.dropFirst(50))) { videoIds in
+            guard listener == service.listenerKey else { throw CancellationError() }
+            _ = try await service.addToPlaylist(playlistId: playlistId, videoIds: videoIds)
+        }
+        let landed = Array(songs.prefix(50)) + rest
+        guard listener == service.listenerKey else { return nil }
         let created = UserPlaylist(
             playlistId: playlistId,
             title: name,
-            subtitle: songs.isEmpty ? "" : L10n.songCountPlural(songs.count),
+            subtitle: landed.isEmpty ? "" : L10n.songCountPlural(landed.count),
             thumbnailUrl: songs.first?.thumbnailUrl
         )
         // The owner by construction, so its card is editable the moment it appears.
@@ -386,6 +414,49 @@ final class CollectionsStore {
             [ShelfItem(title: created.title, subtitle: created.subtitle, thumbnailUrl: created.thumbnailUrl, videoId: nil, browseId: created.browseId)]
                 + items.filter { $0.browseId != created.browseId }
         }
+        return (created, landed)
+    }
+
+    /// Saves `songs` as a playlist on this device, named as ``createPlaylist(title:privacy:songs:)``
+    /// names one (MainViewModel's `createPlaylistWithVideoIds`, signed out or refused).
+    func saveDevicePlaylist(title: String, songs: [Song]) -> DevicePlaylist {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return devicePlaylists.save(title: trimmed.isEmpty ? L10n.newPlaylist : trimmed, songs: songs)
+    }
+
+    // A device playlist's card reads the store directly, so only its open page is restated here.
+
+    func renameDevicePlaylist(_ browseId: String, to title: String) {
+        devicePlaylists.rename(browseId, to: title)
+        restateDevicePage(browseId)
+    }
+
+    /// Takes the first row of `song` out (Android's `removeSong`): the open page loses that row
+    /// and counts one fewer.
+    func removeFromDevicePlaylist(_ browseId: String, song: Song) {
+        devicePlaylists.removeSong(browseId, videoId: song.videoId)
+        restateDevicePage(browseId)
+    }
+
+    func deleteDevicePlaylist(_ browseId: String) {
+        devicePlaylists.delete(browseId)
+        pages[browseId] = nil
+        closePages(browseId)
+    }
+
+    private func restateDevicePage(_ browseId: String) {
+        guard let playlist = devicePlaylists.playlist(browseId) else { return }
+        updatePage(browseId) { Self.show(playlist, on: &$0) }
+    }
+
+    /// A device playlist's page as MainViewModel's localPageState draws it: its title, "N songs · On
+    /// this device", the first cover, and its songs.
+    private static func show(_ playlist: DevicePlaylist, on page: inout DetailPage) {
+        let card = playlist.browseItem
+        page.title = card.title
+        page.subtitle = card.subtitle
+        page.thumbnailUrl = card.thumbnailUrl
+        page.songs = playlist.songs.isEmpty ? .error(L10n.spotifyImportEmptyPlaylist) : .success(playlist.songs)
     }
 
     /// Drops `song` from the playlist page it is being read on, taking the row out from under the
@@ -494,10 +565,21 @@ final class CollectionsStore {
         let subtitle = seed?.subtitle ?? pages[browseId]?.subtitle ?? ""
         let thumbnail = seed?.thumbnailUrl ?? pages[browseId]?.thumbnailUrl
         pages[browseId] = DetailPage(browseId: browseId, title: title, subtitle: subtitle, thumbnailUrl: thumbnail, songs: .loading, type: type)
+        if SpotifyPage.isPage(browseId) {
+            await runSpotifyPage(browseId) { await openSpotifyPage(browseId, generation: generation) }
+            return
+        }
 
         var loaded = DetailPage(browseId: browseId, title: title, subtitle: subtitle, thumbnailUrl: thumbnail, songs: .loading, type: type)
         var more: String?
-        if let downloaded = service.downloadedPlaylistSongs(browseId) {
+        if browseId.hasPrefix(LocalBrowseID.devicePlaylistPrefix) {
+            // As MainViewModel's localPageState: read here, never asked of YouTube.
+            if let playlist = devicePlaylists.playlist(browseId) {
+                Self.show(playlist, on: &loaded)
+            } else {
+                loaded.songs = .error(L10n.noTracksHere)
+            }
+        } else if let downloaded = service.downloadedPlaylistSongs(browseId) {
             loaded.songs = downloaded.isEmpty ? .error(L10n.downloadedPlaylistEmpty) : .success(downloaded)
         } else if type == .artist {
             do {
@@ -521,7 +603,8 @@ final class CollectionsStore {
                 let first = try await service.browseSongs(browseId)
                 if let owned = first.owned { setPlaylistOwned(browseId, owned, askedBy: listener) }
                 if let header = first.header {
-                    if title.isEmpty { loaded.title = header.title }
+                    // A song's menu opens its album with the song's own title when it doesn't know the album's.
+                    if title.isEmpty || (type == .album && !header.title.isEmpty) { loaded.title = header.title }
                     // Album cards often carry only the artist; the header adds the year.
                     if type == .album, !header.subtitle.isEmpty {
                         loaded.subtitle = header.subtitle
@@ -570,6 +653,127 @@ final class CollectionsStore {
             }
             next = fetched.continuation
         }
+    }
+
+    // MARK: - Spotify pages
+
+    /// Each Spotify page's tracks, once every one of them is read: what its rows are matched from
+    /// and what its Import sends.
+    @ObservationIgnored private var spotifyTracks: [String: [SpotifyLibraryTrack]] = [:]
+    /// The newest run reading or matching each Spotify page, while it is at work.
+    private var spotifyRuns: [String: Int] = [:]
+    @ObservationIgnored private var lastSpotifyRun = 0
+
+    /// Whether a Spotify page's pending rows are being worked on. False once a YouTube network block
+    /// or leaving the page has stopped it, until the page is shown again.
+    func isMatchingSpotifyPage(_ browseId: String) -> Bool { spotifyRuns[browseId] != nil }
+
+    /// Marks the page as being matched while `work` runs. A run that was left and ends late doesn't
+    /// clear the mark of the one that followed it.
+    private func runSpotifyPage(_ browseId: String, _ work: () async -> Void) async {
+        lastSpotifyRun += 1
+        let run = lastSpotifyRun
+        spotifyRuns[browseId] = run
+        await work()
+        if spotifyRuns[browseId] == run { spotifyRuns[browseId] = nil }
+    }
+
+    /// A Spotify playlist's page (MainViewModel's `openSpotifyPage`): Spotify's rows as each page of
+    /// them is read, then each matched to its YouTube Music song. The full-size cover replaces the
+    /// list's thumbnail when it comes, with Spotify's header pictures when there are any.
+    private func openSpotifyPage(_ browseId: String, generation: Int) async {
+        let playlistId = String(browseId.dropFirst(SpotifyPage.prefix.count))
+        spotifyTracks[browseId] = nil
+        Task { [weak self] in
+            guard let artwork = try? await self?.service.spotifyArtwork(playlistId) else { return }
+            guard let self, self.pageGeneration[browseId] == generation else { return }
+            self.updatePage(browseId) {
+                $0.thumbnailUrl = artwork.cover ?? $0.thumbnailUrl
+                $0.wideHeaderUrl = artwork.wide
+                $0.tallHeaderUrl = artwork.tall
+            }
+        }
+        let tracks: [SpotifyLibraryTrack]
+        do {
+            tracks = try await service.spotifyTracks(playlistId) { [weak self] soFar in
+                guard let self, self.pageGeneration[browseId] == generation else { return }
+                self.updatePage(browseId) { $0.songs = .success(soFar.map(SpotifyPage.pendingSong)) }
+            }
+        } catch {
+            // A page left while it loaded keeps what it had; coming back reads it again.
+            guard !Task.isCancelled, pageGeneration[browseId] == generation else { return }
+            updatePage(browseId) { $0.songs = .error(error.localizedDescription) }
+            return
+        }
+        guard pageGeneration[browseId] == generation else { return }
+        guard !tracks.isEmpty else {
+            updatePage(browseId) { $0.songs = .error(L10n.spotifyEmptyTracks) }
+            return
+        }
+        spotifyTracks[browseId] = tracks
+        await matchSpotifyRows(browseId, generation: generation)
+    }
+
+    /// Matches every row still pending, six searches at a time, and swaps each in place: the
+    /// matcher's song (taking the Spotify cover when it has none), or a missing row. No search
+    /// starts once the page is reopened or left, and a row is replaced only while it is still that
+    /// track's pending row in this run.
+    private func matchSpotifyRows(_ browseId: String, generation: Int) async {
+        guard let tracks = spotifyTracks[browseId] else { return }
+        let rows = pages[browseId]?.songs.value ?? []
+        let waiting = tracks.indices.filter { rows.indices.contains($0) && rows[$0].videoId == SpotifyPage.pendingPrefix + tracks[$0].id }
+        let search: SpotifyImport.Search = { [service] query in try await service.searchSongs(query) }
+        do {
+            try await withThrowingTaskGroup(of: (Int, Song?).self) { group in
+                var next = 0
+                var running = 0
+                while true {
+                    while running < 6, next < waiting.count, pageGeneration[browseId] == generation, !Task.isCancelled {
+                        let index = waiting[next]
+                        let target = SpotifyPage.target(tracks[index])
+                        group.addTask { (index, try await SpotifyImport.match(target, search: search)) }
+                        next += 1
+                        running += 1
+                    }
+                    guard let answer = try await group.next() else { return }
+                    let (index, match) = answer
+                    running -= 1
+                    let track = tracks[index]
+                    guard pageGeneration[browseId] == generation, !Task.isCancelled,
+                          var current = pages[browseId]?.songs.value, current.indices.contains(index),
+                          current[index].videoId == SpotifyPage.pendingPrefix + track.id else { continue }
+                    if var match {
+                        if match.thumbnailUrl == nil { match.thumbnailUrl = track.imageUrl }
+                        current[index] = match
+                    } else {
+                        current[index] = SpotifyPage.missingSong(track)
+                    }
+                    updatePage(browseId) { $0.songs = .success(current) }
+                }
+            }
+        } catch {
+            // A YouTube network block or the page being left: the rows not yet matched stay pending,
+            // and are matched when the page is shown again.
+        }
+    }
+
+    /// A Spotify page shown again after it was left (a page pushed over it, another tab): read again
+    /// if it was left before its tracks were all in, else its pending rows matched.
+    func resumeSpotifyPage(_ browseId: String) async {
+        guard SpotifyPage.isPage(browseId), let generation = pageGeneration[browseId],
+              let songs = pages[browseId]?.songs, songs.errorMessage == nil else { return }
+        if spotifyTracks[browseId] == nil {
+            await openPage(browseId, seed: nil, type: .playlist)
+        } else {
+            await runSpotifyPage(browseId) { await matchSpotifyRows(browseId, generation: generation) }
+        }
+    }
+
+    /// A Spotify page's tracks as an import takes them, under the page's name; nil until every
+    /// track is read.
+    func spotifyPlaylist(_ browseId: String) -> SpotifyPlaylistImporter.Playlist? {
+        guard let tracks = spotifyTracks[browseId], let page = pages[browseId] else { return nil }
+        return SpotifyPlaylistImporter.Playlist(name: page.title, tracks: tracks.map { .init(title: $0.title, artist: $0.artist) })
     }
 
     /// Saves the release to the library or takes it out — optimistic, rolled back if YouTube
@@ -697,10 +901,14 @@ final class CollectionsStore {
         let songs: [Song]
         if !known.isEmpty {
             songs = known
+        } else if let playlist = devicePlaylists.playlist(item.browseId) {
+            guard !playlist.songs.isEmpty else { return .failure(.message(L10n.spotifyImportEmptyPlaylist)) }
+            songs = playlist.songs
         } else if let local = service.localSongs(item.browseId) {
             guard !local.isEmpty else { return .failure(.message(L10n.noTracksHere)) }
             songs = local
-        } else if LocalBrowseID.isLocal(item.browseId) {
+        } else if LocalBrowseID.isLocal(item.browseId) || SpotifyPage.isPage(item.browseId) {
+            // A Spotify page's playable songs are only the ones its own rows have matched.
             return .failure(.message(L10n.noTracksHere))
         } else {
             do {

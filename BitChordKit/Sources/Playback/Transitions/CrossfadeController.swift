@@ -44,6 +44,8 @@ protocol CrossfadeHost: AnyObject {
 
     /// Loads `item` onto the standby deck at `cue`, silent and paused, at `rate`.
     func armIncoming(_ item: PlayableItem, cue: TimeInterval, rate: Float)
+    /// ``CrossfadeController/blendsNext`` changed: whether the session deck may run on by itself.
+    func updateAdvancePolicy()
     /// Moves the session onto the standby deck, which has just started the incoming track, and
     /// stops the outgoing deck advancing into it by itself.
     func handOffToStandby()
@@ -110,6 +112,12 @@ final class CrossfadeController {
     /// Longest a transition waits on an incoming track that won't become ready; past this the queue
     /// moves on plainly — a missed crossfade rather than a broken one.
     static let armTimeout: TimeInterval = 12
+    /// Nearer the current track's end than this, a session deck that may run on is left to: it can
+    /// already be rendering its queued copy (seen from 7 s ahead on macOS, 10 s on an iPad).
+    static let claimLead: TimeInterval = 20
+    /// Nearer the end than this, a deck told to stop there isn't told to run on: the player may not
+    /// take it in time. The engine moves it on when it stops.
+    static let releaseLead: TimeInterval = 2
     /// Automix's overlap before analysis lands, when the listener has no crossfade length set.
     static let defaultSmartFallback: TimeInterval = 6
     /// Where ``startLatency`` starts before anything has been measured: what an `AVPlayer` with a
@@ -129,6 +137,15 @@ final class CrossfadeController {
     }
 
     private(set) var phase: Phase = .idle
+    /// Whether the next track comes in on the standby, so the session deck must stop at its item's
+    /// end rather than run on into its queued copy.
+    ///
+    /// A queue player that may run on starts rendering the queued item seconds before the current one
+    /// ends, and from then on each change of its volume restarts the current item's sound: 313 ms of
+    /// silence a time (measured on macOS, AAC and FLAC; heard on an iPad in every crossfade). Stopping
+    /// it at the handoff is too late and cuts the sound itself. Told well ahead, the player leaves the
+    /// queued copy alone, and the copy is still there for a skip or a blend that doesn't come off.
+    private(set) var blendsNext = true
     private unowned let host: CrossfadeHost
 
     /// The deck the transition began on — the one being left. Held explicitly because the handoff
@@ -143,6 +160,9 @@ final class CrossfadeController {
     /// being turned off (an Automix transition normally runs with the crossfade length at zero).
     private var smart = false
     private var armedItemID: String?
+    /// The row whose arm failed. It isn't armed again: the engine would reopen the same failed asset,
+    /// which fails at once, every tick. Cleared when another row arms.
+    private var failedArmID: String?
     private var armDeadline: TimeInterval = 0
     private var bailStartedAt: TimeInterval = 0
     private var bailFromGain: Float = 0
@@ -189,6 +209,23 @@ final class CrossfadeController {
 
     // MARK: - Entry points
 
+    /// A new current item, before its next one is queued: decided from the settings alone until the
+    /// first tick has looked at the pair.
+    func onItemBecameCurrent() {
+        blendsNext = isSwitchedOn
+        host.updateAdvancePolicy()
+    }
+
+    /// Crossfade or Automix was switched. Decided now rather than on the next tick: a paused track has
+    /// none, and can be sought to its last seconds, too late to decide, before it plays again.
+    func onSettingsChanged() {
+        expectBlend(isSwitchedOn)
+    }
+
+    private var isSwitchedOn: Bool {
+        (host.automixActive || host.crossfadeSeconds > 0) && !host.transitionsSuspended
+    }
+
     /// A skip the listener asked for: drop any blend in flight and get out of the way. Called
     /// before the skip is carried out, so the outgoing track is already on its way down.
     func onSkipRequested() {
@@ -219,7 +256,9 @@ final class CrossfadeController {
 
     /// Loading the incoming track failed; there is nothing to fade up.
     func onArmFailed(itemID: String) {
-        if phase == .arming, armedItemID == itemID { bail() }
+        guard phase == .arming, armedItemID == itemID else { return }
+        failedArmID = itemID
+        bail()
     }
 
     /// The sleep timer is gone — spent by the track ending before the fade-out did, or turned off.
@@ -272,6 +311,7 @@ final class CrossfadeController {
         if !host.automixActive { host.transitionWindowChanged(nil) }
         guard active.isPlaying else { return }
         if host.transitionsSuspended {
+            expectBlend(false)
             host.transitionWindowChanged(nil)
             host.mixInProgressChanged(false)
             return
@@ -283,6 +323,7 @@ final class CrossfadeController {
         guard let end = host.transitionCurrentEnd, end > 0 else { return }
         // Repeat-one would crossfade the track into itself.
         if upcoming.id == current.id {
+            expectBlend(false)
             host.transitionWindowChanged(nil)
             return
         }
@@ -291,8 +332,8 @@ final class CrossfadeController {
             return
         }
         let configured = host.crossfadeSeconds
-        guard configured > 0 else { return }
         let fade = Self.fadeLength(configured: configured, duration: end)
+        let blends = expectBlend(fade > 0)
         guard fade > 0 else { return }
         let remaining = end - active.position
         if host.sleepsAfterCurrentTrack {
@@ -304,13 +345,14 @@ final class CrossfadeController {
         }
         // Arm early: the standby has to open the incoming track and buffer to its cue before the
         // fade is due, not start then.
-        guard remaining <= fade + Self.armLead else { return }
+        guard blends, remaining <= fade + Self.armLead else { return }
         begin(.crossfade(endingAt: end, overlap: fade), smart: false, incoming: upcoming)
     }
 
     private func considerSmartTransition(current: PlayableItem, upcoming: PlayableItem, end: TimeInterval) {
         // Automix's analysis and cueing never apply to either side of a video row.
         if current.isVideoOrigin || upcoming.isVideoOrigin {
+            expectBlend(false)
             host.transitionWindowChanged(nil)
             host.mixInProgressChanged(false)
             return
@@ -333,11 +375,12 @@ final class CrossfadeController {
             let fade = Self.fadeLength(configured: fallback, duration: end)
             planned = fade > 0 ? .crossfade(endingAt: end, overlap: fade) : nil
         }
+        let blends = expectBlend((planned?.overlap ?? 0) > 0)
         guard let spec = planned else {
             host.transitionWindowChanged(nil)
             return
         }
-        host.transitionWindowChanged(spec.markerVisible ? TransitionWindow(
+        host.transitionWindowChanged(blends && spec.markerVisible ? TransitionWindow(
             start: min(max(spec.startTime / end, 0), 1),
             end: min(max(spec.endTime / end, 0), 1)
         ) : nil)
@@ -350,8 +393,20 @@ final class CrossfadeController {
         }
         // Same arm-ahead margin, measured against the plan's own start: an analysed mix-out point
         // can sit well before the file ends.
-        guard remaining <= Self.armLead else { return }
+        guard blends, remaining <= Self.armLead else { return }
         begin(spec, smart: true, incoming: upcoming)
+    }
+
+    /// Sets ``blendsNext`` while there is still time to, and answers what it then is.
+    @discardableResult
+    private func expectBlend(_ expected: Bool) -> Bool {
+        guard expected != blendsNext else { return expected }
+        let remaining = host.transitionCurrentEnd.map { $0 - host.activeTransitionDeck.position } ?? .infinity
+        guard remaining >= (expected ? Self.claimLead : Self.releaseLead) else { return blendsNext }
+        PlaybackLog.debug("the next track \(expected ? "will blend in" : "follows gaplessly") (\(String(format: "%.1f", remaining))s left)")
+        blendsNext = expected
+        host.updateAdvancePolicy()
+        return expected
     }
 
     /// The configured length, kept off tracks too short to spend it on: a fade that swallows a
@@ -368,7 +423,8 @@ final class CrossfadeController {
     private func begin(_ spec: TransitionSpec, smart: Bool, incoming item: PlayableItem) {
         let out = host.activeTransitionDeck
         let into = host.standbyTransitionDeck
-        guard out !== into else { return }
+        guard out !== into, item.id != failedArmID else { return }
+        failedArmID = nil
         self.spec = spec
         self.smart = smart
         armedItemID = item.id

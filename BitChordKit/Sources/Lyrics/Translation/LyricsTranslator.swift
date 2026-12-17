@@ -49,8 +49,10 @@ public final class LyricsTranslator: Sendable {
     private static let agent = "BitChord/1.5.2"
 
     /// Input Tools changes ASCII digits to the destination script, so match the private-use
-    /// wrapper rather than assuming the counter remains ASCII.
-    private static let marker = LyricsRegex("\u{E000}[^\u{E001}]*\u{E001}")
+    /// wrapper rather than assuming the counter remains ASCII. Either private-use character
+    /// closes it: an answer in Chinese comes back with each closing U+E001 turned into a
+    /// second U+E000, and a marker that never closed left the whole song as one part.
+    private static let marker = LyricsRegex("\u{E000}[^\u{E000}\u{E001}]*[\u{E000}\u{E001}]")
 
     private let http: LyricsHTTP
     private let memory = LyricsTranslationMemory(capacity: 12)

@@ -57,4 +57,5 @@ enum AppSymbol {
     static let discord = "bubble.left.and.bubble.right"
     static let networkShare = "externaldrive.connected.to.line.below"
     static let sleepTimer = "moon.zzz"
+    static let update = "arrow.up.to.line"
 }

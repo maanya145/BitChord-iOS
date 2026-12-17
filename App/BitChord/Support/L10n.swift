@@ -3,9 +3,10 @@
 import Foundation
 
 enum L10n {
-    /// Looks a key up in the app's string catalog, honouring the in-app language override.
+    /// Looks a key up in the app's string catalog, honouring the in-app language override. A key
+    /// with no translation (Android marks it untranslatable) falls back to English, not the bare key.
     static func tr(_ key: String) -> String {
-        NSLocalizedString(key, tableName: "Localizable", bundle: LanguageBundle.current, comment: "")
+        LanguageBundle.text(key, table: "Localizable")
     }
 
     /// About the album
@@ -200,6 +201,10 @@ enum L10n {
     static var back: String { tr("back") }
     /// Back in a future version
     static var backInFutureVersion: String { tr("back_in_future_version") }
+    /// Best Part
+    static var bestPart: String { tr("best_part") }
+    /// Skip to the best part
+    static var bestPartDescription: String { tr("best_part_description") }
     /// Beta
     static var beta: String { tr("beta") }
     /// Your biggest day was %1$s with %2$s of listening.
@@ -260,6 +265,10 @@ enum L10n {
     static var clearSongCache: String { tr("clear_song_cache") }
     /// Frees space used by downloaded audio
     static var clearSongCacheSubtitle: String { tr("clear_song_cache_subtitle") }
+    /// Clear song cache?
+    static var clearSongCacheTitle: String { tr("clear_song_cache_title") }
+    /// All cached songs will be deleted. They will stream again the next time you play them.
+    static var clearSongCacheWarning: String { tr("clear_song_cache_warning") }
     /// Close
     static var close: String { tr("close") }
     /// Close lyrics
@@ -580,6 +589,16 @@ enum L10n {
     static var hideVolumeBar: String { tr("hide_volume_bar") }
     /// Removes the volume slider from the main player
     static var hideVolumeBarSubtitle: String { tr("hide_volume_bar_subtitle") }
+    /// BitChord closed unexpectedly
+    static var crashReportTitle: String { tr("crash_report_title") }
+    /// Send crash reports to BitChord’s developers to help fix this?
+    static var crashReportBody: String { tr("crash_report_body") }
+    /// Send reports
+    static var crashReportSend: String { tr("crash_report_send") }
+    /// Send crash reports
+    static var sendCrashReports: String { tr("send_crash_reports") }
+    /// Describes the crash and your device, not what you play
+    static var sendCrashReportsSubtitle: String { tr("send_crash_reports_subtitle") }
     /// Keep a diagnostic log
     static var keepDiagnosticLog: String { tr("keep_diagnostic_log") }
     /// Writes what BitChord does to a file on this device, to help find bugs.
@@ -640,6 +659,10 @@ enum L10n {
     static func importFailed(_ a1: String) -> String { String(format: tr("import_failed"), locale: LanguageBundle.locale, a1) }
     /// Imported %1$s from v%2$s
     static func importSucceeded(_ a1: String, _ a2: String) -> String { String(format: tr("import_succeeded"), locale: LanguageBundle.locale, a1, a2) }
+    /// Import Spotify
+    static var importSpotify: String { tr("import_spotify") }
+    /// From a playlist link
+    static var importSpotifySubtitle: String { tr("import_spotify_subtitle") }
     /// In use
     static var inUse: String { tr("in_use") }
     /// Increase lyrics offset
@@ -660,12 +683,20 @@ enum L10n {
     static var jiosaavnMismatchWarning: String { tr("jiosaavn_mismatch_warning") }
     /// Language
     static var language: String { tr("language") }
+    /// Continue to Last.fm
+    static var lastfmContinueInBrowser: String { tr("lastfm_continue_in_browser") }
     /// Last.fm login
     static var lastfmLogin: String { tr("lastfm_login") }
     /// Sign in with your Last.fm account to enable scrobbling.
     static var lastfmLoginDescription: String { tr("lastfm_login_description") }
     /// Update Last.fm with what you are listening to
     static var lastfmNowPlayingSubtitle: String { tr("lastfm_now_playing_subtitle") }
+    /// Open Last.fm again
+    static var lastfmOpenAgain: String { tr("lastfm_open_again") }
+    /// That sign-in expired. Tap Continue to Last.fm to try again.
+    static var lastfmSignInExpired: String { tr("lastfm_sign_in_expired") }
+    /// Allow BitChord on the Last.fm page, then come back here. This finishes on its own.
+    static var lastfmWaitingForApproval: String { tr("lastfm_waiting_for_approval") }
     /// Later
     static var later: String { tr("later") }
     /// Lead with the song
@@ -922,6 +953,8 @@ enum L10n {
     static var localMusic: String { tr("local_music") }
     /// Local music folder
     static var localMusicFolder: String { tr("local_music_folder") }
+    /// %1$d songs · On this device
+    static func localPlaylistSubtitle(_ a1: Int) -> String { String(format: tr("local_playlist_subtitle"), locale: LanguageBundle.locale, a1) }
     /// Log copied · %1$d lines
     static func logCopied(_ a1: Int) -> String { String(format: tr("log_copied"), locale: LanguageBundle.locale, a1) }
     /// Login failed
@@ -966,10 +999,20 @@ enum L10n {
     static var lyricsNotAvailable: String { tr("lyrics_not_available") }
     /// Lyrics offset
     static var lyricsOffset: String { tr("lyrics_offset") }
+    /// All songs
+    static var lyricsOffsetAllSongs: String { tr("lyrics_offset_all_songs") }
     /// Positive values show lyrics later
     static var lyricsOffsetDescription: String { tr("lyrics_offset_description") }
     /// Reset
     static var lyricsOffsetReset: String { tr("lyrics_offset_reset") }
+    /// This song
+    static var lyricsOffsetThisSong: String { tr("lyrics_offset_this_song") }
+    /// Automatic
+    static var lyricsProviderAutomatic: String { tr("lyrics_provider_automatic") }
+    /// Forget this song's choice
+    static var lyricsProviderAutomaticSubtitle: String { tr("lyrics_provider_automatic_subtitle") }
+    /// Chosen for this song
+    static var lyricsProviderChosen: String { tr("lyrics_provider_chosen") }
     /// Current provider
     static var lyricsProviderCurrent: String { tr("lyrics_provider_current") }
     /// Fetching lyrics…
@@ -1116,6 +1159,26 @@ enum L10n {
     static var onMobileData: String { tr("on_mobile_data") }
     /// On Wi-Fi
     static var onWifi: String { tr("on_wifi") }
+    /// Back
+    static var onboardingBack: String { tr("onboarding_back") }
+    /// Bring your library, playlists and mixes with you, and start a Listen Together party with friends.
+    static var onboardingConnectBody: String { tr("onboarding_connect_body") }
+    /// Connect your YouTube account
+    static var onboardingConnectTitle: String { tr("onboarding_connect_title") }
+    /// Friends see this when you Listen Together. You can change it later in Settings.
+    static var onboardingNameFooter: String { tr("onboarding_name_footer") }
+    /// Your name
+    static var onboardingNameHint: String { tr("onboarding_name_hint") }
+    /// What should we call you?
+    static var onboardingNamePrompt: String { tr("onboarding_name_prompt") }
+    /// Next
+    static var onboardingNext: String { tr("onboarding_next") }
+    /// Sign in with Google
+    static var onboardingSignInGoogle: String { tr("onboarding_sign_in_google") }
+    /// Skip sign in
+    static var onboardingSkipSignIn: String { tr("onboarding_skip_sign_in") }
+    /// Millions of songs, stream on BitChord
+    static var onboardingTitle: String { tr("onboarding_title") }
     /// 1 hour
     static var oneHour: String { tr("one_hour") }
     /// Open
@@ -1148,16 +1211,12 @@ enum L10n {
     static var pauseAfterSong: String { tr("pause_after_song") }
     /// %1$s until playback pauses
     static func pauseCountdown(_ a1: String) -> String { String(format: tr("pause_countdown"), locale: LanguageBundle.locale, a1) }
-    /// PaxSenix API key
-    static var paxsenixApiKey: String { tr("paxsenix_api_key") }
-    /// PaxSenix API key — configured
-    static var paxsenixApiKeyConfigured: String { tr("paxsenix_api_key_configured") }
-    /// PaxSenix API key — optional, not configured
-    static var paxsenixApiKeyMissing: String { tr("paxsenix_api_key_missing") }
     /// Performance
     static var performance: String { tr("performance") }
     /// Personal
     static var personal: String { tr("personal") }
+    /// %1$s’s iPad
+    static func personalIpad(_ a1: String) -> String { String(format: tr("personal_ipad"), locale: LanguageBundle.locale, a1) }
     /// %1$s’s Phone
     static func personalPhone(_ a1: String) -> String { String(format: tr("personal_phone"), locale: LanguageBundle.locale, a1) }
     /// Get personalized recommendations for you
@@ -1352,7 +1411,7 @@ enum L10n {
     static var replayGenreStart: String { tr("replay_genre_start") }
     /// The Replay genre chart stays hidden while this is off
     static var replayGenresDisabledSubtitle: String { tr("replay_genres_disabled_subtitle") }
-    /// Asks Last.fm for an artist’s genres. Only the artist name is sent.
+    /// Asks MusicBrainz for an artist’s genres. Only the artist name is sent.
     static var replayGenresEnabledSubtitle: String { tr("replay_genres_enabled_subtitle") }
     ///  from 
     static var replayHabitsMiddle: String { tr("replay_habits_middle") }
@@ -1556,6 +1615,10 @@ enum L10n {
     static var shelfYoutubeCharts: String { tr("shelf_youtube_charts") }
     /// Show all
     static var showAll: String { tr("show_all") }
+    /// Best Part button
+    static var showBestPart: String { tr("show_best_part") }
+    /// A button on the artwork that skips to the part of the song people replay most
+    static var showBestPartSubtitle: String { tr("show_best_part_subtitle") }
     /// Show stats for nerds
     static var showNerdStats: String { tr("show_nerd_stats") }
     /// Codec, bitrate and sample rate on the player
@@ -1634,6 +1697,10 @@ enum L10n {
     static var songCacheLimit: String { tr("song_cache_limit") }
     /// Keeps downloaded audio on disk for instant seeking and replays
     static var songCacheLimitSubtitle: String { tr("song_cache_limit_subtitle") }
+    /// Unlimited
+    static var songCacheUnlimited: String { tr("song_cache_unlimited") }
+    /// No limit. Cached audio can keep growing until your storage is full.
+    static var songCacheUnlimitedSubtitle: String { tr("song_cache_unlimited_subtitle") }
     /// %1$d song
     static func songCount(_ a1: Int) -> String { String(format: tr("song_count"), locale: LanguageBundle.locale, a1) }
     /// %1$s, %2$s
@@ -1642,6 +1709,20 @@ enum L10n {
     static func songCountWithHoursMinutes(_ a1: String, _ a2: String, _ a3: Int) -> String { String(format: tr("song_count_with_hours_minutes"), locale: LanguageBundle.locale, a1, a2, a3) }
     /// %1$s, %2$d minutes
     static func songCountWithMinutes(_ a1: String, _ a2: Int) -> String { String(format: tr("song_count_with_minutes"), locale: LanguageBundle.locale, a1, a2) }
+    /// Song Info
+    static var songInfo: String { tr("song_info") }
+    /// Album
+    static var songInfoAlbum: String { tr("song_info_album") }
+    /// Comments
+    static var songInfoComments: String { tr("song_info_comments") }
+    /// Some information could not be loaded.
+    static var songInfoError: String { tr("song_info_error") }
+    /// Likes
+    static var songInfoLikes: String { tr("song_info_likes") }
+    /// Release date
+    static var songInfoReleaseDate: String { tr("song_info_release_date") }
+    /// Plays / views
+    static var songInfoViews: String { tr("song_info_views") }
     /// Song will play next
     static var songWillPlayNext: String { tr("song_will_play_next") }
     /// Songs
@@ -1702,6 +1783,8 @@ enum L10n {
     static var spatialAudioSubtitle: String { tr("spatial_audio_subtitle") }
     /// sp_dc token
     static var spdcToken: String { tr("spdc_token") }
+    /// Spotify
+    static var spotify: String { tr("spotify") }
     /// Auto-hide player controls
     static var spotifyCanvasAutoHide: String { tr("spotify_canvas_auto_hide") }
     /// Collapse the half-player after 5 seconds while Spotify Canvas is playing
@@ -1712,6 +1795,48 @@ enum L10n {
     static var spotifyCanvasSetupDescription: String { tr("spotify_canvas_setup_description") }
     /// 1. Sign in at open.spotify.com in a browser.
     static var spotifyCanvasSetupSteps: String { tr("spotify_canvas_setup_steps") }
+    /// Sign in to load your playlists. Playback uses YouTube Music.
+    static var spotifyConnectSubtitle: String { tr("spotify_connect_subtitle") }
+    /// This playlist has no tracks
+    static var spotifyEmptyTracks: String { tr("spotify_empty_tracks") }
+    /// Import
+    static var spotifyImportButton: String { tr("spotify_import_button") }
+    /// Paste a public playlist link. Songs are matched on YouTube Music.
+    static var spotifyImportDescription: String { tr("spotify_import_description") }
+    /// Paste a public playlist link. Songs are matched on YouTube Music and saved on this device.
+    static var spotifyImportDescriptionLocal: String { tr("spotify_import_description_local") }
+    /// Imported '%1$s'
+    static func spotifyImportDone(_ a1: String) -> String { String(format: tr("spotify_import_done"), locale: LanguageBundle.locale, a1) }
+    /// No songs in this playlist
+    static var spotifyImportEmptyPlaylist: String { tr("spotify_import_empty_playlist") }
+    /// Couldn't import the playlist: %1$s
+    static func spotifyImportFailed(_ a1: String) -> String { String(format: tr("spotify_import_failed"), locale: LanguageBundle.locale, a1) }
+    /// Reading the Spotify playlist…
+    static var spotifyImportFetching: String { tr("spotify_import_fetching") }
+    /// open.spotify.com/playlist/…
+    static var spotifyImportHint: String { tr("spotify_import_hint") }
+    /// That isn't a Spotify playlist link.
+    static var spotifyImportInvalid: String { tr("spotify_import_invalid") }
+    /// e.g. Punjabi, Marathi, Korean…
+    static var spotifyImportLanguageHint: String { tr("spotify_import_language_hint") }
+    /// Language preference
+    static var spotifyImportLanguagePreference: String { tr("spotify_import_language_preference") }
+    /// Couldn't create it on YouTube Music, so '%1$s' was saved on this device instead.
+    static func spotifyImportLocalFallback(_ a1: String) -> String { String(format: tr("spotify_import_local_fallback"), locale: LanguageBundle.locale, a1) }
+    /// Matching songs %1$d of %2$d
+    static func spotifyImportMatching(_ a1: Int, _ a2: Int) -> String { String(format: tr("spotify_import_matching"), locale: LanguageBundle.locale, a1, a2) }
+    /// None of those songs were found on YouTube Music.
+    static var spotifyImportNone: String { tr("spotify_import_none") }
+    /// Import Spotify playlist
+    static var spotifyImportTitle: String { tr("spotify_import_title") }
+    /// %1$d songs weren't found on YouTube Music
+    static func spotifyImportUnmatched(_ a1: Int) -> String { String(format: tr("spotify_import_unmatched"), locale: LanguageBundle.locale, a1) }
+    /// Your Spotify playlists
+    static var spotifyLibrarySubtitle: String { tr("spotify_library_subtitle") }
+    /// Sign in with Spotify
+    static var spotifySignIn: String { tr("spotify_sign_in") }
+    /// Use sp_dc token
+    static var spotifyUseSpdcToken: String { tr("spotify_use_spdc_token") }
     /// Standard
     static var standard: String { tr("standard") }
     /// Start radio
@@ -1796,6 +1921,8 @@ enum L10n {
     static var thai: String { tr("thai") }
     /// Theme
     static var theme: String { tr("theme") }
+    /// This iPad
+    static var thisIpad: String { tr("this_ipad") }
     /// This month
     static var thisMonth: String { tr("this_month") }
     /// This phone
@@ -1870,6 +1997,12 @@ enum L10n {
     static var upgradeQuality: String { tr("upgrade_quality") }
     /// Upgrading quality
     static var upgradingQuality: String { tr("upgrading_quality") }
+    static var youtubeNetworkLimited: String { tr("youtube_network_limited") }
+    static var youtubeNetworkRefusing: String { tr("youtube_network_refusing") }
+    static func youtubeNetworkRetry(after seconds: Int) -> String {
+        let time = String(format: "%d:%02d", seconds / 60, seconds % 60)
+        return String(format: tr("youtube_network_retry"), locale: LanguageBundle.locale, time)
+    }
     /// Songs being sent to your WebDAV server
     static var uploadChannelDescription: String { tr("upload_channel_description") }
     /// Uploads

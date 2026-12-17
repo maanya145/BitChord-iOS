@@ -145,6 +145,8 @@ public struct FileAudioSource: AudioRangeDataSource {
 
 /// Why a cached read failed.
 public enum AudioCacheError: Error, Equatable, Sendable, CustomStringConvertible {
+    /// The look ahead found no source copy to fetch. Retrying this byte source cannot find one.
+    case noCopy
     /// The bytes aren't on disk and there is no source to fetch them from (offline, or a track
     /// the cache was asked for by key alone).
     case notCached(AudioCacheKey)
@@ -164,6 +166,7 @@ public enum AudioCacheError: Error, Equatable, Sendable, CustomStringConvertible
 
     public var description: String {
         switch self {
+        case .noCopy: return "the look ahead found no source copy to fetch"
         case .notCached(let key): return "\(key) is not cached and has no source"
         case .contentChanged(let key, let expected, let actual):
             return "\(key?.rawValue ?? "stream") changed length: recorded \(expected), served \(actual)"

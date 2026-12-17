@@ -91,6 +91,70 @@ final class CrossfadePlaybackTests: EngineTestCase {
         XCTAssertFalse(h.engine.isSmartMixInProgress, "a plain crossfade is not advertised as a mix")
     }
 
+    /// The stutter every crossfade had: a queue player that may run on starts rendering its queued
+    /// item seconds ahead, and then each volume step of the fade stops the outgoing track for 313 ms.
+    func testTheOutgoingTrackNeverStopsDuringTheFade() async throws {
+        let first = PlayableItem.file(try ToneFile.write([.tone(frequency: 440, seconds: 9)], to: directory, name: "xfade-steady-1", container: .aac(bitrate: 128_000)))
+        let second = try tone(9, frequency: 550, name: "xfade-steady-2")
+        let h = harness(queue: [first, second])
+        h.engine.crossfadeDuration = 3
+        h.engine.load(first, playWhenReady: true)
+        let deck = h.engine.deck(h.engine.activeDeckID)
+        await waitUntil("preloaded") { deck.queued?.item.id == second.id }
+        await waitUntil("fading", timeout: 12) { h.engine.crossfade.phase == .fading }
+
+        var longestStop: TimeInterval = 0
+        var last = deck.player.currentTime().seconds, moved = Date()
+        while h.engine.crossfade.phase == .fading, !deck.hasEnded {
+            let position = deck.player.currentTime().seconds
+            if position > last {
+                longestStop = max(longestStop, Date().timeIntervalSince(moved) - (position - last))
+                (last, moved) = (position, Date())
+            }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertGreaterThan(last, 8, "the outgoing track was followed through the fade")
+        XCTAssertLessThan(longestStop, 0.2)
+    }
+
+    /// A standby that never gets ready costs the crossfade, not the next track: the copy queued on
+    /// the session deck carries on, though that deck was told to stop at the end.
+    func testTheQueuedCopyCarriesOnWhenTheBlendDoesNotComeOff() async throws {
+        let first = try tone(4, name: "xfade-missed-1")
+        let second = try tone(4, frequency: 550, name: "xfade-missed-2")
+        let h = harness(queue: [first, second])
+        h.engine.crossfadeDuration = 1
+        h.engine.load(first, playWhenReady: true)
+        let deck = h.engine.deck(h.engine.activeDeckID)
+        await waitUntil("preloaded") { deck.queued?.item.id == second.id }
+        let preloaded = try XCTUnwrap(deck.queued)
+        await waitUntil("too late to be told to run on") { deck.position > 2.2 }
+        XCTAssertEqual(h.engine.crossfade.phase, .arming)
+        h.engine.crossfade.onArmFailed(itemID: second.id)
+        await waitUntil("nearly over") { deck.position > 3.4 }
+        XCTAssertEqual(deck.player.actionAtItemEnd, .pause, "this late the engine moves it on, not the player")
+
+        await waitUntil("second current", timeout: 6) { h.engine.currentItem?.id == second.id }
+        XCTAssertEqual(h.delegate.changes.map(\.reason), [.requested, .ended])
+        XCTAssertTrue(deck.current === preloaded)
+        await waitUntil("second playing") { h.engine.isPlaying && deck.position > 0.2 }
+    }
+
+    func testACrossfadeSwitchedOnNearTheEndStillPlaysTheNextTrack() async throws {
+        let first = try tone(4, name: "xfade-late-1")
+        let second = try tone(4, frequency: 550, name: "xfade-late-2")
+        let h = harness(queue: [first, second])
+        h.engine.load(first, playWhenReady: true)
+        let deck = h.engine.deck(h.engine.activeDeckID)
+        await waitUntil("preloaded and playing") { deck.queued?.item.id == second.id && deck.position > 0.3 }
+        h.engine.crossfadeDuration = 1
+
+        await waitUntil("second current", timeout: 8) { h.engine.currentItem?.id == second.id }
+        XCTAssertEqual(h.delegate.changes.map(\.reason), [.requested, .ended], "too late for this one to blend")
+        XCTAssertTrue(deck === h.engine.deck(h.engine.activeDeckID))
+        await waitUntil("second playing") { h.engine.isPlaying && deck.position > 0.2 }
+    }
+
     /// Taking the queued item off a player this near its item's end cuts the outgoing track's sound
     /// just as the incoming one starts. It stays on the player, unused, until the deck retires.
     func testTheHandoffLeavesTheOutgoingPlayersQueueInPlace() async throws {

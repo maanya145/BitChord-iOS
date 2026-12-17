@@ -136,4 +136,26 @@ final class ArtworkPageTintTests: XCTestCase {
         // Alpha interpolates straight: 0.8 white towards opaque grey.
         XCTAssertEqual(middle.onBackgroundVariant.alpha, (from.onBackgroundVariant.alpha + 0.8) / 2, accuracy: 1e-9)
     }
+
+    /// "Happiness Is So Sad" reads as (0, 8, 8), and its song menu was turquoise.
+    func testOnlyABlackCoverLosesTheTintOfItsRoundingStep() {
+        let steps = [0, 8, 16, 24, 40, 88, 168, 248]
+        for red in steps { for green in steps { for blue in steps {
+            let dominant = ThemeColor(red8: red, green8: green, blue8: blue)
+            let seed = ArtworkSeed(dominant: dominant, vibrant: chromatic.vibrant, edge: chromatic.edge, topBandLuminance: 0.1)
+            for (dark, minimum, maximum, background, elevated) in [(true, 0.20, 0.62, 0.13, 0.22), (false, 0.14, 0.50, 0.91, 0.83)] as [(Bool, Float, Float, Float, Float)] {
+                let palette = seed.palette(dark: dark)
+                for (color, lightness) in [(palette.background, background), (palette.elevated, elevated)] {
+                    let isBlack = max(red, green, blue) <= 8
+                    let expected = dominant.withHSL(
+                        saturation: { isBlack ? 0 : adaptedArtworkSaturation($0, minimum: minimum, maximum: maximum) },
+                        lightness: { _ in lightness }
+                    )
+                    XCTAssertEqual(color, expected, "(\(red), \(green), \(blue)) dark \(dark)")
+                }
+                XCTAssertEqual(palette.accent, chromatic.palette(dark: dark).accent)
+                XCTAssertEqual(palette.wash, chromatic.palette(dark: dark).wash)
+            }
+        } } }
+    }
 }

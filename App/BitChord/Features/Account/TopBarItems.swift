@@ -4,14 +4,15 @@ import InnerTube
 import SwiftUI
 
 // The trailing items of MainActivity.kt's FrostedTopBar (the `actions` block, ~lines 3090–3200),
-// placed by RootTabView on every page of every tab: the History clock (Library's own page only),
-// the download-batch ring (only while there is a batch to report on), and the account photo.
+// placed by RootTabView on every page of every tab: the update arrow (Home's own page only, while
+// there is a newer release), the History clock (Library's own page only), the download-batch ring
+// (only while there is a batch to report on), and the account photo.
 //
 // Android shows none of them while Settings or Account & integrations is open, nor on the pages
 // opened from those (they stay "open" underneath); here, that is any page whose tab has Settings or
-// the account page on its stack. The app-update icon is not ported (in-app updates are out of scope,
-// PORTING.md). Sort buttons on album/playlist pages and "Show all" grids sit here too, left of the
-// photo as on Android: from a page's own toolbar they landed right of it and pushed it along.
+// the account page on its stack. Sort buttons on album/playlist pages and "Show all" grids sit here
+// too, left of the photo as on Android: from a page's own toolbar they landed right of it and pushed
+// it along.
 
 /// Where a page sits, which decides the trailing top-bar items.
 struct TopBarPlacement: Equatable {
@@ -30,6 +31,11 @@ struct TopBarPlacement: Equatable {
     /// was played, which reads as that tab's business rather than every tab's.
     var showsHistory: Bool {
         showsItems && tab == .library && route == nil
+    }
+
+    /// A newer release is offered on Home at rest, where it can't be taken for a page's own action.
+    var showsUpdate: Bool {
+        showsItems && tab == .home && route == nil
     }
 
     enum SortButton: Equatable {
@@ -65,7 +71,17 @@ private struct AppTopBarItems: ViewModifier {
     @Environment(AppRouter.self) private var router
 
     func body(content: Content) -> some View {
+        let update = placement.showsUpdate ? AppUpdateNotice.shared.available : nil
         content.toolbar {
+            if let update {
+                ToolbarItem(placement: .topBarTrailing) {
+                    TopBarUpdateButton(version: update.version)
+                }
+                // Its own glass, rather than one capsule with the photo.
+                if #available(iOS 26, *) {
+                    ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                }
+            }
             if placement.showsItems {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if placement.showsHistory {
@@ -87,6 +103,25 @@ private struct AppTopBarItems: ViewModifier {
                 }
             }
         }
+    }
+}
+
+// MARK: - Update
+
+/// Reopens the update sheet (Android `UpdateAvailableAction`).
+private struct TopBarUpdateButton: View {
+    let version: String
+    @Environment(AppRouter.self) private var router
+
+    var body: some View {
+        Button {
+            AppUpdateNotice.shared.present(in: router)
+        } label: {
+            Label(L10n.updateAvailable(version), systemImage: AppSymbol.update)
+                .labelStyle(.iconOnly)
+                .foregroundStyle(Color.accentColor)
+        }
+        .accessibilityIdentifier("topBar.update")
     }
 }
 

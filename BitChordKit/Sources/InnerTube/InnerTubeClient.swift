@@ -32,8 +32,12 @@ public actor InnerTubeClient {
     /// the one that matters is the one ``webRemixVersion`` reports.
     static let fallbackClientVersion = "1.20250101.01.00"
     static let webRemixClientId = "67"
+    /// Plain youtube.com WEB client, for ``webNext(videoId:)`` only (Android: `WEB_CLIENT_VERSION`).
+    static let webClientVersion = "2.20260708.00.00"
+    static let webClientId = "1"
     static let log = "InnerTube"
 
+    let networkBlock: YouTubeNetworkBlock
     let session: URLSession
     private let languageProvider: @Sendable () -> String
     private let clock: @Sendable () -> Date
@@ -77,8 +81,10 @@ public actor InnerTubeClient {
         session: URLSession = BitChordHTTP.session,
         language: @escaping @Sendable () -> String = { InnerTubeLocale.currentLanguage() },
         clock: @escaping @Sendable () -> Date = { Date() },
-        retryBaseDelay: Duration = .milliseconds(500)
+        retryBaseDelay: Duration = .milliseconds(500),
+        networkBlock: YouTubeNetworkBlock = .shared
     ) {
+        self.networkBlock = networkBlock
         self.session = session
         self.languageProvider = language
         self.clock = clock
@@ -427,6 +433,7 @@ public actor InnerTubeClient {
 
     /// Sends a request, failing on any non-2xx status (Ktor's `expectSuccess`).
     func send(_ request: URLRequest, label: String) async throws -> (Data, HTTPURLResponse) {
+        if request.url?.path.hasSuffix("/next") == true { try await networkBlock.waitForRecovery() }
         var request = request
         if request.timeoutInterval > BitChordHTTP.requestTimeout { request.timeoutInterval = BitChordHTTP.requestTimeout }
         let (data, response) = try await session.data(for: request)
@@ -434,6 +441,9 @@ public actor InnerTubeClient {
             throw InnerTubeError.invalidResponse("\(label): not an HTTP response")
         }
         guard (200..<300).contains(http.statusCode) else {
+            if YouTubeNetworkBlock.isBlock(status: http.statusCode, url: http.url, body: data) {
+                throw await networkBlock.recordAncillaryBlock()
+            }
             throw InnerTubeError.httpStatus(http.statusCode, endpoint: label)
         }
         return (data, http)
@@ -474,6 +484,7 @@ public actor InnerTubeClient {
         query: [URLQueryItem] = [],
         body extras: InnerTubeJSONObject = InnerTubeJSONObject()
     ) async throws -> InnerTubeJSON {
+        if endpoint == "next" { try await networkBlock.waitForRecovery() }
         if cookie != nil { await ensureSessionScope() }
         let session = scope
         let clientVersion = webRemixVersion

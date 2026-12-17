@@ -1,6 +1,5 @@
 import BitChordCore
 import Foundation
-import Integrations
 import Replay
 
 // Ports what Android's ListeningRecorder (`enriched`) and ArtistFacts' worker do around the
@@ -15,7 +14,7 @@ import Replay
 @MainActor
 final class ReplayEnrichment {
     /// The gap between artist lookups (Android's `REQUEST_SPACING_MS`), so a backfill after an
-    /// update doesn't hammer YouTube Music or Last.fm.
+    /// update doesn't hammer YouTube Music or MusicBrainz.
     static let requestSpacing: Duration = .milliseconds(1_500)
     private static let youTubeIdLength = 11
 
@@ -31,7 +30,8 @@ final class ReplayEnrichment {
     private var draining = false
 
     /// - `searchArtist`: the top hit of a YouTube Music artist search for the name.
-    /// - `topTags`: Last.fm's top tags for the name, highest first.
+    /// - `genres`: the artist's raw tag names from a MusicBrainz search, most voted first, or nil
+    ///   when the request failed.
     init(
         stats: ReplayListeningStats,
         facts: ReplayArtistFacts,
@@ -39,7 +39,7 @@ final class ReplayEnrichment {
         retryGap: Duration = .seconds(60),
         trackLinks: @escaping @Sendable (String) async throws -> Song,
         searchArtist: @escaping @Sendable (String) async -> ReplayArtistCard?,
-        topTags: @escaping @Sendable (String) async -> [String]
+        genres: @escaping @Sendable (String) async -> [String]?
     ) {
         self.stats = stats
         self.facts = facts
@@ -51,7 +51,7 @@ final class ReplayEnrichment {
         }
         facts.tagProvider = { name in
             try? await Task.sleep(for: spacing)
-            return await topTags(name)
+            return await genres(name)
         }
     }
 
@@ -102,33 +102,71 @@ final class ReplayEnrichment {
     }
 }
 
-/// Last.fm's `artist.getTopTags`, which is where Replay's genres come from.
-enum LastFMArtistTags {
-    static func url(artist: String, apiKey: String) -> URL? {
-        var components = URLComponents(string: LastFMConfiguration.defaultEndpoint)
-        components?.queryItems = [
-            URLQueryItem(name: "method", value: "artist.gettoptags"),
-            URLQueryItem(name: "artist", value: artist),
-            URLQueryItem(name: "api_key", value: apiKey),
-            URLQueryItem(name: "autocorrect", value: "1"),
-            URLQueryItem(name: "format", value: "json"),
-        ]
+/// A MusicBrainz artist search, which is where Replay's genres come from. MusicBrainz needs no
+/// key; it asks for an honest User-Agent and at most one request a second, which the drain's
+/// spacing already keeps well under. Only the artist's name is sent.
+enum MusicBrainzArtistGenres {
+    /// A search for exactly this name: a quoted phrase in the `artist` field, with the two
+    /// characters that would end the phrase early escaped.
+    static func query(for name: String) -> String {
+        let escaped = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        return "artist:\"" + escaped + "\""
+    }
+
+    static func url(for name: String) -> URL? {
+        // The phrase is encoded by hand rather than left to `URLComponents`, which would let a
+        // name's quotes and ampersands travel unencoded.
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        guard let encoded = query(for: name).addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
+        var components = URLComponents(string: "https://musicbrainz.org/ws/2/artist/")
+        components?.percentEncodedQuery = "fmt=json&limit=5&query=" + encoded
         return components?.url
     }
 
-    /// The tag names in an answer, highest first; none for anything unreadable.
-    static func names(in data: Data) -> [String] {
+    /// The matched artist's tag names, most voted first. A search always returns somebody, and
+    /// only a result whose name, sort-name or an alias *is* the artist counts — one artist's tags
+    /// filed under another's name is a wrong chart rather than an empty one. Among several
+    /// artists sharing the name the first is taken, since MusicBrainz ranks the one people mean
+    /// first.
+    static func tagNames(in data: Data, artist: String) -> [String] {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let tags = (json["toptags"] as? [String: Any])?["tag"] as? [[String: Any]]
+              let artists = json["artists"] as? [[String: Any]]
         else { return [] }
-        return tags.compactMap { $0["name"] as? String }
+        let wanted = key(artist)
+        let match = artists.first { row in
+            let names = ([row["name"] as? String, row["sort-name"] as? String] as [String?]).compactMap { $0 }
+                + ((row["aliases"] as? [[String: Any]])?.compactMap { $0["name"] as? String } ?? [])
+            return names.contains { key($0) == wanted }
+        }
+        guard let match else { return [] }
+        let tags = (match["tags"] as? [[String: Any]]) ?? []
+        return tags.map { (name: $0["name"] as? String ?? "", votes: $0["count"] as? Int ?? 0) }
+            .sorted { $0.votes > $1.votes }
+            .map(\.name)
     }
 
-    static func fetch(artist: String, apiKey: String, session: URLSession) async -> [String] {
-        guard !apiKey.isEmpty, let url = LastFMArtistTags.url(artist: artist, apiKey: apiKey),
-              let (data, response) = try? await session.data(from: url),
+    /// The artist's tag names, or nil when the request failed (no network, a 503 shedding load,
+    /// any non-200) — a failure, not an answer.
+    static func fetch(artist: String, version: String? = nil, session: URLSession) async -> [String]? {
+        guard let url = url(for: artist) else { return nil }
+        var request = URLRequest(url: url)
+        request.setValue(userAgent(version: version), forHTTPHeaderField: "User-Agent")
+        guard let (data, response) = try? await session.data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200
-        else { return [] }
-        return names(in: data)
+        else { return nil }
+        return tagNames(in: data, artist: artist)
+    }
+
+    /// MusicBrainz asks for an application name, a version and a way to reach its author.
+    private static func userAgent(version: String?) -> String {
+        BitChordHTTP.UserAgent.versioned(version) + " ( https://github.com/kushagrasinghx/BitChord )"
+    }
+
+    /// The normalisation the Replay already uses for artist keys: a MusicBrainz match must be the
+    /// same artist, not the same capitalisation.
+    private static func key(_ name: String) -> String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 }

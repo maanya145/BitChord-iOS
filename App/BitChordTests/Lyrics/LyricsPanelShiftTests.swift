@@ -143,8 +143,7 @@ final class LyricsPanelShiftTests: XCTestCase {
 
     /// The page must not "breathe". The scroll anchor used to be a fraction of the viewport
     /// applied to the row as well, so a tall row came to rest higher than a short one (about 6 pt
-    /// between three lines and one). The followed line rests 30 pt from the panel's top whatever
-    /// its height, as on Android.
+    /// between three lines and one). The followed line rests at the same height whatever its own.
     func testTheFollowedLineRestsAtTheSameHeightWhateverItsHeight() {
         let clock = LyricFrameClock()
         clock.reset(positionMs: 500, isPlaying: false)
@@ -162,11 +161,11 @@ final class LyricsPanelShiftTests: XCTestCase {
             while rested < 3, Date() < deadline {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.05))
                 host.view.layoutIfNeeded()
-                if let top = host.lyricsVoice(line.text)?.drawnTopInWindow, abs(top - 120 - 30) <= 0.5 { rested += 1 } else { rested = 0 }
+                if let top = host.lyricsVoice(line.text)?.drawnTopInWindow, abs(top - 120 - host.lyricsRestTop) <= 0.5 { rested += 1 } else { rested = 0 }
             }
             guard let voice = host.lyricsVoice(line.text) else { return XCTFail("\(line.text) is not on screen") }
             heights.insert(Int(voice.bounds.height.rounded()))
-            XCTAssertEqual(voice.drawnTopInWindow - 120, 30, accuracy: 0.5, "\(line.text)")
+            XCTAssertEqual(voice.drawnTopInWindow - 120, host.lyricsRestTop, accuracy: 0.5, "\(line.text)")
         }
         XCTAssertGreaterThan(heights.count, 1, "the song covers rows of different heights (\(heights))")
     }

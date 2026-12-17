@@ -25,7 +25,9 @@ public enum SourceFormats {
     /// Three passes, cheapest first: the link as given when it names a `.json` document; then
     /// `{base}/manifest.json`; then `{base}/search`, which makes a manifest optional.
     public static func identify(_ rawUrl: String, session: URLSession, atmosWanted: @escaping @Sendable () async -> Bool = { false }) async throws -> DetectedSourceFormat {
-        let url = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines).trimmingTrailing("/")
+        // A query is an addon's token, so only the path loses a trailing slash on the way in.
+        let typed = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        let url = typed.contains("?") ? typed : typed.trimmingTrailing("/")
         guard let parsed = URL(string: url), let scheme = parsed.scheme?.lowercased(),
               scheme == "http" || scheme == "https", parsed.host()?.isEmpty == false else {
             return .unsupported(reason: "That is not a web address BitChord can open")
@@ -33,7 +35,8 @@ public enum SourceFormats {
 
         let base = AddonClient.normalizeBase(url)
         let isDocument = url.before("?").lowercased().hasSuffix(".json")
-        let attempts = isDocument ? [url, base + "/manifest.json"] : [url + "/manifest.json", url]
+        let manifest = AddonClient.manifestURL(base).absoluteString
+        let attempts = isDocument ? [url, manifest] : [manifest, url]
 
         var lastFailure: Error?
         var firstUnsupported: DetectedSourceFormat?

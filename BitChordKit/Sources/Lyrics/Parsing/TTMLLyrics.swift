@@ -25,9 +25,20 @@ public enum TTMLLyrics {
     /// the tail of the line was skipped.
     private static let backgroundRole = "x-bg"
 
+    /// The lines in `ttml` as a source's answer, nil for a document with none. lrc.red marks a
+    /// document whose timing a model made with `lrc:byModel="true"` on its root.
+    static func answer(_ ttml: String, isrc: String? = nil) -> LyricsProviderAnswer? {
+        guard let document = LyricsXMLNode.parse(ttml), let lines = parse(document).nonEmpty else { return nil }
+        let machineTimed = document.elements(named: "tt").first.map { qualified($0, "lrc:byModel") == "true" } ?? false
+        return LyricsProviderAnswer(lines: lines, isrc: isrc, machineTimed: machineTimed)
+    }
+
     /// The lines in `ttml`; empty for anything that does not parse.
     public static func parse(_ ttml: String) -> [LyricLine] {
-        guard let document = LyricsXMLNode.parse(ttml) else { return [] }
+        LyricsXMLNode.parse(ttml).map(parse) ?? []
+    }
+
+    private static func parse(_ document: LyricsXMLNode) -> [LyricLine] {
 
         // The line and the voice that sang it, kept together: which side of the panel a line
         // belongs on can only be worked out once they all are.

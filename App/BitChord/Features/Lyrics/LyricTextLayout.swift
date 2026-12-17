@@ -41,6 +41,27 @@ struct LyricTypeface: Hashable {
     var font: UIFont { UIFont.systemFont(ofSize: size, weight: weight) }
 }
 
+/// Which side of its row a lyric voice's words sit at.
+enum LyricSide: Equatable {
+    /// The side its own words start from: a Hebrew or Arabic line sits on the right even in an
+    /// English app, an English one on the left in a Hebrew app.
+    case ownDirection
+    /// The side `line`'s words start from: a translation or romanization stays beneath the line it
+    /// belongs to, whichever way its own words run.
+    case beneath(_ line: String)
+    /// A duet singer's lane, whichever way the words run: the layout's end or its start.
+    case lane(end: Bool)
+
+    /// Whether `text` sits at the right of its row, in a layout running right to left or not.
+    func isRight(_ text: String, rightToLeftLayout: Bool) -> Bool {
+        switch self {
+        case .ownDirection: LyricTextLayout.isRightToLeft(text)
+        case .beneath(let line): LyricTextLayout.isRightToLeft(line)
+        case .lane(let end): end != rightToLeftLayout
+        }
+    }
+}
+
 /// A lyric line laid out at one width.
 final class LyricTextLayout {
     /// One visual row the line wrapped to.
@@ -61,7 +82,7 @@ final class LyricTextLayout {
 
     let text: String
     let typeface: LyricTypeface
-    let alignEnd: Bool
+    let side: LyricSide
     let rightToLeftLayout: Bool
     /// At most this many rows, the last one ending in "…" (0: no limit).
     let maxLines: Int
@@ -76,11 +97,11 @@ final class LyricTextLayout {
     let layoutManager: NSLayoutManager
     let container: NSTextContainer
 
-    init(text: String, typeface: LyricTypeface, width: CGFloat, alignEnd: Bool = false, rightToLeftLayout: Bool = false, maxLines: Int = 0) {
+    init(text: String, typeface: LyricTypeface, width: CGFloat, side: LyricSide = .ownDirection, rightToLeftLayout: Bool = false, maxLines: Int = 0) {
         self.text = text
         self.maxLines = maxLines
         self.typeface = typeface
-        self.alignEnd = alignEnd
+        self.side = side
         self.rightToLeftLayout = rightToLeftLayout
         length = (text as NSString).length
         rightToLeftText = Self.isRightToLeft(text)
@@ -90,9 +111,7 @@ final class LyricTextLayout {
         paragraph.maximumLineHeight = typeface.lineHeight
         // A capped line ends on an ellipsis (Compose's TextOverflow.Ellipsis).
         paragraph.lineBreakMode = maxLines > 0 ? .byTruncatingTail : .byWordWrapping
-        // Android's TextAlign.Start / End follow the *layout* direction, not the words'.
-        let startIsLeft = !rightToLeftLayout
-        paragraph.alignment = (alignEnd != startIsLeft) ? .left : .right
+        paragraph.alignment = side.isRight(text, rightToLeftLayout: rightToLeftLayout) ? .right : .left
         paragraph.baseWritingDirection = rightToLeftText ? .rightToLeft : .leftToRight
         let font = typeface.font
         // Centre the glyphs in the fixed line height, the way Compose does.
@@ -187,13 +206,47 @@ final class LyricTextLayout {
     }
 
     /// Where the sweep's edge is on `row` for a fractional character count (Android's
-    /// `horizontalAt`): between two character positions, so it glides instead of stepping.
-    func sweepEdge(revealed: Float, row index: Int) -> CGFloat {
+    /// `horizontalAt`). Inside one of `spans` (a timed word) that sits whole on the row, the count
+    /// is read as a share of the word and laid across its width, so the edge crosses a word at one
+    /// pace; letter by letter it crossed a "w" in the time of an "i", a wobble a held note made
+    /// plain. A word broken over a wrap, or the space between two, goes letter by letter: between
+    /// two character positions, so it glides instead of stepping.
+    func sweepEdge(revealed: Float, row index: Int, spans: [Range<Int>] = []) -> CGFloat {
         let row = rows[index]
+        if let word = spans.first(where: { Float($0.lowerBound) <= revealed && revealed < Float($0.upperBound) }),
+           word.lowerBound >= row.characters.lowerBound, word.upperBound <= row.characters.upperBound {
+            let from = x(ofBoundary: word.lowerBound, row: index)
+            let to = x(ofBoundary: word.upperBound, row: index)
+            return from + (to - from) * CGFloat(revealed - Float(word.lowerBound)) / CGFloat(word.count)
+        }
         let whole = min(max(Int(revealed), row.characters.lowerBound), row.characters.upperBound)
         let here = x(ofBoundary: whole, row: index)
         let next = x(ofBoundary: min(whole + 1, row.characters.upperBound), row: index)
         return here + (next - here) * CGFloat(revealed - Float(whole))
+    }
+
+    /// The sweep's soft edge on `row` (Android's `sweepTo`): the lit copy fades out over `width`
+    /// points, the share `ahead` (0...1) of it past `edge` and the rest behind it, so at half the
+    /// middle of the fade sits on the singing instead of showing it early. Fully lit up to `start`, gone at
+    /// `start + width`. The width is `feather`, grown in over the first `feather` points of the row
+    /// rather than opened at full width, or the first letter of every row would pop in half lit the
+    /// frame the sweep reached it. The part behind the edge shrinks to nothing over the row's last
+    /// stretch, so the row is whole as its last letter is reached instead of running out of time
+    /// with a faded tail still on it. `lead` is where the lit copy is cut: never past the row's
+    /// end, so a row cut for an ellipsis is lit whole while the hidden words are sung. All measured
+    /// along the reading direction.
+    func featheredEdge(edge: CGFloat, row index: Int, feather: CGFloat, ahead: CGFloat) -> (start: CGFloat, lead: CGFloat, width: CGFloat) {
+        let row = rows[index]
+        if rightToLeftText {
+            let width = min(feather, max(row.right - edge, 0))
+            let back = max(min((1 - ahead) * width, edge - row.left), 0)
+            let start = edge + back
+            return (start, max(start - width, row.left), width)
+        }
+        let width = min(feather, max(edge - row.left, 0))
+        let back = max(min((1 - ahead) * width, row.right - edge), 0)
+        let start = edge - back
+        return (start, min(start + width, row.right), width)
     }
 
     /// The glyphs that draw `characters`.
@@ -213,8 +266,16 @@ final class LyricTextLayout {
         return layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
     }
 
-    private static func isRightToLeft(_ text: String) -> Bool {
-        guard let language = NLLanguageRecognizer.dominantLanguage(for: text) else { return false }
-        return Locale.Language(identifier: language.rawValue).characterDirection == .rightToLeft
+    /// Each line's direction, worked out once. Recognising the language costs about half a
+    /// millisecond on a Mac and more on an iPad, and every row on the page asks again each time the
+    /// playing line changes: asked fresh, the page stalled for frames as every line change began.
+    private static let directions = NSCache<NSString, NSNumber>()
+
+    fileprivate static func isRightToLeft(_ text: String) -> Bool {
+        if let known = directions.object(forKey: text as NSString) { return known.boolValue }
+        let rightToLeft = NLLanguageRecognizer.dominantLanguage(for: text)
+            .map { Locale.Language(identifier: $0.rawValue).characterDirection == .rightToLeft } ?? false
+        directions.setObject(NSNumber(value: rightToLeft), forKey: text as NSString)
+        return rightToLeft
     }
 }

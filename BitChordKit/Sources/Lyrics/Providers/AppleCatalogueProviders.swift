@@ -42,6 +42,174 @@ public struct BetterLyricsProvider: LyricsProvider {
     }
 }
 
+// MARK: - lrc.red
+
+/// lrc.red's documents, downloaded once for every source that wants one. BiniLyrics' search
+/// answers with the very URL lrc.red asks for when handed the recording that search found, so
+/// a lookup would otherwise fetch each document twice. A download runs in a task of its own:
+/// the source that loses the race is cancelled, and that must not take the other's copy with it.
+/// The cancelled source itself stops waiting at once, since the lookup waits for it to finish,
+/// and a download nobody is waiting for any more is called off.
+actor LyricsDocuments {
+    private struct Download {
+        let id: UUID
+        let task: Task<String?, Never>
+        var waiters = 0
+        var done = false
+    }
+
+    /// Enough for the documents of the lookups a quick skip through a few songs starts.
+    private static let kept = 4
+    private let http: LyricsHTTP
+    private var downloads: [URL: Download] = [:]
+    private var order: [URL] = []
+
+    init(session: URLSession) {
+        http = LyricsHTTP(session: session)
+    }
+
+    func get(_ url: URL) async -> String? {
+        if Task.isCancelled { return nil }
+        let id = downloads[url]?.id ?? start(url)
+        guard let task = downloads[url]?.task else { return nil }
+        downloads[url]?.waiters += 1
+        let body = await Self.value(of: task)
+        guard downloads[url]?.id == id else { return body }
+        downloads[url]?.waiters -= 1
+        if Task.isCancelled, let left = downloads[url], left.waiters == 0, !left.done {
+            task.cancel()
+            forget(url, id: id)
+        }
+        return body
+    }
+
+    private func start(_ url: URL) -> UUID {
+        let http = http
+        let id = UUID()
+        let task = Task {
+            let body = await http.get(url)
+            self.finished(url, id: id, kept: body != nil)
+            return body
+        }
+        downloads[url] = Download(id: id, task: task)
+        order.append(url)
+        // Only a finished document is let go: one still downloading has waiters that may yet
+        // call it off.
+        if order.count > Self.kept, let oldest = order.firstIndex(where: { downloads[$0]?.done == true }) {
+            downloads[order.remove(at: oldest)] = nil
+        }
+        return id
+    }
+
+    /// A failure is not kept: the next lookup asks again.
+    private func finished(_ url: URL, id: UUID, kept: Bool) {
+        guard downloads[url]?.id == id else { return }
+        if kept { downloads[url]?.done = true } else { forget(url, id: id) }
+    }
+
+    private func forget(_ url: URL, id: UUID) {
+        guard downloads[url]?.id == id else { return }
+        downloads[url] = nil
+        order.removeAll { $0 == url }
+    }
+
+    /// `download`'s body, or nil as soon as the waiting task is cancelled, leaving the download
+    /// running for anyone else waiting on it.
+    private static func value(of download: Task<String?, Never>) async -> String? {
+        let waiting = OSAllocatedUnfairLock<CheckedContinuation<String?, Never>?>(initialState: nil)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                waiting.withLock { $0 = continuation }
+                if Task.isCancelled { waiting.withLock { waiter in defer { waiter = nil }; return waiter }?.resume(returning: nil); return }
+                Task {
+                    let body = await download.value
+                    waiting.withLock { waiter in defer { waiter = nil }; return waiter }?.resume(returning: body)
+                }
+            }
+        } onCancel: {
+            waiting.withLock { waiter in defer { waiter = nil }; return waiter }?.resume(returning: nil)
+        }
+    }
+}
+
+/// Apple Music TTML, per syllable, filed by ISRC. Every document lives at
+/// `https://lrc.red/s/{ISRC}.ttml`, so a track whose recording is already known costs one request
+/// and cannot come back as the wrong edit. That is the usual case: BiniLyrics answers its searches
+/// out of this same catalogue, and `LyricsRepository` hands the ISRC it settles on to every source.
+///
+/// Without one, lrc.red's own free-text search is asked with the title and artist, and its hits go
+/// through the same matcher as BiniLyrics' rather than being taken in the order it ranks them.
+/// Line-synced entries are TTML too, so one parser reads both.
+public struct LrcRedProvider: LyricsProvider {
+    private static let base = "https://lrc.red/"
+    /// `CC-XXX-YY-NNNNN`, dashes dropped (a file's tag may keep them), and nothing else goes into a path.
+    private static let isrcPattern = LyricsRegex("[A-Z]{2}[A-Z0-9]{3}[0-9]{7}")
+
+    /// One search hit.
+    struct Hit: Hashable, Sendable {
+        var isrc: String?
+        var title: String?
+        var artist: String?
+        /// Seconds, fractional.
+        var duration: Double?
+    }
+
+    private let http: LyricsHTTP
+    private let documents: LyricsDocuments
+
+    public init(session: URLSession = BitChordHTTP.session) {
+        self.init(session: session, documents: LyricsDocuments(session: session))
+    }
+
+    init(session: URLSession, documents: LyricsDocuments) {
+        http = LyricsHTTP(session: session)
+        self.documents = documents
+    }
+
+    public func lyrics(for request: LyricsProviderRequest) async throws -> LyricsProviderAnswer? {
+        let known = request.isrc.flatMap(Self.documentURL)
+        if let known, let found = await document(known) { return found }
+        if Task.isCancelled { return nil }
+        // A known recording lrc.red doesn't have, such as a local file tagged with a release it
+        // never indexed, still gets a search: the same song is often filed under a sibling
+        // release's code.
+        guard let hit = await search(request),
+              let found = hit.isrc.flatMap(Self.documentURL), found != known
+        else { return nil }
+        return await document(found)
+    }
+
+    static func documentURL(_ isrc: String) -> URL? {
+        let code = isrc.kTrimmed.uppercased().replacingOccurrences(of: "-", with: "")
+        return isrcPattern.matches(code) ? URL(string: base + "s/" + code + ".ttml") : nil
+    }
+
+    private func document(_ url: URL) async -> LyricsProviderAnswer? {
+        guard let ttml = await documents.get(url) else { return nil }
+        return TTMLLyrics.answer(ttml)
+    }
+
+    private func search(_ request: LyricsProviderRequest) async -> Hit? {
+        let query = (request.title + " " + request.artist).kTrimmed
+        guard let body = await http.get(LyricsURL.make(Self.base + "search.json", [("q", query)])) else { return nil }
+        let hits = Self.hits(body).filter { $0.isrc.flatMap(Self.documentURL) != nil }
+        return HitName.best(hits, title: request.title, artist: request.artist, durationMs: request.durationMs,
+                            name: \.title, credited: \.artist, seconds: \.duration)
+    }
+
+    static func hits(_ body: String) -> [Hit] {
+        guard let hits = LyricsJSON.parse(body)?.object?["hits"]?.array else { return [] }
+        return hits.compactMap(\.object).map { hit in
+            Hit(
+                isrc: hit["isrc"]?.content,
+                title: hit["title"]?.content,
+                artist: hit["artist"]?.content,
+                duration: hit["duration"]?.double
+            )
+        }
+    }
+}
+
 // MARK: - BiniLyrics
 
 /// Apple Music TTML again, from a third host — and the only one here that will answer to a
@@ -76,36 +244,53 @@ public final class BiniLyricsProvider: LyricsProvider, LyricsRecordingIdentifier
     }
 
     private let http: LyricsHTTP
-    /// The last hits `identify` found, so the lyrics fetch that follows it in the same
-    /// lookup does not search twice (Android handed the hit through the repository).
-    private let recentHits = OSAllocatedUnfairLock(initialState: [LyricsProviderRequest: Hit]())
+    /// What the last searches `identify` made found, a miss included (nil), so the lyrics
+    /// fetch that follows it in the same lookup does not search twice (Android handed the hit
+    /// through the repository).
+    private let recentHits = OSAllocatedUnfairLock(initialState: [LyricsProviderRequest: Hit?]())
+    private let documents: LyricsDocuments
 
-    public init(session: URLSession = BitChordHTTP.session) {
+    public convenience init(session: URLSession = BitChordHTTP.session) {
+        self.init(session: session, documents: LyricsDocuments(session: session))
+    }
+
+    init(session: URLSession, documents: LyricsDocuments) {
         http = LyricsHTTP(session: session)
+        self.documents = documents
     }
 
     /// Which recording this is, without fetching its words. The search is a couple of
     /// hundred bytes, and it is the only request any source makes whose answer is useful to
     /// the *other* sources.
     public func identify(_ request: LyricsProviderRequest) async throws -> String? {
-        guard let hit = await search(request) else { return nil }
+        let hit = await search(request)
+        // Cut off by the deadline is not an answer.
+        if Task.isCancelled { return nil }
         recentHits.withLock { hits in
             if hits.count > 16 { hits.removeAll() }
-            hits[request.withoutISRC] = hit
+            hits.updateValue(hit, forKey: request.withoutISRC)
         }
-        return hit.isrc.flatMap { $0.kIsBlank ? nil : $0 }
+        return hit?.isrc.flatMap { $0.kIsBlank ? nil : $0 }
     }
 
     public func lyrics(for request: LyricsProviderRequest) async throws -> LyricsProviderAnswer? {
-        let remembered = recentHits.withLock { $0[request.withoutISRC] }
-        if let remembered, let found = await lyrics(for: remembered) { return found }
+        switch recentHits.withLock({ $0[request.withoutISRC] }) {
+        case let remembered??:
+            if let found = await lyrics(for: remembered) { return found }
+        case .some(.none) where request.isrc?.kIsBlank ?? true:
+            // `identify` made this same search by name and nothing matched.
+            return nil
+        default:
+            break
+        }
         guard let hit = await search(request) else { return nil }
         return await lyrics(for: hit)
     }
 
     func search(_ request: LyricsProviderRequest) async -> Hit? {
         var query = [(String, String)]()
-        if let isrc = request.isrc, !isrc.kIsBlank {
+        let byRecording = request.isrc.map { !$0.kIsBlank } ?? false
+        if byRecording, let isrc = request.isrc {
             // Nothing else is worth sending: the recording is named, and a title alongside
             // it could only ever disagree with it.
             query.append(("isrc", isrc))
@@ -117,29 +302,118 @@ public final class BiniLyricsProvider: LyricsProvider, LyricsRecordingIdentifier
         }
         // A miss is a 404 here rather than an empty result set, which `get` turns into nil.
         guard let body = await http.get(LyricsURL.make(Self.base, query)) else { return nil }
-        return Self.firstHit(body)
+        let hits = Self.hits(body)
+        if byRecording { return hits.first }
+        return HitName.best(hits, title: request.title, artist: request.artist, durationMs: request.durationMs,
+                            name: \.trackName, credited: \.artistName, seconds: { $0.duration.map { Double($0) } })
     }
 
     /// The document a search already found, fetched and parsed.
     private func lyrics(for hit: Hit) async -> LyricsProviderAnswer? {
-        guard let document = hit.lyricsURL, !document.kIsBlank,
-              let ttml = await http.get(URL(string: document)),
-              let lines = TTMLLyrics.parse(ttml).nonEmpty
+        guard let document = hit.lyricsURL.flatMap({ $0.kIsBlank ? nil : URL(string: $0) }),
+              let ttml = await documents.get(document)
         else { return nil }
-        return LyricsProviderAnswer(lines: lines, isrc: hit.isrc.flatMap { $0.kIsBlank ? nil : $0 })
+        return TTMLLyrics.answer(ttml, isrc: hit.isrc.flatMap { $0.kIsBlank ? nil : $0 })
     }
 
-    static func firstHit(_ body: String) -> Hit? {
-        guard let root = LyricsJSON.parse(body)?.object, let first = root["results"]?.array?.first?.object else { return nil }
-        return Hit(
-            trackName: first["track_name"]?.content,
-            artistName: first["artist_name"]?.content,
-            albumName: first["album_name"]?.content,
-            duration: first["duration"]?.long,
-            isrc: first["isrc"]?.content,
-            timingType: first["timing_type"]?.content,
-            lyricsURL: first["lyricsUrl"]?.content
-        )
+    static func hits(_ body: String) -> [Hit] {
+        guard let results = LyricsJSON.parse(body)?.object?["results"]?.array else { return [] }
+        return results.compactMap(\.object).map { hit in
+            Hit(
+                trackName: hit["track_name"]?.content,
+                artistName: hit["artist_name"]?.content,
+                albumName: hit["album_name"]?.content,
+                duration: hit["duration"]?.long,
+                isrc: hit["isrc"]?.content,
+                timingType: hit["timing_type"]?.content,
+                lyricsURL: hit["lyricsUrl"]?.content
+            )
+        }
+    }
+}
+
+/// How a name search's hit, on BiniLyrics or lrc.red, is held up against the playing track.
+private enum HitName {
+    static let bracketed = LyricsRegex(#"[(\[][^)\]]*[)\]]"#)
+    static let artistSeparators = LyricsRegex(
+        javaSpace + "*(?:,|&|;|/|" + javaSpace + "+and" + javaSpace + "+|" + javaSpace + "+x" + javaSpace + "+|"
+            + javaSpace + "+with" + javaSpace + "+|" + javaSpace + #"+feat\.?"# + javaSpace + "+|"
+            + javaSpace + #"+ft\.?"# + javaSpace + "+)" + javaSpace + "*",
+        caseInsensitive: true
+    )
+
+    /// Bracket words that make it a different recording, not a different label.
+    static let versionWords: Set<String> = [
+        "live", "remix", "remixed", "mix", "acoustic", "unplugged", "instrumental",
+        "karaoke", "cappella", "acapella", "demo", "edit", "version", "cover",
+        "sped", "slowed", "reverb", "nightcore", "lofi", "orchestral", "extended",
+    ]
+
+    /// "Song (Live) - 2011 Remaster" is "song".
+    static func core(_ title: String) -> String {
+        normalized(bracketed.replacing(in: title, with: " ").kSubstringBefore(" - ")).kIfBlank(normalized(title))
+    }
+
+    /// The version words in the parts `core` throws away.
+    static func version(_ title: String) -> Set<String> {
+        let extras = bracketed.allMatches(in: title).map(\.value).joined(separator: " ") + " " + title.kSubstringAfter(" - ", missing: "")
+        return Set(normalized(extras).split(separator: " ").map(String.init).filter { versionWords.contains($0) })
+    }
+
+    static func artists(_ artist: String) -> Set<String> {
+        Set(artistSeparators.split(artist).map(normalized).filter { !$0.isEmpty })
+    }
+
+    /// The hit that is this recording, or nil if none of them is sure to be. A name search ranks
+    /// freely and can put a DJ-mix medley, a remix or an a cappella mix first, and an ISRC taken
+    /// from BiniLyrics' hit is handed to every other source, so the wrong hit costs more than one
+    /// source's own answer.
+    ///
+    /// Every test is a requirement rather than a score, since a miss lets the other sources
+    /// try by name and the wrong words in time with the right song help nobody:
+    ///  - the title outside its brackets and any " - " suffix is the same;
+    ///  - the words in those brackets that name a different recording (live, remix,
+    ///    acoustic…) are the same on both sides; "Remastered" or a film's name don't count;
+    ///  - at least one credited artist is shared;
+    ///  - the length is within 3 s, when both are known.
+    ///
+    /// Of the hits that pass, the closest in length wins, and the search's own rank breaks a tie.
+    static func best<Hit>(
+        _ hits: [Hit],
+        title: String,
+        artist: String,
+        durationMs: Int,
+        name: (Hit) -> String?,
+        credited: (Hit) -> String?,
+        seconds hitSeconds: (Hit) -> Double?
+    ) -> Hit? {
+        let wantedTitle = core(title)
+        let wantedVersion = version(title)
+        let wantedArtists = artists(artist)
+        let seconds = Double(durationMs) / 1000
+
+        func distance(_ hit: Hit) -> Double {
+            guard durationMs > 0, let duration = hitSeconds(hit) else { return 0 }
+            return abs(duration - seconds)
+        }
+
+        return hits.filter { hit in
+            guard let hitName = name(hit) else { return false }
+            return core(hitName) == wantedTitle
+                && version(hitName) == wantedVersion
+                && (wantedArtists.isEmpty || !artists(credited(hit) ?? "").isDisjoint(with: wantedArtists))
+                && distance(hit) <= 3
+        }.kMinBy(distance)
+    }
+
+    /// Lower case, accents off ("ROSÉ" is "rose"), and only letters and digits.
+    static func normalized(_ value: String) -> String {
+        var out = String.UnicodeScalarView()
+        for scalar in value.lowercased().decomposedStringWithCanonicalMapping.unicodeScalars
+        where scalar.properties.generalCategory != .nonspacingMark {
+            out.append(scalar.kIsLetterOrDigit ? scalar : " " as Unicode.Scalar)
+        }
+        return String(out).split(separator: " ").joined(separator: " ")
     }
 }
 
@@ -156,7 +430,7 @@ extension LyricsProviderRequest {
 // MARK: - LyricsPlus
 
 /// Syllable-timed lyrics from LyricsPlus, the open backend behind the YouLy+ extension. It
-/// aggregates Apple Music, QQ Music and Musixmatch, and its v2 response is the
+/// aggregates Apple Music, QQ Music and others, and its v2 response is the
 /// finest-grained of the providers here — Apple's own syllable splits.
 ///
 /// The catch is hosting: it runs on volunteer mirrors, and at any given moment most of them
@@ -333,25 +607,14 @@ public final class LyricsPlusProvider: LyricsProvider, Sendable {
         }
     }
 
-    /// Glues syllables back into words. The API's own spacing is the word boundary — it
+    /// Glues syllables back into words. The API's own spacing is the word boundary: it
     /// emits `"e"` then `"nough "`, and the trailing space is the only thing saying those
-    /// are one word. Splitting on the syllable instead would render "e nough".
+    /// are one word. Splitting on the syllable instead would render "e nough". The API
+    /// writes every space it means, so a Latin line with none in it is one split word.
     private static func mergeSyllables(_ syllables: [Syllable]) -> [LyricWord] {
-        var words = [LyricWord]()
-        var current = ""
-        var start = 0
-        var end = 0
-        for syllable in syllables {
-            guard let text = syllable.text, !text.kIsBlank, let time = syllable.time else { continue }
-            if current.isEmpty { start = time }
-            current += text.kTrimmed
-            end = time + (syllable.duration ?? 0)
-            if text.unicodeScalars.last?.kIsWhitespace == true {
-                words.append(LyricWord(startMs: start, endMs: end, text: current))
-                current = ""
-            }
-        }
-        if !current.isEmpty { words.append(LyricWord(startMs: start, endMs: end, text: current)) }
-        return words
+        gluedWords(syllables.compactMap { syllable -> TimedRun? in
+            guard let text = syllable.text, let time = syllable.time else { return nil }
+            return TimedRun(startMs: time, endMs: time + (syllable.duration ?? 0), raw: text)
+        }, spacingIsExplicit: true)
     }
 }

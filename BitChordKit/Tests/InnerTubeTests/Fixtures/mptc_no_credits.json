@@ -1,0 +1,13 @@
+{
+ "onResponseReceivedActions": [
+  {
+   "openPopupAction": {
+    "popup": {
+     "dismissableDialogRenderer": {
+      "title": "Song credits"
+     }
+    }
+   }
+  }
+ ]
+}

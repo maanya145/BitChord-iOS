@@ -3,6 +3,7 @@ import Canvas
 import Downloads
 import Foundation
 import InnerTube
+import Integrations
 import Replay
 
 // What the Collections screens ask of the outside world: YouTube Music (YTMusicRepository), the
@@ -55,6 +56,16 @@ protocol CollectionsService: AnyObject {
     /// The looping clip a label publishes for a release, for an album page's header; nil — the usual
     /// answer — leaves the still sleeve (DetailScreen.kt's `CanvasRepository.canvasForAlbum`).
     func albumCanvas(_ album: String, artist: String, spotifyFirst: Bool) async -> CanvasArtwork?
+
+    // A Spotify playlist's page (SpotifyPage).
+    /// Every track of the connected account's Spotify playlist (`SpotifyLibrary.likedID` for Liked
+    /// Songs), with `onPage` handed the running list after each page.
+    func spotifyTracks(_ playlistId: String,
+                       onPage: @escaping @MainActor @Sendable ([SpotifyLibraryTrack]) -> Void) async throws -> [SpotifyLibraryTrack]
+    /// The playlist's full-size cover.
+    func spotifyArtwork(_ playlistId: String) async throws -> SpotifyPlaylistArtwork
+    /// YouTube Music's songs for `query`, as a Spotify import searches them.
+    func searchSongs(_ query: String) async throws -> [Song]
 
     // Downloads (the song menu's Download row, the release menu's "Download all").
     func downloadState(_ videoId: String) -> DownloadState?
@@ -140,6 +151,23 @@ final class LiveCollectionsService: CollectionsService {
     func downloadedPlaylistSongs(_ browseId: String) -> [Song]? {
         guard let id = DownloadLibrary.recordId(of: browseId) else { return nil }
         return downloadLibrary().collectionSongs(id)
+    }
+
+    private var spotifyLibrary: SpotifyLibrary {
+        SpotifyLibrary(auth: SpotifyTokenStoreAdapter(store: canvas().spotifyTokens))
+    }
+
+    func spotifyTracks(_ playlistId: String,
+                       onPage: @escaping @MainActor @Sendable ([SpotifyLibraryTrack]) -> Void) async throws -> [SpotifyLibraryTrack] {
+        try await spotifyLibrary.tracks(playlistId: playlistId) { soFar in await onPage(soFar) }
+    }
+
+    func spotifyArtwork(_ playlistId: String) async throws -> SpotifyPlaylistArtwork { try await spotifyLibrary.artwork(playlistId: playlistId) }
+
+    func searchSongs(_ query: String) async throws -> [Song] {
+        // As the link import does: nothing is searched while YouTube is refusing this network.
+        try await YouTubeNetworkBlock.shared.waitForCooldown()
+        return try await repository.searchSignedOut(query: query, filter: .songs).compactMap(\.song)
     }
 
     func downloadState(_ videoId: String) -> DownloadState? { downloads().active[videoId] }

@@ -53,11 +53,13 @@ struct WidgetCoverBackdrop: View {
                 if let art {
                     Image(uiImage: art.cover)
                         .resizable()
+                        .widgetArtwork()
                         .scaledToFill()
                         .frame(width: proxy.size.width, height: proxy.size.height)
                         .clipped()
                     Image(uiImage: art.softened)
                         .resizable()
+                        .widgetArtwork()
                         .scaledToFill()
                         .frame(width: proxy.size.width, height: proxy.size.height)
                         .clipped()
@@ -89,6 +91,34 @@ struct WidgetCoverBackdrop: View {
             }
         }
         .accessibilityHidden(true)
+    }
+}
+
+extension Image {
+    /// Follows the user's tint on a Tinted Home Screen as a desaturated cover (iOS 18's
+    /// `widgetAccentedRenderingMode`); iOS 17 tints it, as the system always did.
+    @ViewBuilder
+    func widgetArtwork() -> some View {
+        if #available(iOS 18.0, *) {
+            widgetAccentedRenderingMode(.accentedDesaturated)
+        } else {
+            self
+        }
+    }
+}
+
+/// A track's progress bar: it runs on its own while playing (`ProgressView(timerInterval:)`, so the
+/// widget isn't reloaded every second) and stands still when paused.
+struct WidgetProgressBar: View {
+    var progress: WidgetProgress
+
+    var body: some View {
+        switch progress {
+        case .playing(let interval):
+            ProgressView(timerInterval: interval, countsDown: false) { EmptyView() } currentValueLabel: { EmptyView() }
+        case .paused(let fraction):
+            ProgressView(value: fraction)
+        }
     }
 }
 
@@ -235,7 +265,7 @@ struct PillWidgetView: View {
         HStack(spacing: 6) {
             Group {
                 if let art {
-                    Image(uiImage: art.cover).resizable().scaledToFill()
+                    Image(uiImage: art.cover).resizable().widgetArtwork().scaledToFill()
                 } else {
                     WidgetPlaceholderArt()
                 }
@@ -277,7 +307,7 @@ struct PillWidgetView: View {
         .widgetBackground(canvas) {
             ZStack {
                 if let art {
-                    Image(uiImage: art.body).resizable().scaledToFill()
+                    Image(uiImage: art.body).resizable().widgetArtwork().scaledToFill()
                 } else {
                     WidgetPlaceholderArt()
                 }
@@ -285,6 +315,58 @@ struct PillWidgetView: View {
             }
             .accessibilityHidden(true)
         }
+        .widgetURL(SharedConstants.openPlayerURL)
+    }
+}
+
+/// The 4×4 (systemLarge): the 2×2's cover and soft foot, with the title, the progress and all five
+/// controls (Like, previous, play/pause, next, Shuffle) on it.
+struct LargeWidgetView: View {
+    var snapshot: NowPlayingSnapshot?
+    var art: WidgetArt?
+    var canvas: WidgetCanvas = .widgetKit
+
+    static let band: CGFloat = 132
+
+    var body: some View {
+        let face = WidgetFace(snapshot)
+        VStack(alignment: .leading, spacing: 8) {
+            Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(face.title)
+                    .font(.system(.title3, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                if face.hasTrack, let artist = face.artist {
+                    Text(artist)
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.7))
+                        .lineLimit(1)
+                }
+            }
+            WidgetProgressBar(progress: snapshot?.progress ?? .paused(0))
+                .tint(.white)
+                .opacity(face.hasTrack ? 1 : WidgetFace.disabledOpacity)
+                .accessibilityHidden(true)
+            HStack(spacing: 0) {
+                WidgetControl(intent: ToggleLikeIntent(), symbol: face.likeSymbol, label: face.likeLabel,
+                              opacity: face.opacity(.like), isLive: face.hasTrack, glyph: 18, height: 44)
+                WidgetControl(intent: PreviousTrackIntent(), symbol: "backward.fill", label: SharedStrings.widgetPrevious,
+                              opacity: face.opacity(.previous), isLive: face.hasTrack, glyph: 20, height: 44)
+                WidgetControl(intent: TogglePlaybackIntent(), symbol: face.toggleSymbol, label: face.toggleLabel,
+                              opacity: face.opacity(.togglePlayPause), isLive: face.hasTrack, glyph: 26, height: 44)
+                WidgetControl(intent: NextTrackIntent(), symbol: "forward.fill", label: SharedStrings.widgetNext,
+                              opacity: face.opacity(.next), isLive: face.hasTrack, glyph: 20, height: 44)
+                WidgetControl(intent: ToggleShuffleIntent(), symbol: "shuffle", label: face.shuffleLabel,
+                              opacity: face.opacity(.shuffle), isLive: face.hasTrack, glyph: 18, height: 44,
+                              isOn: face.hasTrack && face.shuffleEnabled)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
+        .widgetAccentable()
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        .widgetBackground(canvas) { WidgetCoverBackdrop(art: art, band: Self.band) }
         .widgetURL(SharedConstants.openPlayerURL)
     }
 }

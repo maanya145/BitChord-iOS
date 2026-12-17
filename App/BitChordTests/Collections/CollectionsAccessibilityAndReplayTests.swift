@@ -84,6 +84,19 @@ final class ListBottomInsetTests: XCTestCase {
         XCTAssertEqual(detailBottomInset(bottomInset: 83, isPlaying: false), 57)
         XCTAssertEqual(detailBottomInset(bottomInset: 300, isPlaying: true), 0, "never negative")
     }
+
+    /// On iPad the bar grows a title row (84 → 138 pt here) as the header's title goes under it.
+    /// The artwork must not shrink with it: when it did, the whole list jumped up at the hand-over.
+    func testTheArtworkKeepsItsHeightWhenTheBarGrowsATitleRow() {
+        let screen: CGFloat = 834, bottom: CGFloat = 20
+        for isArtist in [false, true] {
+            let untitled = detailArtHeight(size: CGSize(width: 1194, height: screen - 84 - bottom), topInset: 84, isArtist: isArtist)
+            let titled = detailArtHeight(size: CGSize(width: 1194, height: screen - 138 - bottom), topInset: 138, isArtist: isArtist)
+            XCTAssertEqual(untitled, titled)
+        }
+        XCTAssertEqual(detailArtHeight(size: CGSize(width: 393, height: 715), topInset: 103, isArtist: false), 393 / 0.92,
+                       "a phone in portrait is still sized by its width")
+    }
 }
 
 private extension UIView {

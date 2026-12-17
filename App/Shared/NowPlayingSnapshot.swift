@@ -66,3 +66,21 @@ struct NowPlayingSnapshot: Codable, Hashable {
         return root.appending(path: artworkFileName)
     }
 }
+
+/// How a widget draws track progress without being reloaded every second.
+enum WidgetProgress: Equatable {
+    /// Playing: a self-updating bar from the (extrapolated) start of the track to its end.
+    case playing(ClosedRange<Date>)
+    /// Paused, or the length is unknown: a still bar at this fraction (0...1).
+    case paused(Double)
+}
+
+extension NowPlayingSnapshot {
+    var progress: WidgetProgress {
+        guard durationMs > 0 else { return .paused(0) }
+        let position = min(max(positionMs, 0), durationMs)
+        guard isPlaying else { return .paused(Double(position) / Double(durationMs)) }
+        let start = updatedAt.addingTimeInterval(-Double(position) / 1000)
+        return .playing(start...start.addingTimeInterval(Double(durationMs) / 1000))
+    }
+}

@@ -63,16 +63,88 @@ final class SyncedLyricsPanelTests: XCTestCase {
         XCTAssertTrue(model.isActive(1))
         XCTAssertEqual(model.offset(of: 4), 3)
 
-        // 350–500 ms before the next line lands, the page is already heading for it while the
-        // brightness stays on the line still being sung.
-        model.update(positionMs: 4_500)
+        // With a breath before the next line (this one ends at 23,200, the next lands at 23,600), the
+        // page is already heading for it while the brightness stays on the line it left.
+        model.update(positionMs: 23_450)
+        XCTAssertEqual(model.scrollLine, 6)
+        XCTAssertEqual(model.leadLine, 7)
+        XCTAssertEqual(model.focusLine, 7)
+
+        // As on Apple Music, the line the page is heading for lights as the page sets off, and the
+        // line it leaves dims then, not when the next one lands.
+        XCTAssertFalse(model.isActive(6))
+        XCTAssertTrue(model.isActive(7))
+
+        // On fast singing the run-up starts before this line is done (it ends at 4,600, the next
+        // lands at 4,800): the page leaves 350 ms ahead of the next line, as on Android, so the move
+        // ends as the words land. This line stays lit until its last word is over.
+        model.update(positionMs: 4_400)
+        XCTAssertEqual(model.leadLine, 1)
+        model.update(positionMs: 4_450)
         XCTAssertEqual(model.scrollLine, 1)
-        XCTAssertEqual(model.leadLine, 2)
-        XCTAssertEqual(model.focusLine, 2)
+        XCTAssertEqual(model.leadLine, 2, "the page is on its way while the last word is sung")
+        XCTAssertTrue(model.isActive(1), "a line is not dimmed while it is still being sung")
+        XCTAssertTrue(model.isActive(2))
+        XCTAssertEqual(model.offset(of: 1), 0, "a row counts as sung only once the next line lands")
+        model.update(positionMs: 4_600)
+        XCTAssertFalse(model.isActive(1))
+        XCTAssertTrue(model.isActive(2))
+        XCTAssertEqual(model.distance(of: 1), -1, "the line just left falls off with the page")
+
+        // A line lit whole, not word by word, is the line the page is on from the run-up (a third
+        // of the 2 s slot here), but holds its words back until it starts: lit ahead of its stamp
+        // it would read as sung early. The line before it stays lit until then.
+        let whole = LyricsPanelModel()
+        whole.setLines([LyricLine(timeMs: 1_000, text: "first"), LyricLine(timeMs: 3_000, text: "second")])
+        whole.update(positionMs: 2_300)
+        XCTAssertEqual(whole.leadLine, 0)
+        whole.update(positionMs: 2_400)
+        XCTAssertEqual(whole.leadLine, 1, "the page is on its way")
+        XCTAssertTrue(whole.isActive(0))
+        XCTAssertTrue(whole.isActive(1))
+        XCTAssertFalse(whole.hasStarted(1))
+        whole.update(positionMs: 3_000)
+        XCTAssertFalse(whole.isActive(0))
+        XCTAssertTrue(whole.isActive(1))
+        XCTAssertTrue(whole.hasStarted(1))
 
         // The answering vocal keeps its line active past the lead's own last word.
         model.update(positionMs: 8_200)
         XCTAssertEqual(model.activeRows, [2, 3], "the line with a backing vocal is still sung as the gap opens")
+    }
+
+    /// A short line past a pause: the page never goes back for it.
+    func testThePageNeverGoesBackForAShortLine() {
+        func sung(_ at: Int, _ end: Int, _ text: String) -> LyricLine {
+            LyricLine(timeMs: at, text: text, words: [LyricWord(startMs: at, endMs: end, text: text)])
+        }
+        let short = LyricsPanelModel()
+        short.setLines([sung(9_000, 10_000, "p"), sung(10_300, 10_500, "n"), sung(10_500, 12_000, "q")])
+        var furthest = -1
+        for position in stride(from: 9_900, through: 11_000, by: 16) {
+            short.update(positionMs: position)
+            XCTAssertGreaterThanOrEqual(short.leadLine, furthest, "the page went back at \(position) ms")
+            furthest = max(furthest, short.leadLine)
+        }
+        XCTAssertEqual(furthest, 2)
+
+        // After a long pause the run-up is 800 ms, longer than the short line lit whole: the page
+        // heads for it, not past it to the next.
+        let paused = LyricsPanelModel()
+        paused.setLines([
+            LyricLine(timeMs: 1_000, text: "held", sungUntilMs: 3_800),
+            LyricLine(timeMs: 5_000, text: "short"),
+            LyricLine(timeMs: 5_500, text: "after"),
+            LyricLine(timeMs: 9_000, text: "last"),
+        ])
+        furthest = -1
+        for position in stride(from: 3_000, through: 6_000, by: 16) {
+            paused.update(positionMs: position)
+            XCTAssertGreaterThanOrEqual(paused.leadLine, furthest, "the page went back at \(position) ms")
+            if (4_200..<5_000).contains(position) { XCTAssertEqual(paused.leadLine, 1, "at \(position) ms") }
+            furthest = max(furthest, paused.leadLine)
+        }
+        XCTAssertEqual(furthest, 2)
     }
 
     func testInstrumentalBreaksDuetSidesAndBackingVocals() {
@@ -100,7 +172,11 @@ final class SyncedLyricsPanelTests: XCTestCase {
     func testUnfocusedLinesFallAwayAndBlurUnlessBrowsingOrSwitchedOff() {
         XCTAssertEqual(LyricRowStyle.alpha(synced: true, active: true, browsing: false, distance: 0), 1)
         XCTAssertEqual(LyricRowStyle.alpha(synced: true, active: false, browsing: false, distance: 1), 0.8)
+        XCTAssertEqual(LyricRowStyle.alpha(synced: true, active: false, browsing: false, distance: 4), 0.46)
+        XCTAssertEqual(LyricRowStyle.alpha(synced: true, active: false, browsing: false, distance: 5), 0.46)
         XCTAssertEqual(LyricRowStyle.alpha(synced: true, active: false, browsing: false, distance: -9), 0.46)
+        XCTAssertEqual(LyricRowStyle.blur(synced: true, active: false, browsing: false, distance: 5, blurEnabled: true), 2.4,
+                       "the blur's last step stands for every row past it")
         XCTAssertEqual(LyricRowStyle.alpha(synced: true, active: false, browsing: true, distance: 3), 0.8, "reading by hand flattens the stack")
         XCTAssertEqual(LyricRowStyle.alpha(synced: false, active: false, browsing: false, distance: 3), 0.95)
 
@@ -123,7 +199,7 @@ final class SyncedLyricsPanelTests: XCTestCase {
         clock.isRunnable = false
         clock.reset(positionMs: 1_000, isPlaying: true)
         now += 0.2
-        clock.advance()
+        clock.advance(to: now)
         XCTAssertEqual(clock.positionMs, 1_200, "a frame carries the last report forward")
         // A late report slightly behind the display is a delivery delay, not a seek: held.
         clock.report(positionMs: 1_150, isPlaying: true)
@@ -155,6 +231,42 @@ final class SyncedLyricsPanelTests: XCTestCase {
         }
         // The entry view on its own: no player, no session injected.
         renderLyricsView(LyricsPanel(), settings: settings)
+    }
+
+    /// SwiftUI measures a line from inside its own update. A commit there lays out the screen a
+    /// second time within that update, which aborts the app (a crash on the owner's iPad while the
+    /// lyrics offset was being changed), so drawing a line must leave committing to the run loop.
+    func testDrawingALineNeverCommitsLayerChangesItself() throws {
+        let view = hostedLineView()
+        let clock = LyricFrameClock()
+        let selector = #selector(CATransaction.commit as () -> Void)
+        let method = try XCTUnwrap(class_getClassMethod(CATransaction.self, selector))
+        let original = method_getImplementation(method)
+        typealias Commit = @convention(c) (AnyObject, Selector) -> Void
+        var commits = 0
+        let counting: @convention(block) (AnyObject) -> Void = { target in
+            commits += 1
+            unsafeBitCast(original, to: Commit.self)(target, selector)
+        }
+        method_setImplementation(method, imp_implementationWithBlock(counting))
+        defer { method_setImplementation(method, original) }
+        CATransaction.begin()
+        CATransaction.commit()
+        XCTAssertEqual(commits, 1, "commits are being counted")
+
+        commits = 0
+        let style = LyricVoiceStyle(typeface: .synced, feather: true)
+        // Before, during and after one line, then on to the next, as an offset change moves them.
+        for (index, position) in [(5, 14_000), (5, 15_225), (5, 15_900), (5, 60_000), (6, 60_000)] {
+            clock.reset(positionMs: position, isPlaying: false)
+            view.configure(line: lines[index], style: style, rightToLeftLayout: false,
+                           dimAlpha: index == 5 ? LyricRowStyle.unsungAlpha : 1, glowAlpha: index == 5 ? 0.62 : 0,
+                           clock: clock, animated: false)
+            _ = view.fittingSize(forWidth: 340)
+            view.layoutSubviews()
+            view.lyricClockDidTick(position)
+        }
+        XCTAssertEqual(commits, 0)
     }
 
     // MARK: The line's own crossfades
@@ -238,7 +350,8 @@ final class SyncedLyricsPanelTests: XCTestCase {
     /// exactly at the edge, where the lit copy's clip stops too, so the pixel the edge cuts kept
     /// part of the lit copy and shone as a thin bright line inside the dimmer letter. Across a held
     /// word, at many sub-pixel phases of the edge, how lit the letters are only ever falls through
-    /// the soft edge, never rises again.
+    /// the soft edge, never rises again. The soft edge is centred on the singing, so the scan goes
+    /// from behind where the fade begins (up to 15 pt back) to past where it ends.
     func testNoLineShowsThroughTheLetterBeingSung() throws {
         // The second "on" is held from 16.35 s to 18.75 s.
         let line = try XCTUnwrap(lines.first { $0.text == "Hold on, hold on to me" })
@@ -255,11 +368,11 @@ final class SyncedLyricsPanelTests: XCTestCase {
             guard let index = layout.rows.firstIndex(where: { Float($0.characters.upperBound) > revealed && Float($0.characters.lowerBound) < revealed }) else { continue }
             let row = layout.rows[index]
             let room = LyricsPanelMetrics.glowRoom
-            let edge = layout.sweepEdge(revealed: revealed, row: index) + room
+            let edge = layout.sweepEdge(revealed: revealed, row: index, spans: line.wordSpans) + room
             checked += 1
             for y in Int((row.top + room - 6) * frame.scale)..<Int((row.bottom + room) * frame.scale) {
                 var last: Double?
-                for x in Int((edge - 40) * frame.scale)..<Int((edge + 4) * frame.scale) {
+                for x in Int((edge - 24) * frame.scale)..<Int((edge + 34) * frame.scale) {
                     guard let lit = frame.fraction(x, y) else { last = nil; continue }
                     if lit > 0.9 { litPixels += 1 }
                     if let last, lit > last + 0.06, lit > 0.08 {
@@ -277,8 +390,9 @@ final class SyncedLyricsPanelTests: XCTestCase {
 
     /// As the sweep reaches the end of a row, the row's last letter is lit by the sweep
     /// itself. The soft edge kept the last letter of each row partly dark until the row was done,
-    /// then it came on in one frame, as the line handed over (Android draws the same pop). The
-    /// edge now narrows over a row's last stretch.
+    /// then it came on in one frame, as the line handed over. The part of the fade behind the edge
+    /// shrinks to nothing at the row's end, so the letters behind the edge are whole as the last
+    /// letter is reached.
     func testTheSweepLightsARowsLastLetterBeforeItMovesOn() throws {
         // It wraps: a row's end inside the line, and the line's own.
         let line = try XCTUnwrap(lines.first { $0.text == "Like a lighthouse in the dark" })
@@ -301,7 +415,7 @@ final class SyncedLyricsPanelTests: XCTestCase {
             let position = line.words[word].endMs - 1
             let frame = sweepFrame(view, line, clock, at: position)
             let letter = layout.box(ofCharacter: row.characters.upperBound - 1).offsetBy(dx: room, dy: room)
-            let edge = layout.sweepEdge(revealed: line.revealedChars(position), row: index) + room
+            let edge = layout.sweepEdge(revealed: line.revealedChars(position), row: index, spans: line.wordSpans) + room
             guard edge - 1 > letter.minX else {
                 XCTFail("row \(index), \(position) ms: the sweep's edge (\(edge)) is not on the row's last letter (\(letter))")
                 continue
@@ -318,9 +432,186 @@ final class SyncedLyricsPanelTests: XCTestCase {
         }
     }
 
+    /// The soft edge is centred on the singing: a quarter of the way through a word the lit copy is
+    /// whole well behind the edge (25 to 17 pt back), about half lit at the edge, and gone well
+    /// ahead (17 to 25 pt on), falling steadily between. With the whole fade ahead of the singing
+    /// the middle of it showed about 15 pt early; narrowed to fit the row, the edge cut through a
+    /// letter like a line.
+    func testTheSoftEdgeIsCentredOnTheSinging() throws {
+        let line = try XCTUnwrap(lines.first { $0.text == "Like a lighthouse in the dark" })
+        let (view, clock) = sweepView()
+        let room = LyricsPanelMetrics.glowRoom
+        _ = sweepFrame(view, line, clock, at: line.timeMs)
+        let layout = view.textLayout(forWidth: view.bounds.width)
+        let row = try XCTUnwrap(layout.rows.first)
+        // The widest word on the first row: found from the layout, so the row's break doesn't matter.
+        let onRow = line.wordSpans.indices.filter { line.wordSpans[$0].lowerBound >= row.characters.lowerBound && line.wordSpans[$0].upperBound <= row.characters.upperBound }
+        let word = try XCTUnwrap(onRow.max { layout.span(line.wordSpans[$0], row: 0).to - layout.span(line.wordSpans[$0], row: 0).from < layout.span(line.wordSpans[$1], row: 0).to - layout.span(line.wordSpans[$1], row: 0).from })
+        let (from, to) = layout.span(line.wordSpans[word], row: 0)
+        let position = line.words[word].startMs + (line.words[word].endMs - line.words[word].startMs) / 4
+        let frame = sweepFrame(view, line, clock, at: position)
+        let edge = layout.sweepEdge(revealed: line.revealedChars(position), row: 0, spans: line.wordSpans) + room
+        XCTAssertEqual(edge, from + room + (to - from) / 4, accuracy: 0.5, "a quarter of the way across the word")
+        // The fade is its full 30 pt and nothing has shrunk it: room on the row both sides of the edge.
+        XCTAssertGreaterThanOrEqual(edge - room - row.left, 30, "the fade has grown to its width")
+        XCTAssertGreaterThanOrEqual(row.right + room - edge, 25, "the row runs well past the edge")
+        func lit(_ x0: CGFloat, _ x1: CGFloat) -> (count: Int, mean: Double) {
+            var seen: [Double] = []
+            for y in Int((row.top + room) * frame.scale)..<Int((row.bottom + room) * frame.scale) {
+                for x in Int((edge + x0) * frame.scale)..<Int((edge + x1) * frame.scale) {
+                    if let fraction = frame.fraction(x, y) { seen.append(fraction) }
+                }
+            }
+            return (seen.count, seen.reduce(0, +) / Double(max(seen.count, 1)))
+        }
+        let behind = lit(-25, -17)
+        let atEdge = lit(-4, 4)
+        let ahead = lit(17, 25)
+        XCTAssertGreaterThan(min(behind.count, atEdge.count, ahead.count), 5, "letters on every side of the edge are measured")
+        XCTAssertGreaterThan(behind.mean, 0.9, "well behind the edge the letters are lit whole (\(Int(behind.mean * 100))%)")
+        XCTAssertEqual(atEdge.mean, 0.5, accuracy: 0.15, "at the edge the lit copy is about half lit (\(Int(atEdge.mean * 100))%)")
+        XCTAssertLessThan(ahead.mean, 0.05, "well ahead of the edge the letters are dim (\(Int(ahead.mean * 100))%)")
+        // Six-point strips across the fade, 15 pt back to 15 pt ahead: about 90, 70, 50, 30, 10 %.
+        let steps = stride(from: -15 as CGFloat, to: 15, by: 6).map { lit($0, $0 + 6) }
+        XCTAssertGreaterThan(steps.map(\.count).min() ?? 0, 5, "the fade is measured across its width")
+        for (earlier, later) in zip(steps, steps.dropFirst()) {
+            XCTAssertGreaterThan(earlier.mean, later.mean + 0.1, "the fade falls steadily (\(steps.map { Int($0.mean * 100) })%)")
+        }
+    }
+
+    /// Where the soft edge's fade sits, from the layout alone. The edge is 40 pt into a wide row,
+    /// so the fade's 30 pt are grown in and 15 pt of it fit behind the edge and ahead.
+    func testTheSoftEdgeGeometry() throws {
+        let layout = LyricTextLayout(text: "Like a lighthouse in the dark", typeface: .synced, width: 900)
+        let row = try XCTUnwrap(layout.rows.first)
+        XCTAssertGreaterThan(row.right - row.left, 80, "wide enough for the cases below")
+        func fade(_ edge: CGFloat, ahead: CGFloat = 0.5) -> (start: CGFloat, lead: CGFloat, width: CGFloat) {
+            layout.featheredEdge(edge: edge, row: 0, feather: 30, ahead: ahead)
+        }
+
+        let mid = fade(row.left + 40)
+        XCTAssertEqual(mid.width, 30, accuracy: 0.001)
+        XCTAssertEqual(mid.start, row.left + 25, accuracy: 0.001, "the fade begins 15 pt behind the edge")
+        XCTAssertEqual(mid.lead, row.left + 55, accuracy: 0.001, "and the lit copy is cut 15 pt ahead")
+
+        // The part behind the edge shrinks over the row's last stretch: 6 pt from the end, 6 pt behind.
+        let nearEnd = fade(row.right - 6)
+        XCTAssertEqual(nearEnd.start, row.right - 12, accuracy: 0.001)
+        XCTAssertEqual(nearEnd.lead, row.right, accuracy: 0.001, "the lit copy is never cut past the row")
+        let atEnd = fade(row.right)
+        XCTAssertEqual(atEnd.start, row.right, accuracy: 0.001, "the row is lit whole as its last letter is reached")
+        XCTAssertEqual(atEnd.lead, row.right, accuracy: 0.001)
+
+        // The fade grows in over the row's first stretch: 4 pt in it is 4 pt wide, half of it behind.
+        let intoRow = fade(row.left + 4)
+        XCTAssertEqual(intoRow.width, 4, accuracy: 0.001)
+        XCTAssertEqual(intoRow.start, row.left + 2, accuracy: 0.001)
+        XCTAssertEqual(intoRow.lead, row.left + 6, accuracy: 0.001)
+
+        // All of it ahead is the old geometry: whole up to the edge.
+        let allAhead = fade(row.left + 40, ahead: 1)
+        XCTAssertEqual(allAhead.start, row.left + 40, accuracy: 0.001)
+        XCTAssertEqual(allAhead.lead, row.left + 70, accuracy: 0.001)
+
+        // A row narrower than the fade starts unlit, not part lit in its first frame, and the lit
+        // copy never runs past the row's end.
+        let narrow = LyricTextLayout(text: "I", typeface: .synced, width: 320)
+        let only = try XCTUnwrap(narrow.rows.first)
+        XCTAssertLessThan(only.right - only.left, 30)
+        XCTAssertGreaterThanOrEqual(only.right - only.left, 6, "room for 2 pt behind and 4 pt of fade, so neither is cut short by the row's end")
+        let unlit = narrow.featheredEdge(edge: only.left, row: 0, feather: 30, ahead: 0.5)
+        XCTAssertEqual(unlit.start, only.left, accuracy: 0.001)
+        XCTAssertEqual(unlit.lead, only.left, accuracy: 0.001)
+        XCTAssertEqual(unlit.width, 0, accuracy: 0.001)
+        let partWay = narrow.featheredEdge(edge: only.left + 4, row: 0, feather: 30, ahead: 0.5)
+        XCTAssertEqual(partWay.width, 4, accuracy: 0.001)
+        XCTAssertEqual(partWay.start, only.left + 2, accuracy: 0.001, "half of the 4 pt fade is behind the edge")
+        XCTAssertEqual(partWay.lead, only.left + 6, accuracy: 0.001, "and the other half ahead")
+
+        // Right to left the same fade runs the other way: the lit copy is cut ahead of the edge in
+        // reading order, which is to its left.
+        let hebrew = LyricTextLayout(text: "שלום לכולם בעולם הזה", typeface: .synced, width: 900)
+        XCTAssertTrue(hebrew.rightToLeftText, "the text reads right to left")
+        let rtlRow = try XCTUnwrap(hebrew.rows.first)
+        XCTAssertGreaterThan(rtlRow.right - rtlRow.left, 80, "wide enough for the cases below")
+        let rtlMid = hebrew.featheredEdge(edge: rtlRow.right - 40, row: 0, feather: 30, ahead: 0.5)
+        XCTAssertEqual(rtlMid.width, 30, accuracy: 0.001)
+        XCTAssertEqual(rtlMid.start, rtlRow.right - 40 + 15, accuracy: 0.001, "the fade begins 15 pt behind the edge, to its right")
+        XCTAssertEqual(rtlMid.lead, rtlRow.right - 40 - 15, accuracy: 0.001, "and the lit copy is cut 15 pt ahead, to its left")
+        // 6 pt from the row's end (its left): 6 pt behind the edge, and the cut stops at the row.
+        let rtlEnd = hebrew.featheredEdge(edge: rtlRow.left + 6, row: 0, feather: 30, ahead: 0.5)
+        XCTAssertEqual(rtlEnd.start, rtlRow.left + 12, accuracy: 0.001)
+        XCTAssertEqual(rtlEnd.lead, rtlRow.left, accuracy: 0.001, "the lit copy is never cut past the row")
+    }
+
+    /// At a row's end the feather keeps its width: the lead stops at the row's edge, but the fade
+    /// still runs its full 30 pt, so the last letter fades towards the row's end rather than being
+    /// cut off or squeezed (Android's gradient keeps its width where the clip is cut short by the
+    /// end of the row). With the edge 10 pt inside the row's last letter, the fade runs from 10 pt
+    /// behind the edge to 20 ahead, so the strip between the edge and the row's end goes from about
+    /// 67% lit to about 33%. Squeezed into the 10 pt left, it would reach nothing by the end.
+    func testTheFeatherKeepsItsWidthAtARowsEnd() throws {
+        let line = try XCTUnwrap(lines.first { $0.text == "Like a lighthouse in the dark" })
+        let (view, clock) = sweepView()
+        let room = LyricsPanelMetrics.glowRoom
+        _ = sweepFrame(view, line, clock, at: line.timeMs)
+        let layout = view.textLayout(forWidth: view.bounds.width)
+        let row = try XCTUnwrap(layout.rows.first)
+        let word = try XCTUnwrap(line.wordSpans.firstIndex { $0.upperBound == row.characters.upperBound })
+        let (from, to) = layout.span(line.wordSpans[word], row: 0)
+        XCTAssertGreaterThan(to - from, 20)
+        let through = Double(to - from - 10) / Double(to - from)
+        let position = line.words[word].startMs + Int(Double(line.words[word].endMs - line.words[word].startMs) * through)
+        let frame = sweepFrame(view, line, clock, at: position)
+        let edge = layout.sweepEdge(revealed: line.revealedChars(position), row: 0, spans: line.wordSpans) + room
+        XCTAssertEqual(edge, row.right + room - 10, accuracy: 1, "the edge is 10 pt short of the row's end")
+        var lit: [Double] = []
+        for y in Int((row.top + room) * frame.scale)..<Int((row.bottom + room) * frame.scale) {
+            for x in Int((edge + 1) * frame.scale)..<Int((row.right + room - 1) * frame.scale) {
+                if let fraction = frame.fraction(x, y) { lit.append(fraction) }
+            }
+        }
+        XCTAssertGreaterThan(lit.count, 5, "the row's last points are measured")
+        let mean = lit.reduce(0, +) / Double(max(lit.count, 1))
+        XCTAssertEqual(mean, 0.5, accuracy: 0.12, "the last letter fades from about two thirds lit to a third (\(Int(mean * 100))%)")
+        var last: [Double] = []
+        for y in Int((row.top + room) * frame.scale)..<Int((row.bottom + room) * frame.scale) {
+            for x in Int((row.right + room - 7) * frame.scale)..<Int((row.right + room - 1) * frame.scale) {
+                if let fraction = frame.fraction(x, y) { last.append(fraction) }
+            }
+        }
+        XCTAssertGreaterThan(last.count, 3, "the row's last 6 points are measured")
+        let tail = last.reduce(0, +) / Double(max(last.count, 1))
+        XCTAssertGreaterThan(tail, 0.3, "the fade has not been squeezed to nothing by the row's end (\(Int(tail * 100))%)")
+    }
+
+    /// Inside a word the edge moves at one pace (Android's `horizontalAt`): a quarter of the way
+    /// through the word's time it is a quarter of the way across the word's width, whatever the
+    /// letters under it. Read letter by letter it crossed a "w" in the time of an "i", a wobble a
+    /// held note made plain. The space after a word still goes letter by letter.
+    func testTheSweepCrossesAWordAtOnePace() throws {
+        let line = try XCTUnwrap(lines.first { $0.text == "Like a lighthouse in the dark" })
+        let layout = LyricTextLayout(text: line.text, typeface: .synced, width: 900)
+        XCTAssertEqual(layout.rows.count, 1)
+        let word = line.wordSpans[2]
+        XCTAssertEqual((line.text as NSString).substring(with: NSRange(location: word.lowerBound, length: word.count)), "lighthouse")
+        let (from, to) = layout.span(word, row: 0)
+        for quarter in 1...3 {
+            let revealed = Float(word.lowerBound) + Float(word.count) * Float(quarter) / 4
+            XCTAssertEqual(layout.sweepEdge(revealed: revealed, row: 0, spans: line.wordSpans), from + (to - from) * CGFloat(quarter) / 4, accuracy: 0.5, "quarter \(quarter)")
+        }
+        // One letter in, the paced edge is past the letter's own edge: an "l" is narrower than a
+        // tenth of its word.
+        let afterL = Float(word.lowerBound) + 1
+        XCTAssertGreaterThan(layout.sweepEdge(revealed: afterL, row: 0, spans: line.wordSpans), layout.sweepEdge(revealed: afterL, row: 0) + 2)
+        let space = Float(word.upperBound) + 0.5
+        XCTAssertEqual(layout.sweepEdge(revealed: space, row: 0, spans: line.wordSpans), layout.sweepEdge(revealed: space, row: 0), accuracy: 0.01)
+    }
+
     /// The strip over the scrubber cuts a long line at an ellipsis, and its sweep waits there while
-    /// the hidden words are sung. That wait keeps its soft edge: only a row's real end narrows it.
-    func testARowCutForAnEllipsisKeepsItsSoftEdge() throws {
+    /// the hidden words are sung. Waiting, the row is lit whole (the fade has run
+    /// off the end of the row), not held part dark at a soft edge for the rest of the line.
+    func testARowCutForAnEllipsisIsLitWholeAtTheCut() throws {
         let line = try XCTUnwrap(lines.first { $0.text == "Like a lighthouse in the dark" })
         let strip = LyricVoiceStyle(typeface: .strip, room: 0, sweeps: true, rises: false, feather: true, maxLines: 1)
         let (view, clock) = sweepView(width: 140, height: 40)
@@ -338,7 +629,7 @@ final class SyncedLyricsPanelTests: XCTestCase {
         }
         XCTAssertGreaterThan(lit.count, 10, "the end of the row is measured")
         let mean = lit.reduce(0, +) / Double(max(lit.count, 1))
-        XCTAssertLessThan(mean, 0.8, "the last points before the ellipsis are still soft (\(Int(mean * 100))% lit)")
+        XCTAssertGreaterThan(mean, 0.9, "the last points before the ellipsis are lit whole (\(Int(mean * 100))% lit)")
     }
 
     /// A line view drawn the way the panel draws the line being sung, on black in a window.
@@ -372,44 +663,287 @@ final class SyncedLyricsPanelTests: XCTestCase {
         func render(dim: Double) -> (width: Int, values: [UInt8]) {
             view.configure(line: line, style: style, rightToLeftLayout: false, dimAlpha: dim, glowAlpha: 0, clock: clock, animated: false)
             view.layoutIfNeeded()
-            let image = UIGraphicsImageRenderer(bounds: view.bounds).image { _ in _ = view.drawHierarchy(in: view.bounds, afterScreenUpdates: true) }
-            // A frame with nothing in it would let a test pass without reading a pixel.
-            guard let cg = image.cgImage, cg.width > 0, cg.height > 0 else {
-                XCTFail("\(positionMs) ms: the renderer gave no image")
-                return (0, [])
-            }
-            var pixels = [UInt8](repeating: 0, count: cg.width * cg.height * 4)
-            let context = CGContext(data: &pixels, width: cg.width, height: cg.height, bitsPerComponent: 8, bytesPerRow: cg.width * 4,
-                                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-            context?.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
-            return (cg.width, stride(from: 0, to: pixels.count, by: 4).map { pixels[$0] })
+            return redChannel(of: view, at: positionMs)
         }
         let lit = render(dim: 0)
         let whole = render(dim: 1)
         return SweepFrame(scale: CGFloat(lit.width) / view.bounds.width, width: lit.width, lit: lit.values, whole: whole.values)
     }
 
-    /// The glow layer draws through UIKit's current context, which a layer's drawer has none of
-    /// until it pushes one: nothing showed on an iPhone, and on a Mac the font read the
-    /// missing context and the app stopped. Drawn into a bare bitmap, as Core Animation does.
-    func testTheGlowUnderAGrowingWordDrawsIntoItsLayersContext() throws {
+    /// What `view` shows on screen, composited by Core Animation: one red value per device pixel
+    /// (the letters are white on black, so red is brightness). Kept in the result bundle as
+    /// `<attachment>.png` when named, to be looked at.
+    private func redChannel(of view: UIView, at positionMs: Int, attachment: String? = nil) -> (width: Int, values: [UInt8]) {
+        let image = UIGraphicsImageRenderer(bounds: view.bounds).image { _ in _ = view.drawHierarchy(in: view.bounds, afterScreenUpdates: true) }
+        if let attachment {
+            let kept = XCTAttachment(image: image)
+            kept.name = attachment
+            kept.lifetime = .keepAlways
+            add(kept)
+        }
+        // A frame with nothing in it would let a test pass without reading a pixel.
+        guard let cg = image.cgImage, cg.width > 0, cg.height > 0 else {
+            XCTFail("\(positionMs) ms: the renderer gave no image")
+            return (0, [])
+        }
+        var pixels = [UInt8](repeating: 0, count: cg.width * cg.height * 4)
+        let context = CGContext(data: &pixels, width: cg.width, height: cg.height, bitsPerComponent: 8, bytesPerRow: cg.width * 4,
+                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        context?.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+        return (cg.width, stride(from: 0, to: pixels.count, by: 4).map { pixels[$0] })
+    }
+
+    // MARK: The held word's glow
+
+    /// "sweat" is held for three seconds and ends the line, so nothing else is drawn to its right.
+    private let heldLine = LyricLine(timeMs: 0, text: "Make me sweat", words: [
+        LyricWord(startMs: 0, endMs: 300, text: "Make"),
+        LyricWord(startMs: 300, endMs: 600, text: "me"),
+        LyricWord(startMs: 600, endMs: 3_600, text: "sweat"),
+    ])
+
+    /// A held word gives off light, as on Android 1.9 (a blurred copy of its letters
+    /// behind the line). Midway through "sweat", the pixels just past its last letter, inside the
+    /// glow's reach, are lit with the glow on and dark with it off. The glow drawn as a shadow
+    /// thrown from a copy far off to the side left them dark either way: its offset was turned
+    /// into pixels, but a layer's context takes shadow offsets in points, so the shadow landed
+    /// off the layer. Composited, as on screen; a bare bitmap takes pixels and hid that.
+    func testAHeldWordGlowsPastItsLetters() throws {
+        let (view, clock) = sweepView()
+        let position = 2_400
+        XCTAssertTrue(heldLine.isGrowing(position), "the fixture holds \"sweat\" long enough to swell")
+        func frame(glowAlpha: CGFloat) -> (scale: CGFloat, width: Int, values: [UInt8]) {
+            clock.reset(positionMs: position, isPlaying: false)
+            view.configure(line: heldLine, style: LyricVoiceStyle(typeface: .synced, room: LyricsPanelMetrics.glowRoom, feather: true),
+                           rightToLeftLayout: false, dimAlpha: LyricRowStyle.unsungAlpha, glowAlpha: glowAlpha, clock: clock, animated: false)
+            view.layoutIfNeeded()
+            let red = redChannel(of: view, at: position, attachment: glowAlpha > 0 ? "held-word-glow-on" : "held-word-glow-off")
+            return (CGFloat(red.width) / view.bounds.width, red.width, red.values)
+        }
+        let on = frame(glowAlpha: LyricRowStyle.glowAlpha)
+        let off = frame(glowAlpha: 0)
+
+        let layout = view.textLayout(forWidth: view.bounds.width)
+        let room = LyricsPanelMetrics.glowRoom
+        let word = (heldLine.text as NSString).range(of: "sweat")
+        let letters = (word.location..<NSMaxRange(word)).map { layout.box(ofCharacter: $0) }
+            .reduce(CGRect.null) { $0.union($1) }
+            .offsetBy(dx: room, dy: room)
+        // Past the last letter, which its swell and lean carry to about its box's edge at this
+        // point, and inside the glow (a 6 pt blur fades out over about 10 pt).
+        let band = CGRect(x: letters.maxX + 2, y: letters.midY - 8, width: 4, height: 16)
+        func brightest(_ frame: (scale: CGFloat, width: Int, values: [UInt8])) -> UInt8 {
+            var most: UInt8 = 0
+            for y in Int(band.minY * frame.scale)..<Int(band.maxY * frame.scale) {
+                for x in Int(band.minX * frame.scale)..<Int(band.maxX * frame.scale) {
+                    let index = y * frame.width + x
+                    if x < frame.width, frame.values.indices.contains(index) { most = max(most, frame.values[index]) }
+                }
+            }
+            return most
+        }
+        XCTAssertLessThan(Int(brightest(off)), 4, "with the glow off nothing reaches past the letters")
+        XCTAssertGreaterThan(Int(brightest(on)), 10, "the held word's glow spreads past its letters")
+    }
+
+    /// The sweep's soft edge erases in a band that reaches up past its own row. Everything lit used
+    /// to share the layer it erases from, so where the edge passed under a descender of the row
+    /// above, that descender went down to the dim copy ("asking" over "gone").
+    /// The rows already sung come out the same with the soft edge as without it.
+    func testTheSweepsSoftEdgeLeavesTheDescendersOfTheRowAboveAlone() throws {
         let view = hostedLineView()
+        view.frame.size.height = 480 // Room for the rows the fixture wraps to.
+        view.backgroundColor = .black
         let clock = LyricFrameClock()
-        clock.reset(positionMs: 1_000, isPlaying: false)
-        let line = LyricLine(timeMs: 0, text: "golden", words: [LyricWord(startMs: 0, endMs: 2_000, text: "golden")])
-        XCTAssertTrue(line.isGrowing(1_000), "the fixture holds a word long enough to swell")
-        view.configure(line: line, style: LyricVoiceStyle(typeface: .synced, room: LyricsPanelMetrics.glowRoom), rightToLeftLayout: false,
-                       dimAlpha: 1, glowAlpha: 1, clock: clock, animated: false)
-        view.layoutIfNeeded()
-        // The layers are added dim, glow, lit, particles.
-        let glow = try XCTUnwrap(view.layer.sublayers?.compactMap { $0 as? LyricDrawingLayer }[1])
-        let (width, height) = (Int(view.bounds.width * 2), Int(view.bounds.height * 2))
-        var pixels = [UInt8](repeating: 0, count: width * height * 4)
-        let context = try XCTUnwrap(CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-                                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        context.scaleBy(x: 2, y: 2)
-        glow.draw(in: context)
-        XCTAssertTrue(stride(from: 3, to: pixels.count, by: 4).contains { pixels[$0] > 0 }, "the glow drew no pixels")
+        let words = (0..<24).map { LyricWord(startMs: $0 * 1_000, endMs: ($0 + 1) * 1_000, text: "gggg") }
+        let line = LyricLine(timeMs: 0, text: words.map(\.text).joined(separator: " "), words: words)
+        let room = LyricsPanelMetrics.glowRoom
+
+        // The lit copy alone, as composited on screen: the dim copy at 0 and no bloom.
+        func lit(feather: Bool, at position: Int) -> (width: Int, scale: CGFloat, pixels: [UInt8]) {
+            clock.reset(positionMs: position, isPlaying: false)
+            view.configure(line: line, style: LyricVoiceStyle(typeface: .synced, room: room, rises: false, feather: feather),
+                           rightToLeftLayout: false, dimAlpha: 0, glowAlpha: 0, clock: clock, animated: false)
+            view.layoutIfNeeded()
+            let red = redChannel(of: view, at: position)
+            return (red.width, CGFloat(red.width) / view.bounds.width, red.values)
+        }
+        func alphas(_ frame: (width: Int, scale: CGFloat, pixels: [UInt8]), rows: Range<Int>) -> [UInt8] {
+            rows.flatMap { y in (0..<frame.width).map { x in frame.pixels[y * frame.width + x] } }
+        }
+
+        _ = lit(feather: false, at: 0)
+        let layout = view.textLayout(forWidth: view.bounds.width)
+        let boundary = try XCTUnwrap(layout.rows.indices.dropFirst().first, "the fixture wraps")
+        let row = layout.rows[boundary]
+        let position = try XCTUnwrap(stride(from: 0, to: 24_000, by: 100).first {
+            let revealed = line.revealedChars($0)
+            return revealed > Float(row.characters.lowerBound) + 6 && revealed < Float(row.characters.upperBound) - 2
+        }, "the sweep is partway through the second row")
+
+        let soft = lit(feather: true, at: position)
+        let hard = lit(feather: false, at: position)
+        // The strip of the row above that the edge's band reaches into: its descenders.
+        let top = Int((row.top + room) * soft.scale)
+        let overlap = (top - Int(6 * soft.scale))..<top
+        XCTAssertTrue(alphas(hard, rows: overlap).contains { $0 > 200 }, "the row above has descenders in the strip")
+        XCTAssertEqual(alphas(soft, rows: overlap), alphas(hard, rows: overlap), "the soft edge erased the row above")
+        // And the edge did soften its own row, or this proves nothing.
+        let own = top..<Int((row.bottom + room) * soft.scale)
+        XCTAssertNotEqual(alphas(soft, rows: own), alphas(hard, rows: own), "the soft edge ran")
+    }
+
+    /// A word lifts 2 pt as it is sung, over a few hundred milliseconds: a slow move of a few device
+    /// pixels. Drawn with the glyphs snapped to whole pixels it went up a pixel at a time, a handful
+    /// of jumps a second where every frame should move it a little. The centre of the word's ink,
+    /// read every 8 ms of the rise, never jumps half a pixel.
+    func testASungWordLiftsSmoothlyNotAPixelAtATime() throws {
+        // "steady" is sung for 600 ms: too quick to swell letter by letter, long enough to lift well.
+        let line = LyricLine(timeMs: 0, text: "keep steady now", words: [
+            LyricWord(startMs: 0, endMs: 300, text: "keep"),
+            LyricWord(startMs: 300, endMs: 900, text: "steady"),
+            LyricWord(startMs: 2_000, endMs: 2_300, text: "now"),
+        ])
+        XCTAssertNil(line.growingAt(1), "the fixture's word is not one that swells")
+        let (view, clock) = sweepView()
+        let room = LyricsPanelMetrics.glowRoom
+        func centre(at position: Int) throws -> Double {
+            let frame = sweepFrame(view, line, clock, at: position)
+            let layout = view.textLayout(forWidth: view.bounds.width)
+            let row = try XCTUnwrap(layout.rows.first)
+            let (from, to) = layout.span(line.wordSpans[1], row: 0)
+            var weight = 0.0, moment = 0.0
+            for y in Int((row.top + room - 6) * frame.scale)..<Int((row.bottom + room) * frame.scale) {
+                for x in Int((from + room) * frame.scale)..<Int((to + room) * frame.scale) {
+                    let index = y * frame.width + x
+                    guard frame.whole.indices.contains(index) else { continue }
+                    weight += Double(frame.whole[index])
+                    moment += Double(frame.whole[index]) * Double(y)
+                }
+            }
+            XCTAssertGreaterThan(weight, 0, "\(position) ms: the word is not drawn")
+            return moment / max(weight, 1)
+        }
+        // Most of the rise: the first 600 ms from the word's start (300), three quarters of the way.
+        let centres = try stride(from: 300, through: 900, by: 8).map { try centre(at: $0) }
+        let travel = (centres.first ?? 0) - (centres.last ?? 0)
+        XCTAssertGreaterThan(travel, 2, "the word lifts a few device pixels (\(travel))")
+        let steps = zip(centres, centres.dropFirst()).map { abs($1 - $0) }
+        XCTAssertLessThan(steps.max() ?? 1, 0.5, "the lift jumps a pixel at a time: largest step \(steps.max() ?? 0) px of \(travel) px")
+    }
+
+    /// Only the lead voice lifts its words. The answering vocal under it still sweeps, but lifting
+    /// its words too made the row look busy (Android leaves them on the line). Each word's ink is
+    /// read in the panel as it starts and most of the way through: "home" on the lead goes up,
+    /// "calling" on the backing vocal stays where it is.
+    func testOnlyTheLeadVoiceLiftsTheWordBeingSung() throws {
+        try XCTSkipIf(UIAccessibility.isReduceMotionEnabled, "system Reduce Motion is on in this simulator: no voice lifts")
+        let clock = LyricFrameClock()
+        clock.reset(positionMs: 6_700, isPlaying: false)
+        let host = hostLyricsPanel(lines: lines, clock: clock, settings: makeTestSettings())
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        let lead = try XCTUnwrap(host.lyricsVoice("You keep on calling me home"), "the lead voice is on screen")
+        let backing = try XCTUnwrap(host.view.lyricsDescendants(of: LyricLineUIView.self).first { $0.line.text == "calling me home" },
+                                    "the backing vocal is on screen")
+
+        // The height of the middle of word `index`'s ink in `view` at `position`, in device pixels.
+        // Every letter is drawn at full brightness (the dim copy at 1 under the lit one, no glow), as
+        // `sweepFrame`'s `whole` is: the sweep crossing a word shifts the middle of its brightness
+        // by itself, so only a lift moves this.
+        func inkCentre(_ view: LyricLineUIView, word index: Int, at position: Int) throws -> Double {
+            clock.reset(positionMs: position, isPlaying: false)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            view.configure(line: view.line, style: view.style, rightToLeftLayout: false, dimAlpha: 1, glowAlpha: 0,
+                           clock: clock, animated: false)
+            view.layoutIfNeeded()
+            let (width, values) = redChannel(of: view, at: position)
+            let scale = CGFloat(width) / view.bounds.width
+            let layout = view.textLayout(forWidth: view.bounds.width)
+            let span = view.line.wordSpans[index]
+            let rowIndex = try XCTUnwrap(layout.row(ofCharacter: span.lowerBound))
+            let row = layout.rows[rowIndex]
+            let room = view.style.room
+            let (from, to) = layout.span(span, row: rowIndex)
+            var weight = 0.0, moment = 0.0
+            for y in max(Int((row.top + room - 6) * scale), 0)..<Int((row.bottom + room) * scale) {
+                for x in Int((from + room) * scale)..<Int((to + room) * scale) {
+                    let pixel = y * width + x
+                    guard values.indices.contains(pixel) else { continue }
+                    weight += Double(values[pixel])
+                    moment += Double(values[pixel]) * Double(y)
+                }
+            }
+            XCTAssertGreaterThan(weight, 0, "\(position) ms: the word is not drawn")
+            return moment / max(weight, 1)
+        }
+
+        // "home" is the lead's last word, 6.7 to 7.6 s; "calling" opens the backing vocal, 7.0 to 7.5 s.
+        let leadTravel = try inkCentre(lead, word: 5, at: 6_700) - inkCentre(lead, word: 5, at: 7_300)
+        let backingTravel = try inkCentre(backing, word: 0, at: 7_000) - inkCentre(backing, word: 0, at: 7_400)
+        XCTAssertGreaterThan(leadTravel, 1, "the lead's word lifts (\(leadTravel) px)")
+        XCTAssertEqual(backingTravel, 0, accuracy: 0.1, "the backing vocal's word stays on its line (\(backingTravel) px)")
+    }
+
+    /// A right-to-left line sits on the right by its own words, in an app laid out left to right;
+    /// a left-to-right line stays on the left. In a duet each singer keeps their lane whatever the
+    /// words.
+    func testARightToLeftLineIsRightAlignedByItsOwnDirection() throws {
+        let hebrew = "האור שלנו", english = "Our light"
+        func edges(of text: String, in lines: [LyricLine]) throws -> (left: CGFloat, right: CGFloat, width: CGFloat) {
+            let clock = LyricFrameClock()
+            clock.reset(positionMs: 1_000, isPlaying: false)
+            let host = hostLyricsPanel(lines: lines, clock: clock, settings: makeTestSettings())
+            let view = try XCTUnwrap(host.lyricsVoice(text), "\(text) is on screen")
+            let layout = view.textLayout(forWidth: view.bounds.width)
+            let row = try XCTUnwrap(layout.rows.first)
+            return (row.left, row.right, layout.container.size.width)
+        }
+
+        let single = [LyricLine(timeMs: 1_000, text: hebrew, sungUntilMs: 3_000),
+                      LyricLine(timeMs: 3_000, text: english, sungUntilMs: 5_000)]
+        let rightToLeft = try edges(of: hebrew, in: single)
+        XCTAssertGreaterThan(rightToLeft.right, rightToLeft.width - 2, "the Hebrew line ends at the row's right edge")
+        XCTAssertGreaterThan(rightToLeft.left, 40, "and starts well in from the left")
+        let leftToRight = try edges(of: english, in: single)
+        XCTAssertEqual(leftToRight.left, 0, accuracy: 1, "the English line starts at the left edge")
+
+        let duet = [LyricLine(timeMs: 1_000, text: hebrew, sungUntilMs: 3_000, alignment: .start),
+                    LyricLine(timeMs: 3_000, text: english, sungUntilMs: 5_000, alignment: .end)]
+        // The left edge is the ink's, which for right-to-left glyphs can overhang the row's start.
+        let firstLane = try edges(of: hebrew, in: duet)
+        XCTAssertLessThan(firstLane.left, 1, "the first singer's lane is the left, Hebrew or not")
+        XCTAssertLessThan(firstLane.right, firstLane.width - 40, "and it stays well clear of the right")
+    }
+
+    /// A line grows as it lights and shrinks as it dims about the side its words sit at, so the edge
+    /// they are read from stays put: a Hebrew line on the right keeps its right edge, an English line
+    /// on the left keeps its left one, whichever way the app is laid out.
+    func testALineLightsAndDimsWithoutMovingTheEdgeItIsReadFrom() throws {
+        let hebrew = "האור שלנו בלילה", english = "Our light at night"
+        let lines = [LyricLine(timeMs: 1_000, text: hebrew, sungUntilMs: 3_000),
+                     LyricLine(timeMs: 3_000, text: english, sungUntilMs: 5_000),
+                     LyricLine(timeMs: 5_000, text: "And on we go", sungUntilMs: 7_000)]
+        for layoutDirection in [LayoutDirection.leftToRight, .rightToLeft] {
+            let clock = LyricFrameClock()
+            clock.reset(positionMs: 1_500, isPlaying: false)
+            let host = hostLyricsPanel(lines: lines, clock: clock, settings: makeTestSettings(), layoutDirection: layoutDirection)
+            // The left and right ends of `text`'s first row in the window at `positionMs`, once the row has settled.
+            func ends(of text: String, at positionMs: Int) throws -> (left: CGFloat, right: CGFloat) {
+                clock.reset(positionMs: positionMs, isPlaying: false)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.7))
+                let view = try XCTUnwrap(host.lyricsVoice(text), "\(text) is on screen")
+                let row = try XCTUnwrap(view.textLayout(forWidth: view.bounds.width).rows.first)
+                let room = view.style.room
+                return (view.convert(CGPoint(x: row.left + room, y: 0), to: nil).x,
+                        view.convert(CGPoint(x: row.right + room, y: 0), to: nil).x)
+            }
+            let lit = try ends(of: hebrew, at: 1_500), dimmed = try ends(of: hebrew, at: 3_500)
+            XCTAssertGreaterThan(abs(lit.left - dimmed.left), 0.5, "\(layoutDirection): the Hebrew line shrinks as it dims")
+            XCTAssertEqual(lit.right, dimmed.right, accuracy: 0.5, "\(layoutDirection): the Hebrew line's right edge holds")
+            let litEnglish = try ends(of: english, at: 3_500), dimmedEnglish = try ends(of: english, at: 5_500)
+            XCTAssertGreaterThan(abs(litEnglish.right - dimmedEnglish.right), 0.5, "\(layoutDirection): the English line shrinks as it dims")
+            XCTAssertEqual(litEnglish.left, dimmedEnglish.left, accuracy: 0.5, "\(layoutDirection): the English line's left edge holds")
+        }
     }
 
     // MARK: Handover motion (Android: PlayerLyrics.kt, the follow effect and ScrollRun)
@@ -434,52 +968,6 @@ final class SyncedLyricsPanelTests: XCTestCase {
         XCTAssertNil(LyricFollow.jump.animation)
     }
 
-    /// The fan-out schedule against Android's own formula (PlayerLyrics.kt:359-366, 1804-1868):
-    /// `delay = clamp(behind, 0, 3) * 0.06 * D`, span `D * 1.18`, and a row's offset
-    /// `delta * (ease(e / D) - ease((e - delay) / D))` on cubic-bezier(0.41, 0, 0.12, 0.99).
-    /// Expected values are that formula worked by hand with an independent bezier solve, not read
-    /// back from the helper.
-    func testTheRowsFanOutOnAndroidsSchedule() {
-        let d = 500
-        XCTAssertEqual([1, 2, 3, 4, 0, -2].map { LyricHandover.delayMs(behind: $0, durationMs: d) }, [30, 60, 90, 90, 0, 0])
-        XCTAssertEqual(LyricHandover.delayMs(behind: 3, durationMs: 350), 63, accuracy: 0.001)
-        XCTAssertEqual(LyricHandover.spanMs(durationMs: d), 590, accuracy: 0.001)
-        XCTAssertEqual(LyricHandover.spanMs(durationMs: 350), 413, accuracy: 0.001)
-
-        // Which rows trail: those after the focus row on a forward move, those before it on a back move.
-        XCTAssertEqual(LyricHandover.behind(index: 5, focus: 3, delta: 61), 2)
-        XCTAssertEqual(LyricHandover.behind(index: 2, focus: 3, delta: 61), -1)
-        XCTAssertEqual(LyricHandover.behind(index: 1, focus: 3, delta: -61), 2)
-        XCTAssertEqual(LyricHandover.behind(index: 4, focus: 3, delta: -61), -1)
-
-        // Nothing at the start, nothing once the span is over, and the hand-worked points between.
-        func shift(_ delta: CGFloat, _ elapsed: Double, _ delay: Double) -> CGFloat {
-            LyricHandover.shift(delta: delta, elapsedMs: elapsed, durationMs: d, delayMs: delay)
-        }
-        XCTAssertEqual(shift(61, 0, 90), 0, accuracy: 0.001)
-        XCTAssertEqual(shift(61, 590, 90), 0, accuracy: 0.001)
-        XCTAssertEqual(shift(61, 900, 90), 0, accuracy: 0.001)
-        for (elapsed, expected) in [(100.0, 8.713), (200, 29.442), (300, 11.546), (400, 4.337), (500, 1.107)] {
-            XCTAssertEqual(shift(61, elapsed, 90), CGFloat(expected), accuracy: 0.05, "behind 3 at \(elapsed) ms")
-        }
-        XCTAssertEqual(shift(61, 100, 30), 5.314, accuracy: 0.05)
-        XCTAssertEqual(shift(61, 200, 30), 7.952, accuracy: 0.05)
-        XCTAssertEqual(shift(-61, 100, 90), -8.713, accuracy: 0.05, "a back move trails the other way")
-        XCTAssertEqual(shift(61, 200, 0), 0, "a row with no delay moves with the list")
-
-        // Never negative, and the peak trail of a 61 pt move.
-        func peak(_ delta: CGFloat, behind: Int) -> CGFloat {
-            let delay = LyricHandover.delayMs(behind: behind, durationMs: d)
-            let trail = stride(from: 0.0, through: 590, by: 1).map { shift(delta, $0, delay) }
-            XCTAssertGreaterThanOrEqual(trail.min() ?? 0, 0)
-            return trail.max() ?? 0
-        }
-        XCTAssertEqual(peak(61, behind: 3), 29.8, accuracy: 0.5)
-        XCTAssertEqual(peak(61, behind: 2), 21.5, accuracy: 0.5)
-        XCTAssertEqual(peak(61, behind: 1), 11.4, accuracy: 0.5)
-        XCTAssertEqual(peak(143, behind: 3), 69.8, accuracy: 0.5)
-    }
-
     /// With the in-app Reduce animation toggle on, a line change still travels: the new line's row
     /// is seen part way to its place in frames between the two, not in one jump (it used to snap).
     func testALineChangeStillGlidesWithTheInAppAnimationToggleOn() {
@@ -500,37 +988,6 @@ final class SyncedLyricsPanelTests: XCTestCase {
         XCTAssertGreaterThan(between.count, 2, "seen part way along, not jumped (\(between.count) frames between)")
     }
 
-    /// The rows after the new line set off later than the list does and catch up, one a little
-    /// behind the next (30, 60, 90 ms at a 500 ms change), so the page opens and closes like
-    /// Android's rather than moving as one block. Seen as each row's distance from the new line
-    /// opening past where it rests, then closing again.
-    func testRowsBelowTheNewLineTrailTheScrollThenCatchUp() throws {
-        try XCTSkipIf(UIAccessibility.isReduceMotionEnabled, "system Reduce Motion is on in this simulator: the fan-out is switched off with it")
-        let clock = LyricFrameClock()
-        clock.reset(positionMs: 10_000, isPlaying: false)
-        let host = hostLyricsPanel(lines: lyricsHandoverLines, clock: clock, settings: makeTestSettings())
-        RunLoop.main.run(until: Date().addingTimeInterval(0.8))
-        // Row 3 (several rows tall) hands over to row 4; rows 5, 6, 7 are one, two and three behind.
-        let texts = [4, 5, 6, 7].map { lyricsHandoverLines[$0].text }
-        let initial = host.recordLyricsTops(of: texts, seconds: 0.03).first
-        guard let initial else { return XCTFail("rows 4 to 7 are not on screen") }
-
-        clock.report(positionMs: 11_700, isPlaying: false)
-        let frames = host.recordLyricsTops(of: texts, seconds: 1.0)
-        guard let last = frames.last else { return XCTFail("no frames") }
-        // How far below its place, next to the new line, each trailing row is at its worst.
-        let trails = (1...3).map { row in frames.map { ($0[row] - $0[0]) - (last[row] - last[0]) }.max() ?? 0 }
-        // Sampled peaks, so the margins are loose: a loaded simulator samples less often and can miss
-        // the top of a ~11 pt trail. Without the fan-out every trail is 0.
-        XCTAssertGreaterThan(trails[0], 3, "one row behind trails the page (\(trails))")
-        XCTAssertGreaterThan(trails[1], trails[0], "two behind trails further (\(trails))")
-        XCTAssertGreaterThan(trails[2], trails[1], "three behind trails furthest (\(trails))")
-        // And they all arrive: the spacing is what it was before the change.
-        for row in 1...3 {
-            XCTAssertEqual(last[row] - last[0], initial[row] - initial[0], accuracy: 1.5, "row \(row + 4) catches up")
-        }
-    }
-
     /// A line that lands while the page is still moving to the last one comes to rest at
     /// the follow top. An animated scrollTo issued mid-move used to be lost, leaving the sung line a
     /// row low in about half the runs, so the handover is repeated.
@@ -547,11 +1004,11 @@ final class SyncedLyricsPanelTests: XCTestCase {
             RunLoop.main.run(until: Date().addingTimeInterval(0.2))
             clock.report(positionMs: 14_600, isPlaying: false)      // row 5's, 200 ms into that move
             RunLoop.main.run(until: Date().addingTimeInterval(1.2))
-            rests.append((host.lyricsVoice(next)?.drawnTopInWindow ?? 0) - 120)
+            rests.append((host.lyricsVoice(next)?.drawnTopInWindow ?? 0) - 120 - host.lyricsRestTop)
             host.view.window?.isHidden = true
         }
-        XCTAssertTrue(rests.allSatisfy { abs($0 - 30) <= 1.5 },
-                      "the new line rests 30 pt below the panel's top every time: \(rests.map { Int($0) })")
+        XCTAssertTrue(rests.allSatisfy { abs($0) <= 1.5 },
+                      "the new line comes to rest at the follow top every time, off by: \(rests.map { Int($0) })")
     }
 
     /// Through an instrumental break, the rows below the three dots travel with the page
@@ -607,12 +1064,12 @@ final class SyncedLyricsPanelTests: XCTestCase {
         let deadline = Date().addingTimeInterval(1.0)
         while rested < 3, Date() < deadline {
             RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-            if let top = host.lyricsVoice(after)?.drawnTopInWindow, abs(top - 120 - 30) <= 1 { rested += 1 } else { rested = 0 }
+            if let top = host.lyricsVoice(after)?.drawnTopInWindow, abs(top - 120 - host.lyricsRestTop) <= 1 { rested += 1 } else { rested = 0 }
         }
         uiSnapshot(host, "lyrics-after-break")
         guard let voice = host.lyricsVoice(after) else { return XCTFail("the line after the break is not on screen") }
         let top = voice.drawnTopInWindow - 120
-        XCTAssertEqual(top, 30, accuracy: 1, "the line after the break rests 30 pt below the panel's top")
+        XCTAssertEqual(top, host.lyricsRestTop, accuracy: 1, "the line after the break rests at the follow top")
     }
 
     /// The gap opens on the first placement before playback reaches its stamp. It

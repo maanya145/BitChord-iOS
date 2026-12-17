@@ -29,9 +29,14 @@ final class LyricFrameClock {
     /// Called on every advance with the new position, before listeners draw.
     var onTick: ((Int) -> Void)?
 
+    /// The player's speed, taken with each report and as it changes: between reports the words move
+    /// at it, from where the old speed had them when it changed.
+    var rate: Double = 1 {
+        didSet { if rate != oldValue { reconciler.changeRate(rate, atMs: Self.ms(now())) } }
+    }
+
     private var reconciler: LyricClockReconciler
     private var reportedMs = 0
-    private var reportedAt: CFTimeInterval = 0
     private var displayLink: CADisplayLink?
     private let listeners = NSHashTable<AnyObject>.weakObjects()
     /// Frames the clock must keep ticking for even while paused (the translation particles).
@@ -41,8 +46,12 @@ final class LyricFrameClock {
     /// Coming back re-syncs at once (Android restarts its clock effect on `foreground`).
     var isRunnable = true {
         didSet {
-            if isRunnable, !oldValue { resync() }
-            if !isRunnable { lastFrameAt = nil }
+            // Coming back publishes even when nothing moved: reports while away were not published.
+            if isRunnable, !oldValue { resync(); publish() }
+            if !isRunnable {
+                lastFrameAt = nil
+                steadyReports = 0
+            }
             updateLink()
         }
     }
@@ -50,6 +59,10 @@ final class LyricFrameClock {
     /// Reads the engine's position and play state (offset applied) directly, without waiting for
     /// the next report to make its way through SwiftUI. Used to re-sync the moment frames resume.
     var source: (@MainActor () -> (positionMs: Int, isPlaying: Bool))?
+    /// The engine's position this instant (offset applied), cheap enough to read every frame. Read
+    /// only while playing and not yet advancing: after a start or a seek the words move from the
+    /// first frame the song has, rather than at the next report.
+    var live: (@MainActor () -> Int)?
 
     /// When the last frame arrived; a longer silence than ``frameGap`` means frames stopped (the
     /// window was covered, the app was inactive) and the clock re-syncs before carrying on.
@@ -58,6 +71,12 @@ final class LyricFrameClock {
 
     private var comparedWithPlayer = false
     private static let comparisonAtMs = 5_000
+    /// Reports taken in a row with frames running and the song moving. The comparison waits for a
+    /// few: before that the displayed position is whatever was left when the panel was last shown.
+    private var steadyReports = 0
+    private static let comparisonAfterReports = 3
+    /// How recently a frame must have drawn for the displayed position to be one frames carried.
+    private static let recentFrame: CFTimeInterval = 0.05
 
     /// A monotonic clock in seconds; injectable for tests.
     var now: () -> CFTimeInterval = { CACurrentMediaTime() }
@@ -72,12 +91,12 @@ final class LyricFrameClock {
     /// A new track: forget the last one's reports so its position can't be taken for a seek.
     func reset(positionMs: Int, isPlaying: Bool) {
         let at = now()
-        reconciler = LyricClockReconciler(initialReportedMs: positionMs, initialObservedAtMs: Int((at * 1_000).rounded()), initialPlaying: isPlaying)
+        reconciler = LyricClockReconciler(initialReportedMs: positionMs, initialObservedAtMs: Self.ms(at), initialPlaying: isPlaying, rate: rate)
         self.positionMs = positionMs
         self.isPlaying = isPlaying
         reportedMs = positionMs
-        reportedAt = at
         comparedWithPlayer = false
+        steadyReports = 0
         publish()
         updateLink()
     }
@@ -89,14 +108,16 @@ final class LyricFrameClock {
         positionMs = reconciler.reconcile(
             displayedMs: displayed,
             reportedMs: reported,
-            observedAtMs: Int((at * 1_000).rounded()),
+            observedAtMs: Self.ms(at),
             isPlaying: isPlaying
         )
-        logComparison(displayed: displayed, reported: reported)
+        logComparison(displayed: displayed, reported: reported, at: at)
+        steadyReports = isRunnable && reconciler.isAdvancing ? steadyReports + 1 : 0
         reportedMs = reported
-        reportedAt = at
         self.isPlaying = isPlaying
-        publish()
+        // Off screen or in the background, nobody sees the words: the panel kept following each
+        // line and scrolling a list nobody could see on every report. It catches up on coming back.
+        if isRunnable { publish() }
         updateLink()
     }
 
@@ -111,16 +132,21 @@ final class LyricFrameClock {
         report(positionMs: current.positionMs, isPlaying: current.isPlaying)
     }
 
-    /// One frame: advance from the authoritative report, not the held display value — otherwise
-    /// each small correction would accumulate into permanent drift.
-    func advance() {
-        let at = now()
-        let resumed = lastFrameAt.map { at - $0 > Self.frameGap } ?? true
-        lastFrameAt = at
-        if resumed { resync() }
+    /// One frame, to be shown at `frameTime` (on the ``now`` clock): advance from the authoritative
+    /// report, not the held display value, or each small correction would accumulate into permanent
+    /// drift. The words are carried to when the frame will be seen, not to when it is drawn.
+    func advance(to frameTime: CFTimeInterval) {
+        let resumed = lastFrameAt.map { frameTime - $0 > Self.frameGap } ?? true
+        lastFrameAt = frameTime
+        if resumed {
+            steadyReports = 0
+            resync()
+        }
+        if isPlaying, !reconciler.isAdvancing, let sample = live?(), sample > reportedMs {
+            report(positionMs: sample, isPlaying: true)
+        }
         if reconciler.isAdvancing {
-            let elapsed = Int(((now() - reportedAt) * 1_000).rounded())
-            positionMs = max(positionMs, reportedMs + max(elapsed, 0))
+            positionMs = max(positionMs, reconciler.carriedMs(atMs: Self.ms(frameTime)))
         }
         publish()
         if !isPlaying && now() >= animatingUntil { updateLink() }
@@ -128,11 +154,17 @@ final class LyricFrameClock {
 
     /// Once a song, some seconds in with the lyrics showing: the words against the player they follow.
     /// Against the sound the player's clock can't be read, so this says which side an early lyric is on.
-    private func logComparison(displayed: Int, reported: Int) {
-        // Advancing: not paused, and this report isn't a seek.
-        guard !comparedWithPlayer, reconciler.isAdvancing, isRunnable, reported >= Self.comparisonAtMs else { return }
+    /// The displayed position is compared with the report as it arrives, once frames have carried it
+    /// across three steady reports; a panel that has just opened would otherwise compare a position
+    /// a whole report old.
+    private func logComparison(displayed: Int, reported: Int, at: CFTimeInterval) {
+        guard !comparedWithPlayer, isRunnable, reconciler.isAdvancing,
+              steadyReports >= Self.comparisonAfterReports, reported >= Self.comparisonAtMs,
+              let lastFrameAt, at - lastFrameAt < Self.recentFrame else { return }
         comparedWithPlayer = true
-        TrackLog.i("Lyrics", "lyric clock \(displayed)ms, player \(reported)ms: the words are \(displayed - reported)ms ahead of the player")
+        // What the next frame would show at this moment: the last frame's position plus the time since.
+        let carried = displayed + Int(((at - lastFrameAt) * 1_000 * rate).rounded())
+        TrackLog.i("Lyrics", "lyric clock \(carried)ms, player \(reported)ms: the words are \(carried - reported)ms ahead of the player")
     }
 
     /// Keeps frames coming for `seconds` even while paused.
@@ -150,6 +182,8 @@ final class LyricFrameClock {
     }
 
     var isTicking: Bool { displayLink != nil }
+
+    private static func ms(_ time: CFTimeInterval) -> Int { Int((time * 1_000).rounded()) }
 
     private func publish() {
         onTick?(positionMs)
@@ -192,7 +226,8 @@ private final class LyricDisplayLinkTarget {
     @objc func step(_ link: CADisplayLink) {
         MainActor.assumeIsolated {
             guard let clock else { return link.invalidate() }
-            clock.advance()
+            // The display link's timestamps are on the host clock `CACurrentMediaTime()` reads.
+            clock.advance(to: link.targetTimestamp)
         }
     }
 }

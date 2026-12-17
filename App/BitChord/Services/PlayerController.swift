@@ -40,6 +40,10 @@ struct QueueNotice: Identifiable, Hashable {
 protocol PlaybackEventObserver: AnyObject {
     /// `song` became the current track. `previous` finished (`listened`) or was skipped.
     func playback(didStart song: Song, durationMs: Int64, isPlaying: Bool, previous: Song?, previousListened: Bool, previousPositionMs: Int64)
+    /// `song` became the current track by a version swap of the row already playing: the listen
+    /// carries on, so nothing may book it as a new play. A listener that shows what the queue now
+    /// holds (the widget, the offline backup) refreshes from this.
+    func playback(didSwapTo song: Song)
     func playback(didChangePlaying isPlaying: Bool, song: Song, positionMs: Int64, durationMs: Int64)
     /// Every checkpoint while playing (about every five seconds) and on pause/seek.
     func playback(progress song: Song, positionMs: Int64, durationMs: Int64, isPlaying: Bool)
@@ -51,6 +55,7 @@ protocol PlaybackEventObserver: AnyObject {
 
 extension PlaybackEventObserver {
     func playback(didStart song: Song, durationMs: Int64, isPlaying: Bool, previous: Song?, previousListened: Bool, previousPositionMs: Int64) {}
+    func playback(didSwapTo song: Song) {}
     func playback(didChangePlaying isPlaying: Bool, song: Song, positionMs: Int64, durationMs: Int64) {}
     func playback(progress song: Song, positionMs: Int64, durationMs: Int64, isPlaying: Bool) {}
     func playbackDidStop() {}
@@ -121,6 +126,10 @@ final class PlayerController {
     /// isn't loaded into the engine a second time.
     @ObservationIgnored private var followingEngine = false
     @ObservationIgnored private var lastStartedSong: Song?
+    /// The row whose other cut a version swap is loading (Android's `swappingMediaId`): when that
+    /// row starts, the listen it carries on must not be booked as a new play. Consumed by the next
+    /// start, whatever it is, so a swap whose load failed can never swallow the track after it.
+    @ObservationIgnored private var swappedRow: (queueEntryId: String?, videoId: String)?
     /// The last checkpointed position of each item, in ms. The engine resets its own `position`
     /// before announcing a track it had to open itself (nothing preloaded, or a skip), so the
     /// track that just ended is read from here.
@@ -211,6 +220,13 @@ final class PlayerController {
         if engine.duration > 0 { return engine.duration }
         return TimeInterval(currentSong?.durationMillis ?? 0) / 1_000
     }
+    /// How long the copy playing is, for the lyrics to be matched against: its source's catalogue
+    /// figure when it states one, since a decoder can be a second or more off it; else
+    /// ``duration``. Nil while a copy is opening and not yet known.
+    var copyDuration: TimeInterval? {
+        if let seconds = currentStream?.durationSeconds, seconds > 0 { return TimeInterval(seconds) }
+        return currentStream == nil && !isLocalItem ? nil : duration
+    }
     var shuffleEnabled: Bool { queue.state.shuffleEnabled }
     var repeatMode: RepeatMode { queue.state.repeatMode }
     var isAutoplayEnabled: Bool { queue.isAutoplayEnabled }
@@ -288,6 +304,14 @@ final class PlayerController {
     /// the list around it as context. `source` names where it was started, for "Playing from".
     @discardableResult
     func play(_ songs: [Song], startAt index: Int = 0, source: QueueSource? = nil) -> QueueEditResult {
+        // A Spotify page lists tracks not yet found on YouTube Music (or never found); those can't
+        // be queued, so the rest play in their order, and choosing one plays nothing
+        // (MainActivity's `playFrom`).
+        if songs.indices.contains(index), songs[index].isUnresolvedSpotify { return .ignored }
+        let skipped = songs.prefix(max(index, 0)).filter(\.isUnresolvedSpotify).count
+        let songs = songs.playable
+        guard !songs.isEmpty else { return .ignored }
+        let index = index - skipped
         let result: QueueEditResult
         if let source {
             result = queue.playFrom(songs, index: index, source: source)
@@ -749,6 +773,7 @@ final class PlayerController {
         // here, at the aligned position.
         queue.replaceItems(in: index..<(index + 1), with: [swapped])
         currentStream = nil
+        swappedRow = (swapped.queueEntryId, swapped.videoId)
         engine.load(sources.item(for: swapped), startingAt: TimeInterval(positionMs) / 1_000, playWhenReady: nil)
     }
 
@@ -761,7 +786,9 @@ final class PlayerController {
         } else {
             sources.clearRendition(for: song)
         }
-        reopenCurrent()
+        // An upgrade or its revert: the upgrade controller watches it, so a copy that won't open is
+        // dropped rather than cut to.
+        reopenCurrent(dropIfStillOpening: true)
     }
 
     private func updateTransitionSuspension() {
@@ -770,10 +797,19 @@ final class PlayerController {
 
     /// Same row, same timeline, another copy: crossed over without a gap while it plays (see
     /// ``AudioPlayerEngine/replaceCurrent(with:)``), reopened in place while it's paused.
-    private func reopenCurrent() {
+    private func reopenCurrent(dropIfStillOpening: Bool = false) {
         guard let song = currentSong else { return }
+        let item = sources.item(for: song)
+        // Already on that copy (an upgrade the engine dropped, being reverted): nothing to reopen,
+        // but the dropped copy's factory moved the stream and the playing cache key; put them back,
+        // as the engine's item change would have.
+        guard item.id != engine.currentItem?.id || engine.isSwapping else {
+            sources.playingKeys.becameCurrent(item.id, videoId: song.videoId)
+            if let stream = sources.facts.stream(for: item.id) { currentStream = stream }
+            return
+        }
         currentStream = nil
-        engine.replaceCurrent(with: sources.item(for: song))
+        engine.replaceCurrent(with: item, dropIfStillOpening: dropIfStillOpening)
     }
 
     /// A copy above YouTube (a substitute, an upgrade) that died mid-play is not retried: the row
@@ -1058,6 +1094,11 @@ final class PlayerController {
 
     private func trackStarted(_ song: Song, reason: ItemChangeReason) {
         let previous = lastStartedSong
+        // The swapped cut of the row is the listen already under way carried on, not a track change.
+        let continuedSwap = swappedRow.map { row in
+            row.queueEntryId == song.queueEntryId && row.videoId == song.videoId
+        } ?? false
+        swappedRow = nil
         // The live position is exact when the engine advanced by itself with the next item preloaded,
         // but 0 once it had to open the item (a skip, or nothing preloaded): then the last checkpoint,
         // at most one sampler interval old, is the best there is. A track that ended played from the
@@ -1083,9 +1124,16 @@ final class PlayerController {
         let durationMs = Int64(song.durationMillis)
         let playing = engine.playWhenReady
         lastReportedPlaying = playing
-        observers.values.forEach {
-            $0.playback(didStart: song, durationMs: durationMs, isPlaying: playing, previous: previous,
-                        previousListened: reason.previousEnded, previousPositionMs: previousPosition)
+        observers.values.forEach { observer in
+            // A swap's cut must not be booked anywhere as a new play — a second history row, a
+            // second scrobble, a second listen. Every observer is told about the swap instead;
+            // the ones that only follow what the queue now shows act on it, the rest ignore it.
+            guard !continuedSwap else {
+                observer.playback(didSwapTo: song)
+                return
+            }
+            observer.playback(didStart: song, durationMs: durationMs, isPlaying: playing, previous: previous,
+                              previousListened: reason.previousEnded, previousPositionMs: previousPosition)
         }
         // After the controller's reset and the held stream's application, so a row served from disk
         // (which never went through the resolver) is offered its second look from the moment it

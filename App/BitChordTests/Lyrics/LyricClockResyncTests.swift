@@ -45,7 +45,7 @@ final class LyricClockResyncTests: XCTestCase {
             now += 1.0 / 60
             engine.positionMs = 2_500 + Int((Double(frame) / 60 * 1_000).rounded())
             if frame % 15 == 0 { clock.report(positionMs: engine.positionMs, isPlaying: true) }
-            clock.advance()
+            clock.advance(to: now)
         }
         XCTAssertEqual(clock.positionMs, 3_500, accuracy: 20)
         XCTAssertEqual(line(at: clock.positionMs), 1, "\"Like a lighthouse\"")
@@ -53,7 +53,7 @@ final class LyricClockResyncTests: XCTestCase {
         // Covered: ten seconds with no frames and no reports; the audio keeps going.
         now += 10
         engine.positionMs = 13_500
-        clock.advance()
+        clock.advance(to: now)
         XCTAssertEqual(clock.positionMs, 13_500, accuracy: 20)
         XCTAssertEqual(line(at: clock.positionMs), line(at: engine.positionMs), "the engine's line right after resuming")
         XCTAssertEqual(line(at: clock.positionMs), 4, "\"I hear you over the water\"")
@@ -66,7 +66,7 @@ final class LyricClockResyncTests: XCTestCase {
         let engine = Engine(positionMs: 15_000, isPlaying: true)
         let clock = makeClock(engine: engine, now: { now })
         now += 0.5
-        clock.advance()
+        clock.advance(to: now)
         XCTAssertEqual(clock.positionMs, 15_500, accuracy: 20)
 
         clock.isRunnable = false // .background
@@ -75,6 +75,26 @@ final class LyricClockResyncTests: XCTestCase {
         clock.isRunnable = true // .active
         XCTAssertEqual(clock.positionMs, 25_600, accuracy: 20)
         XCTAssertEqual(line(at: clock.positionMs), line(at: engine.positionMs))
+        clock.isRunnable = false
+    }
+
+    /// Away (the app in the background, the panel off screen), reports still arrive but nobody can
+    /// see the words: the panel used to follow every line and scroll a list nobody saw. Nothing is
+    /// published until the clock is runnable again, and then the engine's position is, at once.
+    func testReportsWhileAwayAreNotPublishedUntilTheClockIsBack() {
+        var now: CFTimeInterval = 50
+        let engine = Engine(positionMs: 15_000, isPlaying: true)
+        let clock = makeClock(engine: engine, now: { now })
+        var published: [Int] = []
+        clock.onTick = { published.append($0) }
+        for step in 1...8 {
+            now += 0.25
+            engine.positionMs = 15_000 + step * 250
+            clock.report(positionMs: engine.positionMs, isPlaying: true)
+        }
+        XCTAssertEqual(published, [], "nothing published while away")
+        clock.isRunnable = true
+        XCTAssertEqual(published.last ?? 0, 17_000, accuracy: 20, "the engine's position the moment it is back")
         clock.isRunnable = false
     }
 
@@ -87,7 +107,7 @@ final class LyricClockResyncTests: XCTestCase {
         now += 3
         engine.positionMs = 5_000
         engine.isPlaying = false
-        clock.advance() // the first frame after the gap
+        clock.advance(to: now) // the first frame after the gap
         XCTAssertEqual(clock.positionMs, 5_000)
         XCTAssertFalse(clock.isPlaying)
         XCTAssertEqual(line(at: clock.positionMs), 2)
@@ -100,7 +120,7 @@ final class LyricClockResyncTests: XCTestCase {
         let engine = Engine(positionMs: 12_000, isPlaying: true)
         let clock = makeClock(engine: engine, now: { now })
         now += 4
-        clock.advance()
+        clock.advance(to: now)
         XCTAssertEqual(clock.positionMs, 16_000, accuracy: 20)
         // Then the engine's first fresh tick lands, a little behind: a correction, held.
         now += 0.1
@@ -114,16 +134,16 @@ final class LyricClockResyncTests: XCTestCase {
         var now: CFTimeInterval = 10
         let engine = Engine(positionMs: 1_000, isPlaying: true)
         let clock = makeClock(engine: engine, now: { now })
-        clock.advance()
+        clock.advance(to: now)
         var reads = 0
         clock.source = { reads += 1; return (engine.positionMs, engine.isPlaying) }
         for _ in 0..<30 {
             now += 1.0 / 60
-            clock.advance()
+            clock.advance(to: now)
         }
         XCTAssertEqual(reads, 0)
         now += 1
-        clock.advance()
+        clock.advance(to: now)
         XCTAssertEqual(reads, 1, "a second without frames is a gap")
     }
 
@@ -138,7 +158,7 @@ final class LyricClockResyncTests: XCTestCase {
         clock.report(positionMs: 0, isPlaying: true)
         for _ in 0..<36 {
             now += 1.0 / 60
-            clock.advance()
+            clock.advance(to: now)
             XCTAssertEqual(clock.positionMs, 0)
         }
         // A quarter second of song later, the first report that has moved.
@@ -146,7 +166,7 @@ final class LyricClockResyncTests: XCTestCase {
         clock.report(positionMs: 250, isPlaying: true)
         XCTAssertEqual(clock.positionMs, 250)
         now += 0.1
-        clock.advance()
+        clock.advance(to: now)
         XCTAssertEqual(clock.positionMs, 350)
     }
 
@@ -159,13 +179,66 @@ final class LyricClockResyncTests: XCTestCase {
         clock.reset(positionMs: 1_000, isPlaying: true)
         clock.report(positionMs: 40_000, isPlaying: true)
         now += 0.18
-        clock.advance()
+        clock.advance(to: now)
         XCTAssertEqual(clock.positionMs, 40_000)
         now += 0.25
         clock.report(positionMs: 40_250, isPlaying: true)
         now += 0.1
-        clock.advance()
+        clock.advance(to: now)
         XCTAssertEqual(clock.positionMs, 40_350)
+    }
+
+    /// With the engine's live position to read, the words leave a seek with the first frame the
+    /// song has moved, not at the next report; and while it has not moved they wait.
+    func testAfterASeekTheWordsMoveWithTheFirstFrameTheSongDoes() {
+        var now: CFTimeInterval = 10
+        var livePositionMs = 40_000
+        let clock = LyricFrameClock()
+        clock.now = { now }
+        clock.isRunnable = false
+        clock.live = { livePositionMs }
+        clock.reset(positionMs: 1_000, isPlaying: true)
+        clock.report(positionMs: 40_000, isPlaying: true)
+        now += 1.0 / 60
+        clock.advance(to: now)
+        XCTAssertEqual(clock.positionMs, 40_000, "a seek still landing holds the words")
+        now += 1.0 / 60
+        livePositionMs = 40_010
+        clock.advance(to: now)
+        XCTAssertEqual(clock.positionMs, 40_010, "moving from the first sample that has")
+        now += 0.1
+        clock.advance(to: now)
+        XCTAssertEqual(clock.positionMs, 40_110, "and carried on between reports from there")
+    }
+
+    /// A frame is drawn a frame before it is seen: it shows where the song will be by then, carried
+    /// from a report taken now, so the words are not a frame behind the sound.
+    func testAFrameShowsTheSongWhereItWillBeWhenTheFrameIsSeen() {
+        let now: CFTimeInterval = 10
+        let clock = LyricFrameClock()
+        clock.now = { now }
+        clock.isRunnable = false
+        clock.reset(positionMs: 30_000, isPlaying: true)
+        clock.advance(to: now + 1.0 / 60)
+        XCTAssertEqual(clock.positionMs, 30_017)
+    }
+
+    /// The speed changes between reports: the next frame moves the words at the new speed, from where
+    /// the old one had them, rather than running on at the old speed until the next report.
+    func testASpeedChangeTakesEffectFromTheNextFrame() {
+        var now: CFTimeInterval = 10
+        let clock = LyricFrameClock()
+        clock.now = { now }
+        clock.isRunnable = false
+        clock.rate = 0.5
+        clock.reset(positionMs: 20_000, isPlaying: true)
+        now += 0.1
+        clock.advance(to: now)
+        XCTAssertEqual(clock.positionMs, 20_050)
+        clock.rate = 2
+        now += 0.1
+        clock.advance(to: now)
+        XCTAssertEqual(clock.positionMs, 20_250, "a tenth of a second at 2x on from where 0.5x had the song")
     }
 
     /// The reconciler's own cases, through the clock: a late report is held, a seek jumps, a
@@ -177,7 +250,7 @@ final class LyricClockResyncTests: XCTestCase {
         clock.isRunnable = false
         clock.reset(positionMs: 1_000, isPlaying: true)
         now += 0.2
-        clock.advance()
+        clock.advance(to: now)
         XCTAssertEqual(clock.positionMs, 1_200)
         clock.report(positionMs: 1_150, isPlaying: true)
         XCTAssertEqual(clock.positionMs, 1_200, "held")

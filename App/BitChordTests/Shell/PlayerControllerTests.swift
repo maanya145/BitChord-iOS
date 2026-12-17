@@ -206,6 +206,42 @@ final class PlayerControllerWiringTests: XCTestCase {
         XCTAssertEqual(harness.player.currentIndex, 0)
         XCTAssertEqual(harness.player.notice?.message, L10n.listenTogetherHostOnlyNotice)
     }
+
+    /// A Spotify page's rows that have no YouTube Music song yet (or never will) are left out of
+    /// the queue, and choosing one plays nothing (MainActivity's `playFrom`).
+    func testPlayLeavesUnmatchedSpotifyRowsOutAndChoosingOneDoesNothing() async throws {
+        let harness = PlayerHarness(test: self)
+        let a = try harness.song("hhhhhhhhhh1")
+        let b = try harness.song("hhhhhhhhhh2")
+        let pending = Song(videoId: SpotifyPage.pendingPrefix + "t1", title: "Pending", artist: "")
+        let missing = Song(videoId: SpotifyPage.missingPrefix + "t2", title: "Missing", artist: "")
+        let source = QueueSource(title: "Road Trip", type: .browse, id: SpotifyPage.prefix + "pl_1")
+
+        XCTAssertEqual(harness.player.play([pending, a, missing, b], startAt: 0, source: source), .ignored)
+        XCTAssertNil(harness.player.currentSong)
+        XCTAssertTrue(harness.queue.state.songs.isEmpty)
+
+        harness.player.play([pending, a, missing, b], startAt: 1, source: source)
+        XCTAssertEqual(harness.queue.state.songs.map(\.videoId), [a.videoId, b.videoId])
+        XCTAssertEqual(harness.player.currentSong?.videoId, a.videoId)
+    }
+
+    /// A Spotify page's Play and Shuffle buttons start on a song that was found.
+    func testPlayAndShuffleStartOnASongThatWasFound() async throws {
+        let harness = PlayerHarness(test: self)
+        let found = try harness.song("hhhhhhhhhh1")
+        let missing = (1...20).map { Song(videoId: SpotifyPage.missingPrefix + "t\($0)", title: "Missing", artist: "") }
+        let page = missing + [found]
+
+        harness.player.play(page.playable, startAt: 0)
+        XCTAssertEqual(harness.player.currentSong?.videoId, found.videoId)
+
+        XCTAssertNotEqual(harness.player.shufflePlay(page.playable), .ignored)
+        XCTAssertEqual(harness.queue.state.songs.map(\.videoId), [found.videoId])
+        XCTAssertEqual(harness.player.shufflePlay(missing.playable), .ignored)
+        XCTAssertEqual(harness.player.play(missing.playable), .ignored)
+        XCTAssertEqual(harness.player.currentSong?.videoId, found.videoId, "nothing found yet: the playing song stays")
+    }
 }
 
 /// Lossless and Atmos: what reaches the engine's processing tap (wave-b-plan "Lossless / Atmos").

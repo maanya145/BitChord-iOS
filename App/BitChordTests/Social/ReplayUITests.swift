@@ -67,6 +67,15 @@ final class ReplayStatsPageTests: XCTestCase {
         XCTAssertEqual(ReplayText.title(periodLabel: "All time"), "Replay · All time")
     }
 
+    /// The genre chart depends on the `replayGenres` setting alone — MusicBrainz needs no key.
+    func testTheGenreChartDependsOnTheReplayGenresSettingAlone() {
+        let settings = makeTestSettings()
+        settings.replayGenres = true
+        XCTAssertTrue(ReplayText.genresAvailable(settings: settings))
+        settings.replayGenres = false
+        XCTAssertFalse(ReplayText.genresAvailable(settings: settings))
+    }
+
     func testTheReplayPageRendersLoadedEmptyAndInRightToLeft() {
         let app = makeSocialApp()
         let full = ReplayPage(source: FixedReplaySource(summaries: [.thisYear: sample()]), period: .thisYear)

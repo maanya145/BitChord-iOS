@@ -58,10 +58,9 @@ extension AudioPlayerEngine: CrossfadeHost {
         let incoming = standby
         active = incoming
         standby = outgoing
-        // The outgoing deck runs up to its track's natural end, where the queue player would advance
-        // into the next track — the one now playing on the other deck — a second time, on top of
-        // itself. With nothing queued it stops there instead, which the controller reads as the tail
-        // being spent.
+        // The outgoing deck runs up to its track's natural end and stops there, which the controller
+        // reads as the tail being spent. It was told so long before (`blendsNext`); from here on its
+        // queued copy is nobody's, and nothing may send it on into the track playing on the other deck.
         outgoing.stopAdvancingToQueued()
         updateAdvancePolicy()
         guard let entry = incoming.current else { return }

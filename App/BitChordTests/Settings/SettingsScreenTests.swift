@@ -47,6 +47,10 @@ final class SettingsSearchTests: XCTestCase {
         XCTAssertEqual(groups.first { $0.id == "storage" }?.rows.count, 3)
     }
 
+    func testSearchingUnlimitedFindsTheCacheLimit() {
+        XCTAssertTrue(ids(SettingsCatalog.groups(visibility: .init(), search: SettingsSearch("unlimited"))).contains(.songCacheLimit))
+    }
+
     func testCrossfadeGoesWhileAutomixIsOn() {
         let groups = SettingsCatalog.groups(visibility: SettingsVisibility(automix: true), search: SettingsSearch(""))
         XCTAssertFalse(ids(groups).contains(.crossfade))
@@ -73,6 +77,14 @@ final class SettingsSearchTests: XCTestCase {
 
     func testNothingMatchingLeavesNoGroups() {
         XCTAssertTrue(SettingsCatalog.groups(visibility: .init(), search: SettingsSearch("zzqx")).isEmpty)
+    }
+
+    /// SettingsSheet.kt's Best Part row: in Advanced, found by its title and Android's keywords.
+    func testTheBestPartRowSitsInAdvancedAndAnswersAndroidsKeywords() {
+        for query in [L10n.showBestPart, "best part", "chorus", "skip", "replayed", "highlight"] {
+            let advanced = SettingsCatalog.groups(visibility: .init(), search: SettingsSearch(query)).first { $0.id == "advanced" }
+            XCTAssertTrue(advanced?.rows.map(\.id).contains(.showBestPart) == true, query)
+        }
     }
 
     /// Android-only rows (PORTING §3) are not offered on iOS.
@@ -162,12 +174,27 @@ final class SettingsQualityTests: XCTestCase {
 
 /// PORTING §2.11 "Storage controls".
 final class SongCacheLimitTests: XCTestCase {
-    func testTheSliderRunsFrom512MBTo10GBIn512MBNotches() {
+    func testTheSliderRunsFrom512MBToOneNotchPast10GB() {
         XCTAssertEqual(SongCacheLimit.minMB, 512)
-        XCTAssertEqual(SongCacheLimit.maxMB, 10_240)
+        XCTAssertEqual(SongCacheLimit.unlimitedStopMB, 10_752)
         XCTAssertEqual(SongCacheLimit.stepMB, 512)
+        for mb in stride(from: 512, through: 10_240, by: 512) {
+            XCTAssertEqual(SongCacheLimit.bytes(ofMegabytes: mb), Int64(mb) * SongCacheLimit.bytesPerMB)
+        }
         XCTAssertEqual(SongCacheLimit.bytes(ofMegabytes: 20_000), AppSettings.maxAudioCacheLimitBytes)
         XCTAssertEqual(SongCacheLimit.bytes(ofMegabytes: 1), AppSettings.defaultAudioCacheLimitBytes)
+    }
+
+    func testTheLastNotchIsUnlimitedBothWays() {
+        XCTAssertEqual(SongCacheLimit.bytes(ofMegabytes: 10_752), .max)
+        XCTAssertEqual(SongCacheLimit.megabytes(ofBytes: .max), 10_752)
+    }
+
+    @MainActor
+    func testTheLastNotchReadsUnlimited() {
+        XCTAssertEqual(SongCacheLimit.label(megabytes: 10_752), L10n.songCacheUnlimited)
+        XCTAssertEqual(SongCacheLimit.subtitle(megabytes: 10_752), L10n.songCacheUnlimitedSubtitle)
+        XCTAssertEqual(SongCacheLimit.label(megabytes: 10_240), "10 GB")
     }
 
     func testSizesReadNaturally() {

@@ -54,7 +54,7 @@ final class ClientCatalogWalkTests: XCTestCase {
     func testAndroidVRRequestCarriesItsDevice() throws {
         let request = try InnerTubeStreamExtractor.playerRequest(
             profile: .androidVR, clientVersion: "1.65.10", videoId: video, visitorData: "CgVISITOR", signatureTimestamp: nil,
-            auth: nil, poToken: nil, language: "en", cpn: "c", now: Date()
+            auth: nil, language: "en", cpn: "c", now: Date()
         )
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
         let client = try XCTUnwrap((body["context"] as? [String: Any])?["client"] as? [String: Any])
@@ -94,7 +94,7 @@ final class ClientCatalogWalkTests: XCTestCase {
             }
             let outcome = await youtube.extractor(catalog: [.visionOS, .androidVR, .ios])
                 .extract(videoId: video, selection: .playback(maxKbps: .max), skip: [])
-            guard case .exhausted(let permanent, _, _) = outcome else {
+            guard case .exhausted(let permanent, _, _, _) = outcome else {
                 XCTFail("\(code): expected the walk to give up, got \(outcome)")
                 continue
             }
@@ -134,7 +134,7 @@ final class ClientCatalogWalkTests: XCTestCase {
         youtube.answer("TVHTML5_SIMPLY", status: "UNPLAYABLE", reason: "This video is unavailable")
         youtube.answer("MWEB", status: "LOGIN_REQUIRED", reason: "Sign in to confirm your age")
         let outcome = await youtube.extractor(cipher: true).extract(videoId: video, selection: .playback(maxKbps: .max), skip: [])
-        guard case .exhausted(let permanent, _, _) = outcome else { return XCTFail("\(outcome)") }
+        guard case .exhausted(let permanent, _, _, _) = outcome else { return XCTFail("\(outcome)") }
         XCTAssertEqual(permanent, .ageRestricted)
         XCTAssertEqual(Set(youtube.playerRequests.map(\.client)), ["VISIONOS", "ANDROID_VR", "WEB_REMIX", "TVHTML5_SIMPLY", "MWEB"])
     }
@@ -144,11 +144,11 @@ final class ClientCatalogWalkTests: XCTestCase {
         youtube.answer("VISIONOS", fixture: "player_visionos_unavailable.json")
         youtube.answer("ANDROID_VR", status: "ERROR", reason: "This video is unavailable")
         var outcome = await youtube.extractor(catalog: [.visionOS, .androidVR]).extract(videoId: video, selection: .playback(maxKbps: .max), skip: [])
-        guard case .exhausted(.removed?, false, _) = outcome else { return XCTFail("\(outcome)") }
+        guard case .exhausted(.removed?, false, _, _) = outcome else { return XCTFail("\(outcome)") }
 
         youtube.answer("ANDROID_VR", status: "UNPLAYABLE", reason: "Something else")
         outcome = await youtube.extractor(catalog: [.visionOS, .androidVR]).extract(videoId: video, selection: .playback(maxKbps: .max), skip: [])
-        guard case .exhausted(nil, _, _) = outcome else { return XCTFail("\(outcome)") }
+        guard case .exhausted(nil, _, _, _) = outcome else { return XCTFail("\(outcome)") }
     }
 
     /// Once per walk: a burned visitor id is replaced and the same client asked again.
@@ -247,7 +247,7 @@ final class ClientCatalogWalkTests: XCTestCase {
         let stream = try found(await youtube.extractor(cipher: true, poTokens: tokens).extract(videoId: video, selection: .playback(maxKbps: .max), skip: []))
         XCTAssertEqual(stream.url.streamQueryValue("pot"), "STREAMING_TOKEN")
         let body = try XCTUnwrap(youtube.playerRequests("WEB_REMIX").first?.jsonBody)
-        XCTAssertEqual((body["serviceIntegrityDimensions"] as? [String: Any])?["poToken"] as? String, "PLAYER_TOKEN")
+        XCTAssertNil(body["serviceIntegrityDimensions"], "Android's WEB_REMIX sends no player-request token")
         XCTAssertEqual(tokens.requested.map(\.videoId), [video], "asked once, for WEB_REMIX only")
         XCTAssertNil(youtube.playerRequests("VISIONOS").first?.jsonBody?["serviceIntegrityDimensions"])
     }

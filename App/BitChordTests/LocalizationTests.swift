@@ -22,6 +22,8 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(L10n.cancel, "Cancel")
         XCTAssertEqual(L10n.songCountPlural(1), "1 song")
         XCTAssertEqual(L10n.songCountPlural(3), "3 songs")
+        XCTAssertEqual(L10n.personalIpad("Kushagra"), "Kushagra’s iPad")
+        XCTAssertEqual(L10n.thisIpad, "This iPad")
     }
 
     func testOverrideSwitchesLanguageWithoutRelaunch() {
@@ -29,6 +31,21 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(L10n.cancel, "Abbrechen")
         LanguageBundle.override = "he"
         XCTAssertEqual(L10n.cancel, "ביטול")
+    }
+
+    /// New strings ship before their translations; until then they read in English, never as a key.
+    func testAStringWithNoTranslationShowsInEnglishInEveryLanguage() throws {
+        for table in ["Localizable", "Browse", "Downloads"] {
+            let english = try XCTUnwrap(Bundle.main.url(forResource: table, withExtension: "strings", subdirectory: nil, localization: "en"))
+            let keys = try XCTUnwrap(NSDictionary(contentsOf: english) as? [String: String]).filter { $0.key != $0.value }.keys
+            XCTAssertFalse(keys.isEmpty, table)
+            for code in LanguageBundle.supported {
+                LanguageBundle.override = code
+                XCTAssertEqual(keys.filter { LanguageBundle.text($0, table: table) == $0 }, [], "\(table) shows keys in \(code)")
+            }
+        }
+        LanguageBundle.override = "de"
+        XCTAssertEqual(L10n.sendCrashReports, "Send crash reports")
     }
 
     func testRussianUsesAllPluralCategories() {

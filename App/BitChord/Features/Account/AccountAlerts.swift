@@ -1,3 +1,4 @@
+import AuthenticationServices
 import BitChordCore
 import Integrations
 import SwiftUI
@@ -274,60 +275,161 @@ struct ListenBrainzTokenAlert: View {
     }
 }
 
-/// Last.fm username and password (Android `LastfmLoginAlert` and its host in MainActivity): the
-/// sign-in runs with the card open, "Signing in…" on the button, and a failure replaces the message
-/// in red.
-struct LastfmLoginAlert: View {
-    let onDismiss: () -> Void
-    /// Exchanges the credentials for a session; injectable so tests don't reach Last.fm.
-    var signIn: (String, String) async throws -> LastFMSessionInfo
+/// Last.fm's approval page in a web authentication sheet (the page Android opens with
+/// ACTION_VIEW): it shares Safari's sign-in and keeps the app running behind it, so the waiting can
+/// continue. Last.fm never calls the callback — the sheet's answer is ignored, because the person
+/// closing the page is not the end of the sign-in, and closing it in code once the session has
+/// arrived must not look like one either.
+@MainActor
+class LastfmApprovalPage {
+    private let urlForToken: (String) -> URL?
+    private var sheet: ASWebAuthenticationSession?
+    private let anchor = LastfmPageAnchor()
 
-    @Environment(AppSettings.self) private var settings
-    @State private var username = ""
-    @State private var password = ""
-    @State private var error: String?
-    @State private var loading = false
-    @FocusState private var focus: Field?
+    init(urlForToken: @escaping (String) -> URL?) {
+        self.urlForToken = urlForToken
+    }
 
-    private enum Field { case username, password }
+    func open(token: String) {
+        guard let url = urlForToken(token) else { return }
+        sheet?.cancel()
+        let sheet = ASWebAuthenticationSession(url: url, callbackURLScheme: "bitchord") { _, _ in }
+        sheet.presentationContextProvider = anchor
+        sheet.prefersEphemeralWebBrowserSession = false
+        sheet.start()
+        self.sheet = sheet
+    }
 
-    var body: some View {
-        let canSubmit = !loading && !username.isBlankText && !password.isBlankText
-        FrostedAlertCard(dismissible: !loading, onDismiss: onDismiss) {
-            AlertBody {
-                AlertHeader(title: L10n.lastfmLogin, message: error ?? L10n.lastfmLoginDescription, isError: error != nil)
-                    .padding(.bottom, 14)
-                AlertTextField(placeholder: L10n.username, text: $username, enabled: !loading,
-                               contentType: .username, submitLabel: .next) { focus = .password }
-                    .focused($focus, equals: .username)
-                AlertTextField(placeholder: L10n.password, text: $password, isSecure: true, enabled: !loading,
-                               contentType: .password) { if canSubmit { submit() } }
-                    .focused($focus, equals: .password)
-                    .padding(.top, 8)
+    func close() {
+        sheet?.cancel()
+        sheet = nil
+    }
+}
+
+/// The window the approval page opens over; without one the page never appears.
+private final class LastfmPageAnchor: NSObject, ASWebAuthenticationPresentationContextProviding {
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        UIApplication.shared.connectedScenes
+            .compactMap { ($0 as? UIWindowScene)?.keyWindow }.first ?? ASPresentationAnchor()
+    }
+}
+
+/// One web sign-in's lifetime (the alert host in MainActivity.kt): "Continue to Last.fm" asks
+/// Last.fm for a token and opens the approval page, then waits for the person to allow it. The
+/// token is kept so the page can be opened again; when an attempt ends it is thrown away, so the
+/// next tap starts over. The alert owns this: closing it stops both the waiting and the page.
+@MainActor
+@Observable
+final class LastfmSignIn {
+    /// What the alert says instead of its description: the way to try again after an expiry,
+    /// another failure's message, or nil.
+    private(set) var error: String?
+    /// A token is out and its approval is being waited for.
+    private(set) var waiting = false
+
+    private var starting = false
+    private var token: String?
+    private var attempt = 0
+    private var task: Task<Void, Never>?
+
+    private let requestToken: () async throws -> String
+    private let awaitSession: (String) async throws -> LastFMSessionInfo
+    private let page: LastfmApprovalPage
+    private let onSession: (LastFMSessionInfo) -> Void
+    private let finish: () -> Void
+
+    init(requestToken: @escaping () async throws -> String,
+         awaitSession: @escaping (String) async throws -> LastFMSessionInfo,
+         page: LastfmApprovalPage,
+         onSession: @escaping (LastFMSessionInfo) -> Void,
+         finish: @escaping () -> Void) {
+        self.requestToken = requestToken
+        self.awaitSession = awaitSession
+        self.page = page
+        self.onSession = onSession
+        self.finish = finish
+    }
+
+    /// The emphasised action: "Continue to Last.fm", or "Open Last.fm again" for the same token
+    /// while its approval is being waited for.
+    func signIn() {
+        if let token {
+            page.open(token: token)
+            return
+        }
+        guard !starting else { return }
+        starting = true
+        error = nil
+        attempt += 1
+        let number = attempt
+        task = Task { [self] in
+            do {
+                let token = try await requestToken()
+                guard number == attempt else { return }
+                self.token = token
+                starting = false
+                waiting = true
+                page.open(token: token)
+                let session = try await awaitSession(token)
+                guard number == attempt else { return }
+                onSession(session)
+                page.close()
+                finish()
+            } catch {
+                guard number == attempt else { return }
+                // The message is under the page.
+                page.close()
+                starting = false
+                waiting = false
+                self.token = nil
+                self.error = AccountScrobbling.webSignInErrorMessage(error)
             }
-            AlertRule()
-            AlertAction(label: loading ? L10n.signingIn : L10n.signIn, emphasised: true, enabled: canSubmit, action: submit)
-            AlertRule()
-            AlertAction(label: L10n.cancel, enabled: !loading, action: onDismiss)
         }
     }
 
-    private func submit() {
-        loading = true
-        error = nil
-        let name = username.trimmingCharacters(in: .whitespacesAndNewlines)
-        let secret = password
-        Task {
-            do {
-                let session = try await signIn(name, secret)
-                AccountScrobbling.didSignInToLastfm(session, settings: settings)
-                loading = false
-                onDismiss()
-            } catch {
-                self.error = AccountScrobbling.loginErrorMessage(error)
-                loading = false
+    /// The alert closing: the waiting and the page both stop, and an answer still in the air
+    /// belongs to nobody.
+    func close() {
+        attempt += 1
+        task?.cancel()
+        task = nil
+        page.close()
+    }
+}
+
+/// Last.fm sign-in through Last.fm's own page (Android `LastfmLoginAlert` and its host in
+/// MainActivity): "Continue to Last.fm" asks for a token and opens the approval page, and while
+/// the approval is waited for the button stays live so a page closed by accident can be opened
+/// again. No username or password passes through the app.
+struct LastfmLoginAlert: View {
+    let onDismiss: () -> Void
+    @State private var signIn: LastfmSignIn
+
+    init(onDismiss: @escaping () -> Void, makeSignIn: () -> LastfmSignIn) {
+        self.onDismiss = onDismiss
+        _signIn = State(initialValue: makeSignIn())
+    }
+
+    var body: some View {
+        FrostedAlertCard(onDismiss: dismiss) {
+            AlertBody {
+                AlertHeader(
+                    title: L10n.lastfmLogin,
+                    message: signIn.error ?? (signIn.waiting ? L10n.lastfmWaitingForApproval : L10n.lastfmLoginDescription),
+                    isError: signIn.error != nil
+                )
             }
+            AlertRule()
+            AlertAction(label: signIn.waiting ? L10n.lastfmOpenAgain : L10n.lastfmContinueInBrowser,
+                        emphasised: true, action: signIn.signIn)
+            AlertRule()
+            AlertAction(label: L10n.cancel, action: dismiss)
         }
+    }
+
+    private func dismiss() {
+        signIn.close()
+        onDismiss()
     }
 }
 

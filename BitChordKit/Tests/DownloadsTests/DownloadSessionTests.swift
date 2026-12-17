@@ -223,13 +223,16 @@ final class DownloadCollectionTests: XCTestCase {
     }
 
     /// The id a downloaded playlist opens under has to survive the round trip, and the two device
-    /// folders — which share the `local:` prefix — must not be mistaken for one.
+    /// folders and a playlist kept on the device (Android's `recordIdOf`) — which share the `local:`
+    /// prefix — must not be mistaken for one. A device playlist downloaded whole is still a record.
     func testAPlaylistPageIdRoundTripsAndTheDeviceFoldersAreNotOne() {
         XCTAssertEqual(DownloadLibrary.recordId(of: DownloadLibrary.pageId(for: "VLPL1")), "VLPL1")
         XCTAssertNil(DownloadLibrary.recordId(of: LocalBrowseID.downloads))
         XCTAssertNil(DownloadLibrary.recordId(of: LocalBrowseID.all))
         XCTAssertNil(DownloadLibrary.recordId(of: "VLPL1"))
         XCTAssertNil(DownloadLibrary.recordId(of: LocalBrowseID.playlistPrefix))
+        XCTAssertNil(DownloadLibrary.recordId(of: "local:playlist:sp_local_1"))
+        XCTAssertEqual(DownloadLibrary.recordId(of: DownloadLibrary.pageId(for: "local:playlist:sp_local_1")), "local:playlist:sp_local_1")
     }
 
     func testCollectionsSurviveARelaunch() {

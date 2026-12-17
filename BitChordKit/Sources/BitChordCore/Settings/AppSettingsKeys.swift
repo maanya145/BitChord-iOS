@@ -35,6 +35,7 @@ extension AppSettings {
         case dontRepeatSuggestions = "dont_repeat_suggestions"
         case preferMusicOnly = "prefer_music_only"
         case smartVersionAlignment = "smart_version_alignment"
+        case showBestPart = "show_best_part"
         case audioCacheLimitBytes = "audio_cache_limit_bytes"
 
         // Equalizer
@@ -127,6 +128,7 @@ extension AppSettings {
         // Device-local
         case lastVersionCode = "last_version_code"
         case keepDiagnosticLog = "keep_diagnostic_log"
+        case sendCrashReports = "send_crash_reports"
 
         enum Kind {
             case bool, int, long, float, string
@@ -160,7 +162,7 @@ extension AppSettings {
 
         /// Describes *this device* rather than the configuration, so it is neither exported nor
         /// overwritten by an import (Android's `DEVICE_LOCAL`).
-        var isDeviceLocal: Bool { self == .lastVersionCode || self == .keepDiagnosticLog }
+        var isDeviceLocal: Bool { self == .lastVersionCode || self == .keepDiagnosticLog || self == .sendCrashReports }
     }
 
     /// Credentials: kept in the Keychain (``CredentialStoring``), never in `UserDefaults`, and so
@@ -171,7 +173,6 @@ extension AppSettings {
         case lastfmSecret = "lastfm_secret"
         case listenBrainzToken = "listenbrainz_token"
         case spotifySpdcToken = "spotify_spdc_token"
-        case paxSenixApiKey = "paxsenix_api_key"
         case discordToken = "discord_token"
         case webdavPassword = "webdav_password"
         case smbPassword = "smb_password"

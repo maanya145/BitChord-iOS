@@ -1,5 +1,6 @@
 import BitChordCore
 import Lyrics
+import Observation
 import SwiftUI
 import XCTest
 @testable import BitChord
@@ -76,6 +77,23 @@ final class LyricStripTests: XCTestCase {
         }
         XCTAssertGreaterThanOrEqual(seen, 12)
         XCTAssertEqual(voiceEdges().count, 1, "the old line is gone once the handover ends")
+    }
+
+    /// Playing frame by frame, the strip is told only when the line changes.
+    func testPlayingFramesReachTheStripOnlyAtALineChange() {
+        final class Watch: @unchecked Sendable { var fired = false }
+        let tracker = LyricStripTracker()
+        tracker.lines = [LyricLine(timeMs: 1_000, text: "Hold the light"), LyricLine(timeMs: 5_000, text: "And let it go")]
+        tracker.update(positionMs: 2_000)
+        let watch = Watch()
+        withObservationTracking { _ = tracker.index } onChange: { watch.fired = true }
+        for frame in 0..<187 {
+            tracker.update(positionMs: 2_000 + frame * 16)
+        }
+        XCTAssertFalse(watch.fired, "three seconds of frames inside one line")
+        tracker.update(positionMs: 5_000)
+        XCTAssertTrue(watch.fired)
+        XCTAssertEqual(tracker.index, 1)
     }
 
     /// The status line says who the lyrics are by (LyricsStatusWithChange's status), says nothing

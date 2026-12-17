@@ -51,6 +51,8 @@ struct AccountScreen: View {
                 }
             }
 
+            spotifyGroup
+
             SettingsGroup(header: L10n.richPresence, footer: L10n.richPresenceFooter) {
                 SettingsRow(symbol: AppSymbol.discord, title: L10n.discord,
                             subtitle: AccountScrobbling.discordSubtitle(settings)) {
@@ -77,7 +79,7 @@ struct AccountScreen: View {
             switch which {
             case .lastfmLogin:
                 LastfmLoginAlert(onDismiss: closeAlert,
-                                 signIn: AccountScrobbling.liveLastfmSignIn(settings: settings))
+                                 makeSignIn: { AccountScrobbling.liveLastfmSignIn(settings: settings, finish: closeAlert) })
             default:
                 ListenBrainzTokenAlert(onDismiss: closeAlert)
             }
@@ -89,6 +91,33 @@ struct AccountScreen: View {
             }
         }
         #endif
+    }
+
+    /// Spotify, as on Android: the row, which opens the Spotify screen connected or not, and,
+    /// while connected, Disconnect.
+    @ViewBuilder
+    private var spotifyGroup: some View {
+        SettingsGroup(header: L10n.spotify, footer: L10n.spotifyConnectSubtitle) {
+            Button { router.open(.spotify) } label: {
+                HStack(spacing: 0) {
+                    SpotifyMark()
+                    Spacer().frame(width: SettingsMetrics.iconGap)
+                    SettingsRowText(title: L10n.spotify, subtitle: SpotifyAccount.subtitle(settings))
+                    Spacer(minLength: 12)
+                    SettingsChevron()
+                }
+                .frame(minHeight: 28)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(SettingsRowButtonStyle())
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("account.spotify")
+            if SpotifyAccount.isConnected(settings) {
+                SettingsCenteredActionRow(label: L10n.disconnect) {
+                    SpotifyAccount.disconnect(settings)
+                }
+            }
+        }
     }
 
     @ViewBuilder
@@ -277,5 +306,20 @@ struct AccountSwitchRow: View {
                 .sensoryFeedback(.selection, trigger: isOn)
         }
         .frame(minHeight: 28)
+    }
+}
+
+/// Spotify's own mark (Android's spotify_logo) in the label colour, at a row glyph's size.
+private struct SpotifyMark: View {
+    @ScaledMetric(relativeTo: .body) private var box: CGFloat = SettingsMetrics.iconSize
+
+    var body: some View {
+        Image("SpotifyLogo")
+            .renderingMode(.template)
+            .resizable()
+            .scaledToFit()
+            .foregroundStyle(.primary)
+            .frame(width: box, height: box)
+            .accessibilityHidden(true)
     }
 }

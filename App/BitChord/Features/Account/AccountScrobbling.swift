@@ -77,14 +77,29 @@ enum AccountScrobbling {
         return described.isBlankText ? L10n.loginFailed : described
     }
 
-    /// The live Last.fm sign-in: the client is initialised with the configured key and secret (the
-    /// app's bundled pair unless the user set their own) and asked for a mobile session.
-    static func liveLastfmSignIn(settings: AppSettings) -> (String, String) async throws -> LastFMSessionInfo {
-        let configuration = LastFMConfiguration.resolved(settings: settings)
-        return { username, password in
-            let client = LastFMClient(configuration: configuration, session: BitChordHTTP.session)
-            return try await client.fetchMobileSession(username: username, password: password)
+    /// What a failed web sign-in says: an expired token or the time limit names the way to try
+    /// again; anything else is Last.fm's own message.
+    static func webSignInErrorMessage(_ error: Error) -> String {
+        if let lastfm = error as? LastFMError, lastfm.code == LastFMError.tokenExpiredCode {
+            return L10n.lastfmSignInExpired
         }
+        return loginErrorMessage(error)
+    }
+
+    /// The live web sign-in: a token from the configured endpoint (the app's bundled key and secret
+    /// unless the user set their own), Last.fm's approval page, and the asking that waits for the
+    /// person to allow it.
+    static func liveLastfmSignIn(settings: AppSettings, finish: @escaping () -> Void,
+                                 page: LastfmApprovalPage? = nil) -> LastfmSignIn {
+        let configuration = LastFMConfiguration.resolved(settings: settings)
+        let client = LastFMClient(configuration: configuration, session: BitChordHTTP.session)
+        return LastfmSignIn(
+            requestToken: { try await client.requestToken() },
+            awaitSession: { try await client.awaitSession(token: $0) },
+            page: page ?? LastfmApprovalPage(urlForToken: { configuration.authorizationURL(for: $0) }),
+            onSession: { didSignInToLastfm($0, settings: settings) },
+            finish: finish
+        )
     }
 
     // MARK: Timing sliders (Android SliderRow ranges and steps)

@@ -10,11 +10,12 @@ import Foundation
 /// Two fields are read, in this order:
 ///  - `BITCHORD_LYRICS` (`LRCFormat.wordLyricsField`), this app's own, holding the
 ///    "enhanced" A2 form with the word timings intact;
-///  - the container's standard lyrics field (`©lyr`, Vorbis `LYRICS`, Matroska `LYRICS`),
-///    holding plain `[mm:ss.xx]` LRC — what every other player reads.
+///  - the container's standard lyrics field (`©lyr`, Vorbis `LYRICS`, Matroska `LYRICS`, an
+///    MP3's ID3 `USLT`), holding plain `[mm:ss.xx]` LRC or untimed words: what every other
+///    player reads.
 ///
-/// Never throws. A file that isn't MP4/M4A, FLAC or Matroska/WebM, or is one and has no
-/// lyrics in it, is nil — the caller falls back to the network.
+/// Never throws. A file that isn't MP4/M4A, FLAC, Matroska/WebM or a tagged MP3, or is one and
+/// has no lyrics in it, is nil, and the caller falls back to the network.
 ///
 /// An HLS/DASH offline package (a playlist over a directory of segments) has no container
 /// to read, so its lyrics sit beside the playlist as `lyrics.lrc`; `sidecar(path:)` is tried
@@ -30,12 +31,26 @@ public enum EmbeddedLyrics {
     /// a background executor.
     public static func lyrics(forFileAt url: URL) async -> [LyricLine]? {
         await Task.detached(priority: .utility) {
-            guard let raw = read(url) else { return nil }
+            // A download from an earlier build may carry an instrumental's notice as its lyrics.
+            guard let raw = read(url), let found = lines(raw), !found.isInstrumentalNotice else { return nil }
             // The same last pass the network sources get, so a downloaded track and a
             // streamed one draw their backing vocals the same way.
-            let lines = LRCFormat.parse(raw)
-            return lines.contains(where: { !$0.text.kIsBlank }) ? lines.withBackgroundVocals() : nil
+            return found.withBackgroundVocals().holdingClippedLastWords()
         }.value
+    }
+
+    /// `raw` as lines: LRC where it is stamped, else the words as plain untimed lines, which is
+    /// how most taggers store lyrics and what an MP3's `USLT` usually holds. Nil when there is
+    /// nothing to show.
+    static func lines(_ raw: String) -> [LyricLine]? {
+        let synced = LRCFormat.parse(raw)
+        if synced.contains(where: { !$0.text.kIsBlank }) { return synced }
+        // An LRC header with no stamped lines under it (`[ar:…]`, `[length:…]`) is metadata,
+        // not words to sing.
+        let plain = raw.kLines.map(\.kTrimmed)
+            .filter { !$0.isEmpty && !lrcIDTag.matches($0) }
+            .map { LyricLine(timeMs: 0, text: $0) }
+        return plain.isEmpty ? nil : plain
     }
 
     /// The raw LRC text for the file, preferring this app's word-timed field.
@@ -122,7 +137,7 @@ public enum EmbeddedLyrics {
         return text.kIsBlank ? nil : text
     }
 
-    /// The raw LRC text in `head`, whichever of the three containers it is. Split out so the
+    /// The raw LRC text in `head`, whichever of the four containers it is. Split out so the
     /// parsing can be tested against bytes a tagger just produced.
     public static func fromBytes(_ head: Data) -> String? {
         let bytes = [UInt8](head)
@@ -133,6 +148,8 @@ public enum EmbeddedLyrics {
             found = matroska(bytes)
         } else if isMP4(bytes) {
             found = mp4(bytes)
+        } else if bytes.starts(with: id3Magic) {
+            found = id3(bytes)
         } else {
             found = nil
         }
@@ -299,6 +316,91 @@ public enum EmbeddedLyrics {
         return (value, width)
     }
 
+    // MARK: MP3 (ID3v2)
+
+    /// The first `USLT` frame's text (`ULT` in ID3v2.2): the lyrics field every MP3 tagger
+    /// writes and other players read. Every size here is the file's word, so each is checked
+    /// against the bytes actually read before it is used.
+    ///
+    /// A frame stored compressed, encrypted, grouped or (v2.4) unsynchronised is not undone:
+    /// its bytes are not the text, so it is passed over for a later plain one, and a tag with
+    /// no plain one reads as no lyrics.
+    private static func id3(_ head: [UInt8]) -> String? {
+        guard head.count >= 10 else { return nil }
+        let major = Int(head[3])
+        guard (2...4).contains(major) else { return nil }
+        let flags = Int(head[5])
+        let tagEnd = min(head.count, 10 + syncsafe(head, 6))
+        // v2.2 and v2.3 may unsynchronise the whole tag: FF 00 stands for FF.
+        let bytes = flags & 0x80 != 0 && major < 4 ? deUnsync(head[10..<tagEnd]) : Array(head[10..<tagEnd])
+        var at = 0
+        if flags & 0x40 != 0 && major >= 3 && bytes.count >= 4 {
+            // v2.4 counts the extended header's own size field; v2.3 does not.
+            at += major == 4 ? syncsafe(bytes, 0) : Int(readU32(bytes, 0)) + 4
+        }
+        let idLength = major == 2 ? 3 : 4
+        let headerLength = major == 2 ? 6 : 10
+        let wanted = Array((major == 2 ? "ULT" : "USLT").utf8)
+        while at + headerLength <= bytes.count {
+            if bytes[at] == 0 { break } // padding
+            let size: Int
+            switch major {
+            case 2: size = Int(bytes[at + 3]) << 16 | Int(bytes[at + 4]) << 8 | Int(bytes[at + 5])
+            case 4: size = syncsafe(bytes, at + 4)
+            default: size = Int(readU32(bytes, at + 4))
+            }
+            let body = at + headerLength
+            if size <= 0 || body + size > bytes.count { break }
+            let packed = major == 3 ? bytes[at + 9] & 0xE0 != 0 : major == 4 && bytes[at + 9] & 0x4F != 0
+            if !packed, Array(bytes[at..<(at + idLength)]) == wanted, let text = usltText(bytes, from: body, until: body + size) {
+                return text
+            }
+            at = body + size
+        }
+        return nil
+    }
+
+    /// A `USLT` body: the text encoding, a three-letter language, a terminated description,
+    /// then the lyrics.
+    private static func usltText(_ bytes: [UInt8], from: Int, until: Int) -> String? {
+        guard until - from >= 5 else { return nil }
+        let encoding: String.Encoding
+        switch bytes[from] {
+        case 0: encoding = .isoLatin1
+        case 1: encoding = .utf16 // its byte order mark says which way round
+        case 2: encoding = .utf16BigEndian
+        case 3: encoding = .utf8
+        default: return nil
+        }
+        let wide = encoding == .utf16 || encoding == .utf16BigEndian
+        var at = from + 4
+        while at < until {
+            if !wide && bytes[at] == 0 { at += 1; break }
+            if wide && at + 1 < until && bytes[at] == 0 && bytes[at + 1] == 0 { at += 2; break }
+            at += wide ? 2 : 1
+        }
+        guard at < until, var text = String(bytes: bytes[at..<until], encoding: encoding) else { return nil }
+        if text.unicodeScalars.first == "\u{FEFF}" { text.unicodeScalars.removeFirst() }
+        text = text.kTrimmingEnd(["\0"])
+        return text.kIsBlank ? nil : text
+    }
+
+    private static func syncsafe(_ bytes: [UInt8], _ offset: Int) -> Int {
+        Int(bytes[offset] & 0x7F) << 21 | Int(bytes[offset + 1] & 0x7F) << 14 | Int(bytes[offset + 2] & 0x7F) << 7
+            | Int(bytes[offset + 3] & 0x7F)
+    }
+
+    private static func deUnsync(_ bytes: ArraySlice<UInt8>) -> [UInt8] {
+        var out = [UInt8]()
+        out.reserveCapacity(bytes.count)
+        var i = bytes.startIndex
+        while i < bytes.endIndex {
+            out.append(bytes[i])
+            i += bytes[i] == 0xFF && i + 1 < bytes.endIndex && bytes[i + 1] == 0 ? 2 : 1
+        }
+        return out
+    }
+
     // MARK: Bytes
 
     private static func isMP4(_ bytes: [UInt8]) -> Bool {
@@ -333,6 +435,8 @@ public enum EmbeddedLyrics {
 
     private static let flacVorbisComment = 4
     private static let flacMagic = Array("fLaC".utf8)
+    private static let id3Magic = Array("ID3".utf8)
+    private static let lrcIDTag = LyricsRegex(#"\[[A-Za-z#]+:[^\]]*\]"#)
     private static let matroskaMagic: [UInt8] = [0x1A, 0x45, 0xDF, 0xA3]
     private static let moovAtom = Array("moov".utf8)
     private static let dataAtom = Array("data".utf8)

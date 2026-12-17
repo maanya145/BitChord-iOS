@@ -235,6 +235,7 @@ public final class DownloadManager {
     ///   tracks are in the queue.
     public func enqueue(_ song: Song, from: String? = nil) {
         let id = song.videoId
+        if from == nil { library.rememberIndividual(id) }
         guard !isQueuedOrRunning(id) else { return }
         pending.append(DownloadJob(id: UUID(), song: song, from: from, progress: nil))
         active[id] = .queued
@@ -257,6 +258,7 @@ public final class DownloadManager {
         var toQueue: [Song] = []
         var seen = Set<String>()
         for var song in requested where seen.insert(song.videoId).inserted {
+            if target == nil { library.rememberIndividual(song.videoId) }
             if library.savedFileURL(for: song.videoId) != nil {
                 outcome.alreadyDownloaded += 1
                 continue
@@ -299,6 +301,8 @@ public final class DownloadManager {
         }
         active.removeValue(forKey: videoId)
         lastProgress.removeValue(forKey: videoId)
+        // Here and not when the cancelled task ends, so a newer request for the track keeps its claim.
+        library.forgetIndividual(videoId)
         session.forget(videoId)
         persistQueue()
         startWorkers()
@@ -386,6 +390,8 @@ public final class DownloadManager {
                     let reason = Self.friendly(error)
                     active[id] = .failed(reason: reason)
                     session.failed(id, reason: reason)
+                    // Retry asks again as this job did, so only a standalone job's claim can go.
+                    if job.from == nil { library.forgetIndividual(id) }
                 }
             }
         }
@@ -529,10 +535,10 @@ public final class DownloadManager {
         let name = DownloadStore.fileName(for: song, extension: ext)
         let store = library.store
         let path = store.relativePath(of: store.tracksDirectory.appending(path: name, directoryHint: .notDirectory))
-        let saved = library.saved.contains { $0.key != song.videoId && $0.value == path }
+        let taken = !library.isFree(path, for: song.videoId)
         let downloading = running.values.contains { $0.job.song.videoId != song.videoId && $0.job.progress?.fileName == name }
             || chosenNames[name].map { $0 != song.videoId && running[$0] != nil } == true
-        guard saved || downloading else {
+        guard taken || downloading else {
             chosenNames[name] = song.videoId
             return name
         }
@@ -541,7 +547,8 @@ public final class DownloadManager {
 
     private func adopt(_ job: DownloadJob, file: URL) {
         DebugLog.d("Downloads", "\(file.lastPathComponent) is already saved; adopting it")
-        library.remember(asked: job.song, fetched: job.song, file: file)
+        library.remember(asked: job.song, fetched: job.song, file: file,
+                         downloadFormat: file.pathExtension.lowercased() == "flac" ? "FLAC" : nil)
         session.done(job.song.videoId)
         active.removeValue(forKey: job.song.videoId)
     }
@@ -589,7 +596,8 @@ public final class DownloadManager {
         guard let ext = sniffed ?? DownloadStore.storable(stream.format.codec)?.fileExtension ?? Self.fileExtension(forMime: mime) else {
             throw DownloadError("This track's format can't be saved on this device")
         }
-        return DownloadRoute(kind: .direct, fileExtension: ext, downloadFormat: badge, describe: stream.format.summary)
+        let probedBadge = sniffed == "flac" ? "FLAC" : (sniffed == "mp3" || sniffed == "wav") ? nil : badge
+        return DownloadRoute(kind: .direct, fileExtension: ext, downloadFormat: probedBadge, describe: stream.format.summary)
     }
 
     private static func fileExtension(forMime mime: String) -> String? {

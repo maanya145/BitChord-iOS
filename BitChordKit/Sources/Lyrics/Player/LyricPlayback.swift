@@ -11,19 +11,22 @@ import Foundation
 /// delay stay monotonic; an actual seek is still a large discontinuity and resets at once.
 ///
 /// Create one per track (Android keyed it on the track); between reports, advance the
-/// displayed clock from the latest report plus the frame time elapsed since it arrived,
-/// never backwards: `displayed = max(displayed, reported + (now - observedAt))`.
+/// displayed clock from the latest report plus the frame time elapsed since it arrived, at the
+/// playback rate, never backwards: `displayed = max(displayed, carriedMs(atMs: now))`.
 ///
 /// Only while ``isAdvancing``. A player says it is playing well before its clock moves (measured
 /// on macOS: 350 to 1,100 ms on a first start, 180 ms after a seek), and carried forward over that
 /// wait the lyrics ran ahead of the song by as much, then froze until it caught up.
 public struct LyricClockReconciler: Sendable {
-    /// Safely above one delayed 500 ms poll, but below a meaningful lyric seek.
+    /// Safely above one delayed 500 ms poll, but below a meaningful lyric seek. Faster than 1x it is
+    /// scaled by the speed: a report held up as long reaches the lyrics further behind in the song.
     public static let seekDiscontinuityMs = 1_250
 
     private var lastReportedMs: Int
     private var lastObservedAtMs: Int
     private var wasPlaying: Bool
+    /// The playback speed: a song at 1.25x moves 1.25 s a second.
+    private var rate: Double
     /// The reports have moved since the last jump. A player already playing when this starts (lyrics
     /// opened mid-song) counts; one that starts or jumps later has to show it.
     private var hasMoved: Bool
@@ -31,19 +34,35 @@ public struct LyricClockReconciler: Sendable {
     /// Whether the song is moving between reports, so that time passing means the position does.
     public var isAdvancing: Bool { wasPlaying && hasMoved }
 
-    public init(initialReportedMs: Int, initialObservedAtMs: Int, initialPlaying: Bool) {
+    public init(initialReportedMs: Int, initialObservedAtMs: Int, initialPlaying: Bool, rate: Double = 1) {
         lastReportedMs = initialReportedMs
         lastObservedAtMs = initialObservedAtMs
         wasPlaying = initialPlaying
         hasMoved = initialPlaying
+        self.rate = rate
+    }
+
+    /// Where the song is at `atMs` (the clock reports are observed on) by the last report: carried
+    /// forward at the playback rate while the song moves, held at the report while it doesn't.
+    public func carriedMs(atMs: Int) -> Int {
+        guard isAdvancing else { return lastReportedMs }
+        return lastReportedMs + Int((Double(max(atMs - lastObservedAtMs, 0)) * rate).rounded())
+    }
+
+    /// The playback speed changed at `atMs`: the song carries on from where the old speed has it by
+    /// then, at the new one. Left to the next report, the words would run on at the old speed until
+    /// it came and then leap to it, or wait there for the song to catch up.
+    public mutating func changeRate(_ rate: Double, atMs: Int) {
+        lastReportedMs = carriedMs(atMs: atMs)
+        lastObservedAtMs = atMs
+        self.rate = rate
     }
 
     /// The position the lyrics should show, given what they showed (`displayedMs`) and a new
     /// report from the player observed at `observedAtMs` (a monotonic clock, in ms).
     public mutating func reconcile(displayedMs: Int, reportedMs: Int, observedAtMs: Int, isPlaying: Bool) -> Int {
-        let elapsedMs = max(observedAtMs - lastObservedAtMs, 0)
-        let expectedMs = lastReportedMs + (isAdvancing ? elapsedMs : 0)
-        let jumped = abs(reportedMs - expectedMs) > Self.seekDiscontinuityMs
+        let expectedMs = carriedMs(atMs: observedAtMs)
+        let jumped = Double(abs(reportedMs - expectedMs)) > Double(Self.seekDiscontinuityMs) * max(rate, 1)
         // Once playback stops there is no interpolation to protect. Settle on the
         // authoritative position immediately so pausing cannot leave a word ahead.
         let discontinuity = !isPlaying || jumped
@@ -83,19 +102,50 @@ public enum LyricFocus {
         lines.lastIndex { $0.timeMs <= positionMs }
     }
 
-    /// How long before a line lands the panel starts moving to it — and how long the move
-    /// takes. It is the run-up: the silence between the end of the current line and the next
-    /// one's stamp, bounded to 350–500 ms because that silence is a held breath in one song
-    /// and half a verse in another.
+    /// How long before a line lands the panel starts moving to it. It is the run-up: the silence
+    /// between the end of the current line and the next one's stamp, so the page sets off as the
+    /// singing stops, bounded to 350–800 ms because that silence is a held breath in one song and
+    /// half a verse in another. Read off two screen recordings of Apple Music on an iPad: it sets
+    /// off for the next line 0.46 to 1.11 s ahead of it (0.76 s on average), never before the line
+    /// it leaves is done, and rests on it a moment before it is sung.
     public static func scrollLeadMs(_ lines: [LyricLine], positionMs: Int) -> Int {
         // Before the first line's own timestamp there is no current line to measure from.
         guard let current = currentIndex(lines, positionMs: positionMs), let next = lines.kGet(current + 1) else {
             return scrollLeadRange.lowerBound
         }
-        return kClamp(next.timeMs - lines[current].endMs, scrollLeadRange.lowerBound, scrollLeadRange.upperBound)
+        return runUpMs(from: lines[current], to: next)
     }
 
-    public static let scrollLeadRange = 350...500
+    /// The run-up from `line` to `next`: the silence between them, bounded. A line that doesn't
+    /// say when its singing stops has only its slot to go on, and is given two thirds of it, so on
+    /// a fast line-synced song the page doesn't leave a line half way through.
+    static func runUpMs(from line: LyricLine, to next: LyricLine) -> Int {
+        let ends = line.hasKnownEnd || line.background?.hasKnownEnd == true
+        let silence = ends ? next.timeMs - line.endMs : (next.timeMs - line.timeMs) / 3
+        return kClamp(silence, scrollLeadRange.lowerBound, scrollLeadRange.upperBound)
+    }
+
+    public static let scrollLeadRange = 350...800
+
+    /// How long the page takes to move on to the next line: Apple Music's, from the same
+    /// recordings (553 to 590 ms), or the whole run-up where that is shorter.
+    public static let moveMs = 570
+
+    /// The first move of the page that starts once line `index` has been sung: the move on to the
+    /// next line, which sets off the run-up ahead of it (`scrollLeadMs`) and takes `moveMs`, or,
+    /// where that sets off while the line is still being sung, a later one. Nil when no move
+    /// follows.
+    public static func leavingMs(_ lines: [LyricLine], index: Int) -> Range<Int>? {
+        guard let line = lines.kGet(index) else { return nil }
+        var from = index
+        while let next = lines.kGet(from + 1) {
+            let runUp = runUpMs(from: lines[from], to: next)
+            let setsOff = next.timeMs - runUp
+            if setsOff >= line.endMs { return setsOff..<(setsOff + min(runUp, moveMs)) }
+            from += 1
+        }
+        return nil
+    }
 }
 
 // MARK: - Offset (Android: ui/player/LyricsOffsetSheet.kt, PlayerLyrics.adjustedLyrics*)

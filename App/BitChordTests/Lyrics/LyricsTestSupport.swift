@@ -49,7 +49,9 @@ let lyricsHandoverLines: [LyricLine] = [
 /// Hosts the panel the way Now Playing does, with the safe area out of the way so the panel's top
 /// is `panelTop` in the window.
 @MainActor
-func hostLyricsPanel(lines: [LyricLine], clock: LyricFrameClock, settings: AppSettings, panelTop: CGFloat = 120) -> UIHostingController<some View> {
+func hostLyricsPanel(lines: [LyricLine], clock: LyricFrameClock, settings: AppSettings, panelTop: CGFloat = 120,
+                     layoutDirection: LayoutDirection = .leftToRight,
+                     size: CGSize = CGSize(width: 393, height: 852)) -> UIHostingController<some View> {
     renderLyricsView(
         VStack(spacing: 0) {
             Color.clear.frame(height: panelTop)
@@ -59,8 +61,10 @@ func hostLyricsPanel(lines: [LyricLine], clock: LyricFrameClock, settings: AppSe
             Color.clear.frame(height: 300)
         }
         .padding(.horizontal, LyricsPanelMetrics.gutter)
-        .ignoresSafeArea(),
-        settings: settings
+        .ignoresSafeArea()
+        .environment(\.layoutDirection, layoutDirection),
+        settings: settings,
+        size: size
     )
 }
 
@@ -76,6 +80,12 @@ extension UIHostingController {
     func lyricsVoice(_ text: String) -> LyricLineUIView? {
         view.lyricsDescendants(of: LyricLineUIView.self)
             .first { $0.window != nil && $0.line.text == text && $0.style.room == LyricsPanelMetrics.glowRoom }
+    }
+
+    /// Where the line being sung rests, down from the panel's top: a quarter of the way down the list.
+    var lyricsRestTop: CGFloat {
+        let list = view.lyricsDescendants(of: UIScrollView.self).map(\.bounds.height).max() ?? 0
+        return max(30, (list * 0.25).rounded())
     }
 
     /// The window-space tops of the rows showing `texts`, sampled every few milliseconds for

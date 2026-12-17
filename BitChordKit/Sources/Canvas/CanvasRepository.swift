@@ -71,6 +71,9 @@ public actor CanvasRepository {
     private let tidal: TidalCanvas
     private let community: CommunityCanvas
     private let spotify: SpotifyCanvas
+    /// The Spotify tokens Canvas uses, for whatever else signs in as the same listener (their
+    /// playlists), so one cookie mints one token for both.
+    public nonisolated let spotifyTokens: CanvasSpotifyTokenStore
 
     private var cache: [String: Entry] = [:]
     private var recency: [String] = []
@@ -96,9 +99,9 @@ public actor CanvasRepository {
         apple = AppleMusicCanvas(session: session, storefront: storefront, tokens: appleTokens)
         tidal = TidalCanvas(session: session, countryCode: countryCode)
         community = CommunityCanvas(session: session)
-        spotify = SpotifyCanvas(
-            session: session,
-            tokens: tokens ?? CanvasSpotifyTokenStore(session: session))
+        let spotifyTokens = tokens ?? CanvasSpotifyTokenStore(session: session)
+        self.spotifyTokens = spotifyTokens
+        spotify = SpotifyCanvas(session: session, tokens: spotifyTokens)
     }
 
     /// Test seam: fixed answers per source instead of the network.
@@ -112,6 +115,7 @@ public actor CanvasRepository {
         self.tidal = tidal
         self.community = community
         self.spotify = spotify
+        spotifyTokens = CanvasSpotifyTokenStore()
     }
 
     /// The canvas for `song`, or nil when there isn't one. Never throws.

@@ -4,7 +4,7 @@ import SwiftUI
 import XCTest
 @testable import BitChord
 
-/// PORTING §2.9 "Scrobbling": ListenBrainz by token, Last.fm by username and password, the
+/// PORTING §2.9 "Scrobbling": ListenBrainz by token, Last.fm through its web page, the
 /// switches that ask for credentials first, signing out of Last.fm, and the timing options.
 @MainActor
 final class ScrobblingSettingsTests: XCTestCase {
@@ -122,8 +122,146 @@ final class ScrobblingSettingsTests: XCTestCase {
     func testTheScrobblingAlertsRender() {
         let app = makeAccountTestApp()
         accountHostAndLayOut(ListenBrainzTokenAlert(onDismiss: {}).accountTestEnvironment(app))
-        accountHostAndLayOut(LastfmLoginAlert(onDismiss: {}, signIn: { _, _ in
-            throw LastFMError(code: 4, message: "nope")
-        }).accountTestEnvironment(app))
+        accountHostAndLayOut(LastfmLoginAlert(onDismiss: {}, makeSignIn: { self.makeLastfmSignIn() })
+            .accountTestEnvironment(app))
+    }
+
+    /// The Last.fm alert's three faces: the description, the wait for the approval, and an error
+    /// in its place.
+    func testTheLastfmAlertRendersIdleWaitingAndAfterAnError() async throws {
+        let app = makeAccountTestApp()
+
+        let idle = makeLastfmSignIn()
+        accountHostAndLayOut(LastfmLoginAlert(onDismiss: {}, makeSignIn: { idle }).accountTestEnvironment(app))
+
+        // Waiting: a token is out and the session is not coming yet.
+        let waiting = makeLastfmSignIn(awaitSession: { _ in try await Task.sleep(for: .seconds(600)); throw CancellationError() })
+        waiting.signIn()
+        await waitUntil("the sign-in moves on") { waiting.waiting }
+        accountHostAndLayOut(LastfmLoginAlert(onDismiss: {}, makeSignIn: { waiting }).accountTestEnvironment(app))
+        waiting.close()
+
+        let failed = makeLastfmSignIn(requestToken: { throw LastFMError(code: 4, message: "nope") })
+        failed.signIn()
+        await waitUntil("the sign-in moves on") { failed.error != nil }
+        accountHostAndLayOut(LastfmLoginAlert(onDismiss: {}, makeSignIn: { failed }).accountTestEnvironment(app))
+        XCTAssertEqual(failed.error, "nope")
+    }
+
+    func testClosingTheLastfmAlertStopsAskingAndClosesThePage() async throws {
+        let asked = AccountTally()
+        let page = RecordingLastfmPage()
+        let signIn = LastfmSignIn(
+            requestToken: { "tok" },
+            awaitSession: { _ in
+                asked.next()
+                try await Task.sleep(for: .seconds(600))
+                throw CancellationError()
+            },
+            page: page,
+            onSession: { _ in XCTFail("the alert was closed before the session arrived") },
+            finish: {}
+        )
+        signIn.signIn()
+        await waitUntil("the sign-in moves on") { signIn.waiting }
+
+        signIn.close()
+
+        XCTAssertTrue(page.closed, "the page is closed with the alert")
+        let atClose = asked.count
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(asked.count, atClose, "closing the alert stopped the asking")
+        XCTAssertNil(signIn.error, "closing is not a failure")
+    }
+
+    func testAnAnswerThatArrivesAfterTheAlertClosesIsIgnored() async throws {
+        var sessions: [LastFMSessionInfo] = []
+        var finished = false
+        let signIn = LastfmSignIn(
+            requestToken: { "tok" },
+            awaitSession: { _ in
+                // The answer lands anyway, after the alert was closed.
+                try? await Task.sleep(for: .milliseconds(50))
+                return LastFMSessionInfo(username: "listener", sessionKey: "sk")
+            },
+            page: RecordingLastfmPage(),
+            onSession: { sessions.append($0) },
+            finish: { finished = true }
+        )
+        signIn.signIn()
+        await waitUntil("the sign-in moves on") { signIn.waiting }
+
+        signIn.close()
+        try await Task.sleep(for: .milliseconds(150))
+
+        XCTAssertTrue(sessions.isEmpty, "an answer that lands after closing belongs to nobody")
+        XCTAssertFalse(finished)
+    }
+
+    func testADoubleTapAsksForOneToken() async throws {
+        let requested = AccountTally()
+        let signIn = LastfmSignIn(
+            requestToken: {
+                requested.next()
+                try await Task.sleep(for: .seconds(600))
+                throw CancellationError()
+            },
+            awaitSession: { _ in LastFMSessionInfo(username: "listener", sessionKey: "sk") },
+            page: RecordingLastfmPage(),
+            onSession: { _ in },
+            finish: {}
+        )
+
+        signIn.signIn()
+        signIn.signIn()
+        await waitUntil("a token is asked for") { requested.count > 0 }
+        try await Task.sleep(for: .milliseconds(50))
+
+        XCTAssertEqual(requested.count, 1)
+        signIn.close()
+    }
+
+    func testAnExpiredLastfmSignInStartsOverWithANewToken() async throws {
+        let requested = AccountTally()
+        let page = RecordingLastfmPage()
+        var sessions: [LastFMSessionInfo] = []
+        let signIn = LastfmSignIn(
+            requestToken: { "tok-\(requested.next())" },
+            awaitSession: { _ in throw LastFMError(code: LastFMError.tokenExpiredCode, message: "expired") },
+            page: page,
+            onSession: { sessions.append($0) },
+            finish: {}
+        )
+
+        signIn.signIn()
+        await waitUntil("the sign-in moves on") { signIn.error != nil }
+        XCTAssertEqual(signIn.error, L10n.lastfmSignInExpired)
+        XCTAssertFalse(signIn.waiting)
+        XCTAssertTrue(page.closed, "the page must not cover the message")
+
+        // The next tap starts with a new token.
+        signIn.signIn()
+        await waitUntil("the sign-in moves on") { page.openedTokens.count == 2 }
+
+        XCTAssertEqual(page.openedTokens, ["tok-1", "tok-2"])
+        XCTAssertTrue(sessions.isEmpty)
+    }
+
+    /// A sign-in that ends any other way keeps Last.fm's own message.
+    func testAFailedWebSignInSaysWhatLastfmSaid() {
+        XCTAssertEqual(AccountScrobbling.webSignInErrorMessage(LastFMError(code: 4, message: "Invalid credentials")),
+                       "Invalid credentials")
+        XCTAssertEqual(AccountScrobbling.webSignInErrorMessage(LastFMError(code: LastFMError.tokenExpiredCode, message: "expired")),
+                       L10n.lastfmSignInExpired)
+    }
+
+    private func makeLastfmSignIn(
+        requestToken: @escaping () async throws -> String = { "tok" },
+        awaitSession: @escaping (String) async throws -> LastFMSessionInfo = { _ in
+            LastFMSessionInfo(username: "listener", sessionKey: "sk")
+        }
+    ) -> LastfmSignIn {
+        LastfmSignIn(requestToken: requestToken, awaitSession: awaitSession,
+                     page: RecordingLastfmPage(), onSession: { _ in }, finish: {})
     }
 }

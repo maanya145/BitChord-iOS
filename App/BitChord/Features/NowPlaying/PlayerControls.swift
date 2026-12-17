@@ -121,6 +121,22 @@ struct PlayerScrubberView: View {
 
     @Environment(PlayerController.self) private var player
 
+    private var networkRetryAt: Date? {
+        player.currentSong.flatMap { player.sources.networkWait.waiting[$0.videoId] }
+    }
+
+    /// Only while the song has no stream (still resolving, failed or stopped): a song an add-on
+    /// plays keeps its elapsed and remaining. Duration can't tell: it starts at the catalogue's.
+    private var refusalHint: Bool {
+        // Only a song YouTube serves: an add-on row or a file on the device never asked YouTube.
+        guard let song = player.currentSong, song.localUri == nil, BestPartStore.isYouTubeVideoID(song.videoId),
+              player.sources.networkWait.showsRefusalHint(for: song.videoId) else { return false }
+        switch player.pipelineStatus {
+        case .idle, .resolving, .failed: return true
+        case .buffering, .playing, .paused, .ended: return false
+        }
+    }
+
     var body: some View {
         let duration = max(player.duration, 0)
         let shown = scrub.shown(position: player.position, duration: duration)
@@ -149,7 +165,23 @@ struct PlayerScrubberView: View {
                 }
                 .font(.caption.weight(.medium).monospacedDigit())
                 .foregroundStyle(.white.opacity(0.55))
-                if let badge {
+                .opacity(networkRetryAt == nil && !refusalHint ? 1 : 0)
+                if let retryAt = networkRetryAt {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        Text(L10n.youtubeNetworkRetry(after: max(0, Int(ceil(retryAt.timeIntervalSince(context.date))))))
+                            .font(.caption.weight(.medium).monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.7))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
+                } else if refusalHint {
+                    Text(L10n.youtubeNetworkRefusing)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.7))
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.8)
+                } else if let badge {
                     PlayerQualityBadgeView(badge: badge)
                         .padding(.horizontal, 44)
                 }
@@ -157,7 +189,9 @@ struct PlayerScrubberView: View {
             .offset(y: -9)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(badge.map { "\(L10n.nowPlaying), \($0.playerLabel)" } ?? L10n.nowPlaying)
+        .accessibilityLabel(networkRetryAt != nil ? L10n.youtubeNetworkLimited
+            : refusalHint ? L10n.youtubeNetworkRefusing
+            : badge.map { "\(L10n.nowPlaying), \($0.playerLabel)" } ?? L10n.nowPlaying)
         .accessibilityValue("\(labels.elapsed), \(labels.remaining)")
         .accessibilityAdjustableAction { direction in
             let step: TimeInterval = 10
@@ -178,12 +212,30 @@ struct PlayerScrubberView: View {
 /// plain labels.
 struct PlayerQualityBadgeView: View {
     let badge: PlaybackQualityBadge
+    @ScaledMetric(relativeTo: .caption) private var scale: CGFloat = 1
+    /// Cap height of `.caption` (the system font at 12 pt), scaled with it.
+    @ScaledMetric(relativeTo: .caption) private var capHeight: CGFloat = 8.455
 
     var body: some View {
-        HStack(spacing: 4) {
-            Image(systemName: badge.playerSymbol)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.white.opacity(badge.shimmers ? 0.7 : 0.45))
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Group {
+                if let asset = badge.playerAsset {
+                    // Dolby's mark stands on the baseline at cap height, as Apple Music sets it;
+                    // the wave keeps its size, centred on the capitals.
+                    let onBaseline = badge == .dolbyAtmos
+                    let height = onBaseline ? capHeight : asset.size.height * scale
+                    Image(asset.name)
+                        .resizable()
+                        .frame(width: height * asset.size.width / asset.size.height, height: height)
+                        .alignmentGuide(.firstTextBaseline) { d in
+                            onBaseline ? d.height : (d.height + capHeight) / 2
+                        }
+                } else {
+                    Image(systemName: "headphones")
+                        .font(.caption2.weight(.semibold))
+                }
+            }
+            .foregroundStyle(.white.opacity(badge.shimmers ? 0.7 : 0.45))
             if badge.shimmers {
                 PlayerShimmerText(text: badge.playerLabel, font: .caption.weight(.semibold))
             } else {

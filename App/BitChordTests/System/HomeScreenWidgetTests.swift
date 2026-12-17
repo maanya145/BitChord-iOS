@@ -57,6 +57,23 @@ final class HomeScreenWidgetTests: XCTestCase {
         XCTAssertEqual(off.shuffleLabel, L10n.shuffleOff)
     }
 
+    func testProgressRunsFromTheTrackStartWhilePlayingAndStandsStillWhenPaused() {
+        let now = Date(timeIntervalSince1970: 1_000)
+        var snap = snapshot(playing: true)
+        snap.durationMs = 200_000
+        snap.positionMs = 60_000
+        snap.updatedAt = now
+        XCTAssertEqual(snap.progress, .playing(now.addingTimeInterval(-60)...now.addingTimeInterval(140)))
+
+        snap.isPlaying = false
+        XCTAssertEqual(snap.progress, .paused(0.3))
+
+        snap.positionMs = 999_999
+        XCTAssertEqual(snap.progress, .paused(1), "a position past the end is clamped")
+        snap.durationMs = 0
+        XCTAssertEqual(snap.progress, .paused(0), "an unknown length shows an empty bar")
+    }
+
     /// The widget's strings come out of the app's string catalog, as L10n's do.
     func testWidgetStringsAreTheAppsLocalizedStrings() {
         XCTAssertEqual(SharedStrings.widgetNothingPlayed, L10n.widgetNothingPlayed)

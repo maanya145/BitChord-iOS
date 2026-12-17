@@ -13,6 +13,34 @@ final class InnerTubeRequestTests: XCTestCase {
         stub.on("browse", #"{"responseContext":{"visitorData":"CgtGSVJTVF9WSVNJVE9SKICAgICAgICAgAE%3D"}}"#)
     }
 
+    func testRadioWaitsWithoutRequestsUntilAPlayerClearsTheNetworkBlock() async throws {
+        stub.on("next", "{}")
+        let block = YouTubeNetworkBlock()
+        let client = InnerTubeClient(session: stub.stub.makeSession(), networkBlock: block)
+        _ = await block.recordBlock(body: Data("unusual traffic".utf8))
+        let radio = Task { try await client.next(videoId: "5NV6Rdv1a3I") }
+        defer { radio.cancel() }
+        // An absence assertion needs a period in which a premature request could arrive.
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(stub.stub.requests.isEmpty)
+        await block.playerSucceeded()
+        _ = try await radio.value
+        XCTAssertEqual(stub.requests(to: "next").count, 1)
+    }
+
+    func testGoogleBlockPageIsNotAnAuthenticationRejection() async throws {
+        stub.stub.register(host: "music.youtube.com", path: "/youtubei/v1/next", response: .text("<title>Sorry...</title>", status: 403))
+        let block = YouTubeNetworkBlock()
+        let client = InnerTubeClient(session: stub.stub.makeSession(), networkBlock: block)
+        do {
+            _ = try await client.next(videoId: "5NV6Rdv1a3I")
+            XCTFail("expected a distinct network block error")
+        } catch YouTubeNetworkError.blocked { }
+        let cooldown = await block.cooldown
+        XCTAssertNotNil(cooldown)
+        XCTAssertEqual(stub.requests(to: "next").count, 1)
+    }
+
     func testSignedOutBrowseIsAPlainWebRemixRequest() async throws {
         let client = stub.makeClient(language: "fr")
         _ = try await client.browse("FEmusic_home", params: "PARAMS")

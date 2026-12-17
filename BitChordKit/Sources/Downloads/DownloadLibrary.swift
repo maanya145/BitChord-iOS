@@ -80,28 +80,52 @@ public final class DownloadLibrary {
     /// a release header ask the narrower question. In memory only, as on Android.
     public private(set) var requested: [String: Set<String>] = [:]
 
+    @ObservationIgnored private var loadFailed = true
+    private var individualDownloads = Set<String>()
+
     private static let fileName = "library.json"
 
     private struct Persisted: Codable {
         var saved: [String: String] = [:]
         var records: [String: SavedTrackRecord] = [:]
         var collections: [String: SavedCollection] = [:]
+        var individualDownloads: Set<String>?
     }
 
-    /// Loads the record from `store`. A missing or unreadable file is an empty library (the
-    /// unreadable one is logged and kept aside as `library.json.corrupt`).
+    /// Loads the record, retrying temporary read failures on later library access.
     public init(store: DownloadStore) {
         self.store = store
+        retryLoad()
+    }
+
+    private func retryLoad() {
+        guard loadFailed else { return }
+        let hasPending = !saved.isEmpty || !records.isEmpty || !collections.isEmpty || !individualDownloads.isEmpty
         do {
             if let persisted = try store.records.load(Persisted.self, from: Self.fileName) {
-                saved = persisted.saved
-                records = persisted.records
-                collections = persisted.collections
+                saved = persisted.saved.merging(saved) { _, pending in pending }
+                records = persisted.records.merging(records) { _, pending in pending }
+                collections = persisted.collections.merging(collections) { stored, pending in
+                    var merged = pending
+                    var seen = Set(pending.videoIds)
+                    merged.videoIds += stored.videoIds.filter { seen.insert($0).inserted }
+                    merged.artworkPath = pending.artworkPath ?? stored.artworkPath
+                    return merged
+                }
+                // Older records only identify collections. Preserve standalone tracks as individual
+                // downloads; earlier individual taps on a shared track cannot be reconstructed.
+                let standalone = Set(persisted.saved.keys).subtracting(persisted.collections.values.flatMap(\.videoIds))
+                individualDownloads.formUnion(persisted.individualDownloads ?? standalone)
             }
-        } catch {
-            DebugLog.e("Downloads", "download library unreadable; starting empty", error: error)
+            loadFailed = false
+            if hasPending { persist() }
+        } catch let error as DecodingError {
+            DebugLog.e("Downloads", "download library corrupt; starting empty", error: error)
             let url = store.records.url(for: Self.fileName)
             try? FileManager.default.moveItem(at: url, to: url.appendingPathExtension("corrupt"))
+            loadFailed = false
+        } catch {
+            DebugLog.e("Downloads", "could not read download library; will retry", error: error)
         }
     }
 
@@ -114,11 +138,15 @@ public final class DownloadLibrary {
 
     /// Whether the record says `videoId` is on the device. Unverified and cheap — for badges on
     /// rows. Use ``savedFileURL(for:)`` before playing.
-    public func isDownloaded(_ videoId: String) -> Bool { saved[videoId] != nil }
+    public func isDownloaded(_ videoId: String) -> Bool {
+        retryLoad()
+        return saved[videoId] != nil
+    }
 
     /// The file saved for `videoId`, or nil — pruning the record if the file has been deleted from
     /// under it. What Playback should open instead of resolving a stream.
     public func savedFileURL(for videoId: String) -> URL? {
+        retryLoad()
         guard let path = saved[videoId] else { return nil }
         if store.exists(relativePath: path) { return store.url(forRelativePath: path) }
         DebugLog.d("Downloads", "\(videoId) was downloaded but the file is gone; forgetting it")
@@ -139,6 +167,7 @@ public final class DownloadLibrary {
     /// got ENOENT. Named for what it asserts, so a caller that hasn't established that has no
     /// business calling it.
     public func forgetMissing(_ videoId: String) {
+        retryLoad()
         guard let path = saved[videoId] else { return }
         DebugLog.d("Downloads", "\(videoId) could not be opened; forgetting the download")
         forgetPath(path)
@@ -174,6 +203,7 @@ public final class DownloadLibrary {
 
     /// The records a listing checks: one per file, in a stable order.
     private func listedRecords(includeImported: Bool) -> [SavedTrackRecord] {
+        retryLoad()
         var seenPaths = Set<String>()
         return records.values.sorted(by: { $0.videoId < $1.videoId }).filter { record in
             (includeImported || record.origin != .imported) && seenPaths.insert(record.path).inserted
@@ -222,6 +252,7 @@ public final class DownloadLibrary {
 
     /// The library row for one id, if its file is there.
     public func song(for videoId: String) -> Song? {
+        retryLoad()
         guard let record = records[videoId], store.exists(relativePath: record.path) else { return nil }
         let url = store.url(forRelativePath: record.path)
         let dates = resolvedDownloadDates(persistedAddedSeconds: record.dateAddedSeconds,
@@ -238,6 +269,7 @@ public final class DownloadLibrary {
     /// the record names are verified, so opening a ten-track playlist doesn't cost a pass over the
     /// whole library.
     public func collectionSongs(_ collectionId: String) -> [Song] {
+        retryLoad()
         guard let record = collections[collectionId] else { return [] }
         var seen = Set<String>()
         let byPath = Dictionary(records.values.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
@@ -289,6 +321,7 @@ public final class DownloadLibrary {
     /// exact row asked for (as Android now does too), but the two-id shape is kept so a resolver
     /// that does swap still files under both.
     func remember(asked: Song, fetched: Song, file: URL, downloadFormat: String? = nil, artworkPath: String? = nil) {
+        retryLoad()
         guard let path = store.relativePath(of: file) else {
             DebugLog.e("Downloads", "refusing to record \(file.lastPathComponent): outside the download folder")
             return
@@ -319,8 +352,33 @@ public final class DownloadLibrary {
         persist()
     }
 
+    /// Keep a track when a collection containing it is removed, even if it was already saved.
+    func rememberIndividual(_ videoId: String) {
+        retryLoad()
+        guard individualDownloads.insert(videoId).inserted else { return }
+        persist()
+    }
+
+    /// Drop the individual claim of a download that was abandoned before it saved anything. A
+    /// track with a record keeps its claim, and so does every track while the record can't be read.
+    func forgetIndividual(_ videoId: String) {
+        retryLoad()
+        guard !loadFailed, saved[videoId] == nil, records[videoId] == nil,
+              individualDownloads.remove(videoId) != nil else { return }
+        persist()
+    }
+
+    /// Whether `videoId` may take the file at `path`: no other id is recorded there, and the record
+    /// could be read to say so. A download names its file by this, so it can't adopt or overwrite
+    /// another track's file while the record is unreadable.
+    func isFree(_ path: String?, for videoId: String) -> Bool {
+        retryLoad()
+        return !loadFailed && !saved.contains { $0.key != videoId && $0.value == path }
+    }
+
     /// Record a file copied in from Files.
     func rememberImported(_ record: SavedTrackRecord) {
+        retryLoad()
         saved[record.videoId] = record.path
         records[record.videoId] = record
         persist()
@@ -328,7 +386,8 @@ public final class DownloadLibrary {
 
     /// The imported record whose file has these bytes, if any (dedupe on re-import).
     func importedRecord(where matches: (SavedTrackRecord) -> Bool) -> SavedTrackRecord? {
-        records.values.first { $0.origin == .imported && matches($0) }
+        retryLoad()
+        return records.values.first { $0.origin == .imported && matches($0) }
     }
 
     // MARK: Deleting
@@ -343,6 +402,8 @@ public final class DownloadLibrary {
     /// report the space freed, covers included once nothing else uses them.
     @discardableResult
     public func delete(_ videoIds: [String]) -> DownloadDeletion {
+        retryLoad()
+        guard !loadFailed else { return DownloadDeletion() }
         var result = DownloadDeletion()
         var paths = Set<String>()
         for id in videoIds {
@@ -380,9 +441,12 @@ public final class DownloadLibrary {
     }
 
     private func forgetPath(_ path: String, persisting: Bool) {
+        retryLoad()
+        guard !loadFailed else { return }
         let ids = Set(saved.filter { $0.value == path }.map(\.key) + records.filter { $0.value.path == path }.map(\.key))
         guard !ids.isEmpty else { return }
         for id in ids {
+            individualDownloads.remove(id)
             saved.removeValue(forKey: id)
             records.removeValue(forKey: id)
         }
@@ -406,6 +470,7 @@ public final class DownloadLibrary {
     /// re-downloading updates one entry instead of accumulating near-duplicates. Nothing here
     /// asserts the files exist; which of these tracks is on disk is answered where it is read.
     public func rememberCollection(_ target: DownloadTarget, songs: [Song]) {
+        retryLoad()
         guard !songs.isEmpty else { return }
         var seen = Set<String>()
         let ids = songs.map(\.videoId).filter { seen.insert($0).inserted }
@@ -428,6 +493,7 @@ public final class DownloadLibrary {
 
     /// Point a collection at its cached local cover (a path relative to the store root).
     public func rememberCollectionArtwork(id: String, artworkPath: String) {
+        retryLoad()
         guard var existing = collections[id], existing.artworkPath != artworkPath else { return }
         existing.artworkPath = artworkPath
         collections[id] = existing
@@ -436,17 +502,24 @@ public final class DownloadLibrary {
 
     /// Drop a release from the record without touching the files under it.
     public func forgetCollection(_ id: String) {
+        retryLoad()
+        guard !loadFailed else { return }
         guard collections.removeValue(forKey: id) != nil else { return }
         persist()
     }
 
-    /// Delete every file downloaded for release `id` and drop the record of it — the "delete
-    /// download" an album or playlist card offers.
+    /// Drop a release and delete files that no remaining collection or individual download uses.
     @discardableResult
     public func deleteCollection(_ id: String) -> DownloadDeletion? {
+        retryLoad()
+        guard !loadFailed else { return nil }
         guard let record = collections[id] else { return nil }
         collections.removeValue(forKey: id)
-        let result = delete(record.videoIds)
+        let kept = Set(collections.values.flatMap(\.videoIds)).union(individualDownloads)
+        let keptPaths = Set(kept.compactMap { saved[$0] ?? records[$0]?.path })
+        let result = delete(record.videoIds.filter { id in
+            !kept.contains(id) && !((saved[id] ?? records[id]?.path).map { keptPaths.contains($0) } ?? false)
+        })
         persist()
         return result
     }
@@ -456,9 +529,10 @@ public final class DownloadLibrary {
     /// device folders (`local:downloads`, `local:all`), which open the tabbed view instead.
     public nonisolated static func pageId(for id: String) -> String { LocalBrowseID.playlistPrefix + id }
 
-    /// The release ``pageId(for:)`` built `browseId` from, or nil if it didn't.
+    /// The release ``pageId(for:)`` built `browseId` from, or nil if it didn't. A playlist kept on
+    /// the device shares the prefix but is no download (Android's `recordIdOf`).
     public nonisolated static func recordId(of browseId: String) -> String? {
-        guard browseId.hasPrefix(LocalBrowseID.playlistPrefix) else { return nil }
+        guard browseId.hasPrefix(LocalBrowseID.playlistPrefix), !browseId.hasPrefix(LocalBrowseID.devicePlaylistPrefix) else { return nil }
         let id = String(browseId.dropFirst(LocalBrowseID.playlistPrefix.count))
         return id.isEmpty ? nil : id
     }
@@ -469,6 +543,7 @@ public final class DownloadLibrary {
     /// landing. Albums aren't here: a downloaded album stamps its name on each track, so the Albums
     /// tab groups it back up without help; a playlist can't be inferred that way.
     public func savedPlaylists(onDisk: [String: String]? = nil) -> [SavedCollection] {
+        retryLoad()
         // Both read on a cached answer too, so a view drawing the shelf still hears either change.
         let fromRecord = onDisk == nil
         let onDisk = onDisk ?? saved
@@ -494,6 +569,7 @@ public final class DownloadLibrary {
     /// is only worth drawing for the tracks that survived. The lookup also goes through ``saved``,
     /// because one file can answer to two ids.
     public func collectionsAmong(_ songs: [Song]) -> [DownloadedCollection] {
+        retryLoad()
         guard !songs.isEmpty, !collections.isEmpty else { return [] }
         var byId: [String: Song] = [:]
         for song in songs where byId[song.videoId] == nil { byId[song.videoId] = song }
@@ -527,6 +603,7 @@ public final class DownloadLibrary {
 
     /// What the library takes on disk right now.
     public func storageUsage() -> DownloadStorageUsage {
+        retryLoad()
         var usage = DownloadStorageUsage(downloadedBytes: 0, downloadedCount: 0, importedBytes: 0, importedCount: 0,
                                          artworkBytes: 0, partialBytes: 0, availableBytes: nil)
         var counted = Set<String>()
@@ -558,8 +635,9 @@ public final class DownloadLibrary {
     // MARK: Persistence
 
     private func persist() {
+        guard !loadFailed else { return }
         do {
-            try store.records.save(Persisted(saved: saved, records: records, collections: collections), to: Self.fileName)
+            try store.records.save(Persisted(saved: saved, records: records, collections: collections, individualDownloads: individualDownloads), to: Self.fileName)
         } catch {
             DebugLog.e("Downloads", "could not save the download library", error: error)
         }

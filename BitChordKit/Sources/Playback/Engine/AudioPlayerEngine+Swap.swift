@@ -31,10 +31,14 @@ extension AudioPlayerEngine {
     /// the standby deck from under it.
     ///
     /// Paused, or mid-transition, it reopens as `load` does: there is nothing to hear, or the
-    /// standby deck is the blend's. A copy that isn't ready within ``swapDeadline`` (a dead server,
-    /// a playhead stuck buffering) is cut over to the same way; if the queue moves on first, the
-    /// copy is dropped.
-    public func replaceCurrent(with item: PlayableItem) {
+    /// standby deck is the blend's. A copy that isn't ready within ``swapDeadline`` (a playhead
+    /// stuck buffering) is cut over to the same way; if the queue moves on first, the copy is
+    /// dropped. With `dropIfStillOpening` (an upgrade, which the caller watches and reverts), a copy
+    /// still opening at the deadline (a stalled server) is dropped too, and the playing copy carries
+    /// on: cutting to it would only trade sound for silence. Without it (the listener asked for that
+    /// copy) it is cut to once the deadline passes. One that fails to open is always cut to, so its
+    /// failure reaches the recovery that falls back to YouTube's copy.
+    public func replaceCurrent(with item: PlayableItem, dropIfStillOpening: Bool = false) {
         cancelSwap()
         lastSwap = nil
         guard let replacing = currentItem?.id, isPlaying, active.current?.item.id == replacing, !crossfade.isTransitioning else {
@@ -47,16 +51,21 @@ extension AudioPlayerEngine {
         swapTask = Task { [weak self] in
             guard let self else { return }
             let started = ContinuousClock.now
-            let crossed = await self.crossOver(to: item, on: deck, replacing: replacing)
+            let outcome = await self.crossOver(to: item, on: deck, replacing: replacing)
             guard !Task.isCancelled, self.swapGeneration == generation else { return }
             self.swapTask = nil
-            if crossed {
+            if outcome == .crossed {
                 PlaybackLog.info("swapped \(replacing) for \(item.id) with no gap, \(TrackLog.ms(since: started))ms after it was asked for",
                                  about: item.trackID)
                 return
             }
             if deck === self.standby { deck.retire(rate: self.rate) }
             guard self.currentItem?.id == replacing else { return }
+            if outcome == .neverOpened, dropIfStillOpening {
+                PlaybackLog.warning("\(item.id) didn't open within \(TrackLog.ms(since: started))ms; keeping the playing copy",
+                                    about: item.trackID)
+                return
+            }
             PlaybackLog.warning("\(item.id) wasn't ready to swap in after \(TrackLog.ms(since: started))ms; cutting over", about: item.trackID)
             self.load(item, startingAt: self.position, playWhenReady: nil)
         }
@@ -73,21 +82,27 @@ extension AudioPlayerEngine {
     }
 
     /// Opens `item` on `deck`, cues it ahead of the playhead until it's ready there in time, then
-    /// starts it and hands the session over. False when it never got there, or the session left
-    /// `replacing` (a skip, a stop) on the way.
-    private func crossOver(to item: PlayableItem, on deck: PlaybackDeck, replacing: String) async -> Bool {
+    /// starts it and hands the session over. `notReady` when it never got there, failed to open, or
+    /// the session left `replacing` (a skip, a stop) on the way; `neverOpened` when the copy was
+    /// still opening at the deadline.
+    private func crossOver(to item: PlayableItem, on deck: PlaybackDeck, replacing: String) async -> SwapOutcome {
         let deadline = ContinuousClock.now + Self.swapDeadline
         deck.retire(rate: rate)
         deck.volume = 0
         // Precisely timed: the copy is cued mid-song, and the two have to meet on the same moment.
-        guard let entry = try? await makeEntry(for: item, on: deck, preciselyTimed: true) else { return false }
+        // The open counts against the deadline: a stalled source must not hold the standby deck,
+        // and every transition with it, for as long as its server takes to give up.
+        let opened = await openWithin(deadline, { [weak self] in
+            try await self?.makeEntry(for: item, on: deck, preciselyTimed: true)
+        })
+        guard let entry = opened.entry else { return opened.timedOut ? .neverOpened : .notReady }
         var lead = Self.swapLead
         var cue: TimeInterval?
         while ContinuousClock.now < deadline {
-            guard !Task.isCancelled, currentItem?.id == replacing, deck === standby else { return false }
+            guard !Task.isCancelled, currentItem?.id == replacing, deck === standby else { return .notReady }
             // Paused (nothing to hear: the cut is as good), or the copy failed to load: no point
             // waiting out the deadline.
-            if !playWhenReady || (cue != nil && deck.isIdle) { return false }
+            if !playWhenReady || (cue != nil && deck.isIdle) { return .notReady }
             let session = active
             let at = session.position
             // A deck told to play is heard this long after, in the track's own seconds; and no less
@@ -102,14 +117,14 @@ extension AudioPlayerEngine {
                     continue
                 }
                 if late >= 0, playWhenReady {
-                    return await handOver(to: entry, on: deck, at: target, from: session, replacing: replacing)
+                    return await handOver(to: entry, on: deck, at: target, from: session, replacing: replacing) ? .crossed : .notReady
                 }
             } else {
                 // Not cued yet, or a seek moved the playhead away from the cue.
                 let next = at + lead
                 // Too near the end to cue ahead of the playhead: the cut, now, rather than a cue
                 // past the end that never gets ready while transitions are held.
-                if let end = entry.effectiveEnd, next >= end - 1 { return false }
+                if let end = entry.effectiveEnd, next >= end - 1 { return .notReady }
                 cue = next
                 deck.pause()
                 deck.volume = 0
@@ -117,9 +132,28 @@ extension AudioPlayerEngine {
                 if deck.current === entry { deck.seek(to: next) } else { deck.setCurrent(entry, at: next) }
                 deck.preroll()
             }
-            guard (try? await Task.sleep(for: .milliseconds(10))) != nil else { return false }
+            guard (try? await Task.sleep(for: .milliseconds(10))) != nil else { return .notReady }
         }
-        return false
+        return .notReady
+    }
+
+    /// `open`'s entry; nil if it failed, or (`timedOut`) hadn't finished by `deadline`. Returns at the
+    /// deadline even when the open ignores cancellation (an AVFoundation load can): the open is
+    /// cancelled and whatever it hands back later is dropped.
+    private func openWithin(_ deadline: ContinuousClock.Instant,
+                            _ open: @escaping @MainActor () async throws -> DeckEntry?) async -> (entry: DeckEntry?, timedOut: Bool) {
+        let result = SwapOpen()
+        let opening = Task { @MainActor in
+            result.entry = try? await open()
+            result.done = true
+        }
+        while !result.done {
+            guard ContinuousClock.now < deadline, (try? await Task.sleep(for: .milliseconds(10))) != nil else {
+                opening.cancel()
+                return (nil, true)
+            }
+        }
+        return (result.entry, false)
     }
 
     /// Starts `deck` (silent), waits for it to be heard at `cue`, crosses the two over and moves the
@@ -190,4 +224,21 @@ extension AudioPlayerEngine {
         entryBecameCurrent(entry)
         return true
     }
+}
+
+/// How a swap's crossover ended.
+enum SwapOutcome {
+    /// The copy took over with no gap.
+    case crossed
+    /// The copy wasn't ready in time or failed to open, or the session moved off the track.
+    case notReady
+    /// The copy was still opening at the deadline.
+    case neverOpened
+}
+
+/// The open a swap is waiting on, filled in when it finishes.
+@MainActor
+private final class SwapOpen {
+    var entry: DeckEntry?
+    var done = false
 }

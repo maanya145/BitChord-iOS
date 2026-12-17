@@ -43,6 +43,7 @@ final class StubURLProtocol: URLProtocol {
 
     private static let routes = OSAllocatedUnfairLock(initialState: [String: Route]())
     private static let recorded = OSAllocatedUnfairLock(initialState: [String: [URLRequest]]())
+    private static let abandoned = OSAllocatedUnfairLock(initialState: [String: [URLRequest]]())
     private static let header = "X-Lyrics-Stub"
 
     /// A session whose every request is answered by `route` (nil → 404).
@@ -59,10 +60,16 @@ final class StubURLProtocol: URLProtocol {
         recorded.withLock { $0[id] ?? [] }
     }
 
+    /// The requests cancelled before their reply was delivered.
+    static func cancelledRequests(_ id: String) -> [URLRequest] {
+        abandoned.withLock { $0[id] ?? [] }
+    }
+
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     private var cancelled = OSAllocatedUnfairLock(initialState: false)
+    private var delivered = OSAllocatedUnfairLock(initialState: false)
 
     override func startLoading() {
         let id = request.value(forHTTPHeaderField: Self.header) ?? ""
@@ -76,6 +83,7 @@ final class StubURLProtocol: URLProtocol {
         let reply = route?(captured) ?? .status(404)
         let deliver = { [weak self] in
             guard let self, !self.cancelled.withLock({ $0 }) else { return }
+            self.delivered.withLock { $0 = true }
             let response = HTTPURLResponse(url: self.request.url!, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: [:])!
             self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             self.client?.urlProtocol(self, didLoad: reply.body)
@@ -90,6 +98,10 @@ final class StubURLProtocol: URLProtocol {
 
     override func stopLoading() {
         cancelled.withLock { $0 = true }
+        guard !delivered.withLock({ $0 }) else { return }
+        let id = request.value(forHTTPHeaderField: Self.header) ?? ""
+        let stopped = request
+        Self.abandoned.withLock { $0[id, default: []].append(stopped) }
     }
 
     private static func read(_ stream: InputStream) -> Data {

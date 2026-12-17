@@ -7,15 +7,15 @@ import Foundation
 /// separately; mapping is field for field (`videoId`, `title`, `artist`, `albumName`,
 /// duration in milliseconds, `localUri`).
 public struct LyricsTrack: Hashable, Sendable, Codable {
-    /// The YouTube video id. SimpMusic and both YouTube sources are keyed on it, and it is
-    /// the key the recording (ISRC) is remembered against.
+    /// The YouTube video id. SimpMusic and both YouTube sources are keyed on it, and with the
+    /// length it is the key the recording (ISRC) is remembered against.
     public var videoId: String
     /// As YouTube names it; cleaned for searching by `forLyricsSearch` inside the lookup.
     public var title: String
     public var artist: String
     public var album: String?
-    /// Zero while unknown. The databases match on length, so `LyricsSession` waits for it
-    /// unless the track has a local file to read first.
+    /// The copy playing's, zero while unknown. The databases match on length, so `LyricsSession`
+    /// waits for it unless the track has a local file to read first.
     public var durationMs: Int
     /// The recording, where the caller knows it (a downloaded or local file's own tags).
     public var isrc: String?
@@ -43,8 +43,7 @@ public struct LyricsTrack: Hashable, Sendable, Codable {
 
 /// Every lyrics setting the Android code reads from `AppSettings`, as one value.
 ///
-/// Core's `AppSettings` maps onto this; the storage helpers on `LyricsSource`
-/// (`enabledSources(stored:seen:)`, `sourceOrder(stored:)`) read the Android string format.
+/// Core's `AppSettings` reads the Android string format and maps onto this.
 public struct LyricsPreferences: Hashable, Sendable, Codable {
     /// Time-synced lyrics on the player at all (`syncedLyrics`). Off means no source is asked.
     public var syncedLyricsEnabled: Bool
@@ -65,18 +64,15 @@ public struct LyricsPreferences: Hashable, Sendable, Codable {
     public var translationLanguage: String
     /// Blur on the lines that aren't being sung (`lyricsBlur`).
     public var blurUnfocusedLines: Bool
-    /// User-issued credential for api.paxsenix.org (`paxSenixApiKey`); "Bearer " prefix optional.
-    public var paxSenixAPIKey: String
 
     public init(
         syncedLyricsEnabled: Bool = true,
-        enabledSources: Set<LyricsSource> = Set(LyricsSource.allCases),
-        sourceOrder: [LyricsSource] = LyricsSource.allCases,
+        enabledSources: Set<LyricsSource> = Set(LyricsSource.offered),
+        sourceOrder: [LyricsSource] = LyricsSource.offered,
         prioritizeSyllableSync: Bool = false,
         offsetMs: Int = 0,
         translationLanguage: String = "",
-        blurUnfocusedLines: Bool = true,
-        paxSenixAPIKey: String = ""
+        blurUnfocusedLines: Bool = true
     ) {
         self.syncedLyricsEnabled = syncedLyricsEnabled
         self.enabledSources = enabledSources
@@ -85,7 +81,6 @@ public struct LyricsPreferences: Hashable, Sendable, Codable {
         self.offsetMs = LyricsOffset.clamp(offsetMs)
         self.translationLanguage = translationLanguage
         self.blurUnfocusedLines = blurUnfocusedLines
-        self.paxSenixAPIKey = paxSenixAPIKey
     }
 
     /// What a fresh install has.
@@ -98,8 +93,8 @@ public struct LyricsPreferences: Hashable, Sendable, Codable {
     /// default order, syllable priority off. Synced lyrics themselves are left alone.
     public func resettingSources() -> LyricsPreferences {
         var copy = self
-        copy.enabledSources = Set(LyricsSource.allCases)
-        copy.sourceOrder = LyricsSource.allCases
+        copy.enabledSources = Set(LyricsSource.offered)
+        copy.sourceOrder = LyricsSource.offered
         copy.prioritizeSyllableSync = false
         return copy
     }
@@ -109,10 +104,13 @@ public struct LyricsPreferences: Hashable, Sendable, Codable {
 public struct LyricsResult: Hashable, Sendable {
     public var source: LyricsSource
     public var lines: [LyricLine]
+    /// See ``LyricsProviderAnswer/machineTimed``.
+    public var machineTimed: Bool
 
-    public init(source: LyricsSource, lines: [LyricLine]) {
+    public init(source: LyricsSource, lines: [LyricLine], machineTimed: Bool = false) {
         self.source = source
         self.lines = lines
+        self.machineTimed = machineTimed
     }
 
     /// Whether any line carries word timings.

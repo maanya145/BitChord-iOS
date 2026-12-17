@@ -25,8 +25,7 @@ struct AlbumPlaylistScreen: View {
     @State private var opened = false
     @State private var searching = false
     @State private var query = ""
-    /// Whether the header has gone under the bar, read only by ``DetailBar``: it flips mid-scroll,
-    /// and read here it would rebuild the whole track list each time it did.
+    /// Whether the header's title has gone under the bar, read only by ``DetailBar``.
     @State private var bar = DetailBarState()
     @State private var trackList = ViewMemo<DetailTrackList.Input, DetailTrackList>()
     /// The album's looping clip over the sleeve, when its label published one.
@@ -46,13 +45,13 @@ struct AlbumPlaylistScreen: View {
 
     var body: some View {
         let page = page
-        ArtworkPaletteReader(artwork: page.thumbnailUrl) { palette in
+        ArtworkPaletteReader(artwork: page.headerArtwork(wide: false)) { palette in
             GeometryReader { proxy in
                 content(page: page, palette: palette, size: proxy.size, topInset: proxy.safeAreaInsets.top,
                         bottomInset: proxy.safeAreaInsets.bottom)
             }
-            // Named outside the scroll view: named on it, the space scrolls with the content and the
-            // header's reading never moves.
+            // Named outside the scroll view, on a view that keeps the safe area: its origin is the
+            // bar's bottom edge, where the header's title hands over (DetailTitleHandOff).
             .coordinateSpace(name: "detail")
             .background(ArtworkWash(palette: palette))
             .environment(\.colorScheme, palette.background.luminance < 0.5 ? .dark : .light)
@@ -60,7 +59,11 @@ struct AlbumPlaylistScreen: View {
         .modifier(DetailBar(state: bar, title: page.title))
         .navigationBarTitleDisplayMode(.inline)
         .task {
-            guard !opened else { return }
+            // Shown again after being left: a Spotify page goes on matching the rows it hadn't.
+            if opened {
+                await store.resumeSpotifyPage(browseId)
+                return
+            }
             opened = true
             await store.openPage(browseId, seed: seed, type: type)
         }
@@ -76,7 +79,7 @@ struct AlbumPlaylistScreen: View {
 
     @ViewBuilder
     private func content(page: DetailPage, palette: ArtworkPalette, size: CGSize, topInset: CGFloat, bottomInset: CGFloat) -> some View {
-        let artHeight = detailArtHeight(size: size, isArtist: false)
+        let artHeight = detailArtHeight(size: size, topInset: topInset, isArtist: false)
         let tracks = trackList.value(for: DetailTrackList.Input(songs: page.songs.value ?? [], suggested: page.suggestedSongs,
                                                                 sort: settings.detailSongSort(for: browseId), query: query),
                                      DetailTrackList.init)
@@ -91,7 +94,7 @@ struct AlbumPlaylistScreen: View {
                 // and a lazy stack drops it once it is out of sight — which put the bar's title
                 // back to hidden just as the header's own title had gone under it.
                 VStack(spacing: 0) {
-                header(page: page, palette: palette, artHeight: artHeight, songs: tracks.sorted, playtime: tracks.playtime)
+                header(page: page, palette: palette, artHeight: artHeight, wide: size.width > artHeight, songs: tracks.sorted, playtime: tracks.playtime)
                     .id("header")
                 LazyVStack(spacing: 0) {
                     if searching {
@@ -138,14 +141,19 @@ struct AlbumPlaylistScreen: View {
         }
     }
 
-    private func header(page: DetailPage, palette: ArtworkPalette, artHeight: CGFloat, songs: [Song], playtime: String?) -> some View {
+    private func header(page: DetailPage, palette: ArtworkPalette, artHeight: CGFloat, wide: Bool, songs: [Song],
+                        playtime: String?) -> some View {
         let lines = DetailText.headerLines(subtitle: page.subtitle, type: page.type, trackCount: songs.count,
                                            playtime: playtime)
         // A browse card's subtitle sometimes omits the artist; the tracks know who it is.
         let credit = lines.credit.isEmpty ? (songs.first?.artist ?? "") : lines.credit
         let artist = songs.first
         return ZStack(alignment: .bottom) {
-            DetailArtworkHeaderBackground(artwork: page.thumbnailUrl, palette: palette, artHeight: artHeight,
+            DetailArtworkHeaderBackground(artwork: page.headerArtwork(wide: wide),
+                                          pixels: wide && page.wideHeaderUrl != nil ? ArtworkSize.player : ArtworkSize.header,
+                                          // Their faces sit in the upper half.
+                                          cropAnchor: page.hasHeaderPicture ? .top : .center,
+                                          palette: palette, artHeight: artHeight,
                                           reduceBlur: settings.reduceDynamicBlur, canvas: canvas)
             VStack(spacing: 0) {
                 Text(page.title)
@@ -155,6 +163,7 @@ struct AlbumPlaylistScreen: View {
                     .lineLimit(2)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("detail.title")
+                    .modifier(DetailTitleHandOff(state: bar, space: "detail", active: artHeight > 0))
                 if !credit.isEmpty {
                     creditLine(credit, artist: artist, palette: palette)
                         .padding(.top, 2)
@@ -174,14 +183,6 @@ struct AlbumPlaylistScreen: View {
             }
             .padding(.horizontal, CollectionsMetrics.headerGutter)
             .padding(.bottom, 14)
-        }
-        // Where the header sits against the page: past the foot of the artwork, its title is under
-        // the bar and the bar takes it (MainActivity's `detailScrolled`). Read as geometry rather
-        // than through a preference, which a scroll view does not re-send as it scrolls.
-        .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .named("detail")).minY }) { minY in
-            guard artHeight > 0 else { return }
-            let now = -minY > artHeight - 40
-            if now != bar.scrolled { withAnimation(.easeInOut(duration: 0.2)) { bar.scrolled = now } }
         }
     }
 
@@ -220,10 +221,10 @@ struct AlbumPlaylistScreen: View {
                 }
             }
             CircleIconButton(symbol: AppSymbol.shuffle, label: L10n.shuffle, size: size, haptic: .resume, identifier: "detail.shuffle") {
-                player.shufflePlay(songs, source: source(page))
+                player.shufflePlay(songs.playable, source: source(page))
             }
             PlayPill(iconOnly: true, size: size) {
-                player.play(songs, startAt: 0, source: source(page))
+                player.play(songs.playable, startAt: 0, source: source(page))
             }
             CircleIconButton(symbol: searching ? AppSymbol.close : AppSymbol.search,
                              label: searching ? L10n.closeSearch : L10n.searchThisList, size: size, identifier: "detail.search") {
@@ -245,6 +246,7 @@ struct AlbumPlaylistScreen: View {
         case .error(let message):
             MessageState(message: message, textColor: palette.onBackgroundVariantColor)
         case .success(let all):
+            let matching = store.isMatchingSpotifyPage(browseId)
             // Every row on an album carries the same sleeve, so an album numbers its rows instead.
             let numbered = page.type == .album
             if queue.isEmpty && !all.isEmpty {
@@ -259,7 +261,8 @@ struct AlbumPlaylistScreen: View {
                     subtitleColor: palette.onBackgroundVariantColor,
                     titleColor: palette.onBackgroundColor,
                     downloadedTint: downloadedTint,
-                    activeTint: palette.accentColor
+                    activeTint: palette.accentColor,
+                    matching: matching
                 ) {
                     player.play(queue, startAt: position, source: source(page))
                 } onMore: {
@@ -334,34 +337,15 @@ struct AlbumPlaylistScreen: View {
     }
 
     private func openSongMenu(_ song: Song, page: DetailPage) {
+        guard !song.isUnresolvedSpotify else { return }
         model.router.present(.songActions(withAlbum(song, page: page)))
     }
 
     private func openPageMenu(page: DetailPage, songs: [Song]) {
-        store.pageMenuContext = (browseId, songs.map { withAlbum($0, page: page) })
+        // A Spotify page's rows with no YouTube Music song can't be queued or downloaded.
+        store.pageMenuContext = (browseId, songs.playable.map { withAlbum($0, page: page) })
         model.router.present(.browseActions(BrowseItem(browseId: browseId, title: page.title, subtitle: page.subtitle,
                                                        thumbnailUrl: page.thumbnailUrl, type: page.type)))
-    }
-}
-
-/// Whether an album or playlist page has scrolled its header under the bar.
-@MainActor
-@Observable
-final class DetailBarState {
-    var scrolled = false
-}
-
-/// The bar's title and background, which come in once the header's own title has gone under it
-/// (MainActivity's `detailScrolled`). A modifier of its own so the flag is read here alone: the
-/// page's body, and the track list it builds, stay put as the flag flips.
-private struct DetailBar: ViewModifier {
-    let state: DetailBarState
-    let title: String
-
-    func body(content: Content) -> some View {
-        content
-            .navigationTitle(state.scrolled ? title : "")
-            .toolbarBackground(state.scrolled ? .visible : .hidden, for: .navigationBar)
     }
 }
 

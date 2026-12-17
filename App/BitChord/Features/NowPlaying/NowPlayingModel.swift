@@ -71,6 +71,11 @@ final class NowPlayingModel {
     var outputs: [AudioRouting.Device] = []
     /// Until when the menu glyph shows the undo arrow after a quality upgrade.
     var revertCueUntil: Date?
+    /// Where the Best Part pill jumps to (ms) for the track ``bestPartVideoId``, once known.
+    private(set) var bestPartVideoId: String?
+    private(set) var bestPartMs: Int64?
+    /// The track whose best part has been reached, which puts the pill away for the rest of it.
+    private(set) var bestPartHeardVideoId: String?
     /// How far the finger has dragged the artwork sideways (undamped).
     var swipeTranslation: CGFloat = 0
     /// How far the artwork has been pulled up towards the queue, 0…1.
@@ -168,12 +173,49 @@ final class NowPlayingModel {
         }
     }
 
+    func bestPartStartMs(for song: Song) -> Int64? {
+        bestPartVideoId == song.videoId ? bestPartMs : nil
+    }
+
+    func isBestPartHeard(for song: Song) -> Bool {
+        bestPartHeardVideoId == song.videoId
+    }
+
+    func markBestPartHeard(for song: Song) {
+        bestPartHeardVideoId = song.videoId
+    }
+
+    /// Works out where `song`'s best part starts. With the setting off nothing is asked, of the
+    /// disk or the network; with it on, a curve already kept is not fetched again. The previous
+    /// answer for the same track stays up while a new one (the lyrics arriving) is worked out.
+    func loadBestPart(
+        for song: Song?,
+        syncedLines: [LyricLine]?,
+        durationSeconds: TimeInterval,
+        enabled: Bool,
+        store: BestPartStore = .shared
+    ) async {
+        if bestPartVideoId != song?.videoId {
+            bestPartVideoId = song?.videoId
+            bestPartMs = nil
+        }
+        guard enabled, let song else {
+            bestPartMs = nil
+            return
+        }
+        let startMs = await store.bestPartMs(for: song, syncedLines: syncedLines, playerDurationSeconds: durationSeconds)
+        guard !Task.isCancelled, bestPartVideoId == song.videoId else { return }
+        bestPartMs = startMs
+    }
+
     /// A new track: the swipe, the scrub and the revert cue belonged to the last one, and the
     /// banner starts over.
     func trackDidChange() {
         scrub.trackDidChange()
         swipeTranslation = 0
         revertCueUntil = nil
+        // Heard is per stretch of one track, as Android's `remember(song.videoId)`: A, B, A offers A's again.
+        bestPartHeardVideoId = nil
         hero.trackDidChange()
     }
 

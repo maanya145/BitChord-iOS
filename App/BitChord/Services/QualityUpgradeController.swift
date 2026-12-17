@@ -81,11 +81,12 @@ final class SourceUpgradeSearch: QualityUpgradeSearching, @unchecked Sendable {
         for target: QualityUpgrade.Target,
         playing format: StreamFormat?,
         excluding servedBy: String?,
+        atmosOnly: Bool,
         isWorthSwapping: @escaping @Sendable (ResolvedStream) -> Bool
     ) async throws -> ResolvedStream? {
         let matcherTarget = TrackMatcher.Target(target.title, target.artist, durationSec: target.durationSec, album: target.album,
                                                 isExplicit: target.isExplicit, isVideo: target.isVideo)
-        guard let found = try await resolver.upgradeFor(matcherTarget, playing: format, servedBy: servedBy, request: request()) else { return nil }
+        guard let found = try await resolver.upgradeFor(matcherTarget, playing: format, servedBy: servedBy, atmosOnly: atmosOnly, request: request()) else { return nil }
         return isWorthSwapping(found) ? found : nil
     }
 }
@@ -161,8 +162,8 @@ final class QualityUpgradeController {
     static let decoderWait: Duration = .seconds(10)
     /// How long the swapped-in copy has to report a length that agrees (Android `UPGRADE_PROVE_MS`).
     static let watchTimeout: Duration = .seconds(10)
-    /// How long the engine's crossover may take to land: its own 8 s deadline, the copy's open
-    /// and the wait for it to sound.
+    /// How long the engine's crossover may take to land: its own 8 s deadline (the copy's open
+    /// included) and the wait for it to sound.
     static let swapTimeout: Duration = .seconds(15)
     /// The longest a swap waits on a crossfade in flight (Android `UPGRADE_CROSSFADE_WAIT_TIMEOUT_MS`):
     /// well past any transition the engine plans, so it only ever binds on something stuck.
@@ -212,11 +213,17 @@ final class QualityUpgradeController {
     // MARK: Player hooks
 
     /// The playing row's stream resolved. A stream that came back below the request (a ranked
-    /// source was still searching when YouTube answered) makes the track a candidate.
+    /// source was still searching when YouTube answered) makes the track a candidate — and so does
+    /// a lossless copy that answered the start's race while the immersive mix is what the listener
+    /// prefers: it met the request short of the mix, the copy that answered starts the track
+    /// (nothing is held back for a slower source), and the second look takes the Atmos copy if one
+    /// lands, never the other way round.
     func streamResolved(_ stream: ResolvedStream, for song: Song) {
         // A copy the row was forced onto (an upgrade landing) is not the row resolving afresh.
         guard player?.sources.forcedStream(for: song) == nil else { return }
-        guard stream.belowRequest, !song.isVideo, !isPinned(song.videoId) else {
+        let shortOfRequest = stream.belowRequest
+            || (upgrade.wantsAtmos && stream.format.isLossless == true && !stream.format.isDolbyAtmos)
+        guard shortOfRequest, !song.isVideo, !isPinned(song.videoId) else {
             // A fresh copy that already meets the request settles whatever an earlier visit left
             // open (``setAside(_:)`` keeps it), so no stale second look cuts into a track that
             // needs none.
@@ -229,7 +236,7 @@ final class QualityUpgradeController {
         let inFlight = search?.lookupStillRunning(for: song.videoId)
         guard upgrade.settledForLess(song.videoId, target: target, inFlight: inFlight, playing: stream.format,
                                      servedBy: stream.sourceConfigId) else { return }
-        start(for: song, playing: stream.format, generation: 1)
+        start(for: song, playing: stream.format, generation: 1, quiet: upgrade.isLookingForAtmos(song.videoId))
     }
 
     /// A new track (or a repeat) started: the previous one's search is abandoned, and a fresh
@@ -261,7 +268,7 @@ final class QualityUpgradeController {
         // Back on a row whose better copy was found on an earlier visit: the row plays its ordinary
         // copy again, and the shelved one is proved back in rather than searched for.
         let returning = player.sources.renditionTag(for: song) == nil && !isPinned(song.videoId)
-            && upgrade.shelved(song.videoId) != nil
+            && kept(for: song) != nil
         let alreadyPending = returning || upgrade.isPending(song.videoId)
         if !alreadyPending {
             // Only a YouTube-origin stream row served from the cache is a candidate (Android: a
@@ -280,13 +287,31 @@ final class QualityUpgradeController {
                   upgrade.couldStillUpgrade(song.videoId, uri: playbackURI(for: song)) else { return }
         }
         start(for: song, playing: alreadyPending ? player.currentStream?.format : nil,
-              generation: generation(for: song), adoptCached: !alreadyPending)
+              generation: generation(for: song), adoptCached: !alreadyPending,
+              quiet: alreadyPending && upgrade.isLookingForAtmos(song.videoId))
+    }
+
+    /// The copy shelved on an earlier visit. With the mix wanted and the row already playing
+    /// lossless, only the mix is worth proving back in: another lossless copy is passed over, and
+    /// its slot is not taken for the one to write when the row plays from it.
+    private func kept(for song: Song) -> ResolvedStream? {
+        guard let shelved = upgrade.shelved(song.videoId) else { return nil }
+        guard upgrade.wantsAtmos, !shelved.format.isDolbyAtmos, let player else { return shelved }
+        let playsIt = player.sources.playingFromCache(for: song.videoId)
+            && player.sources.playingCacheKey(for: song.videoId) == player.sources.upgradeSlot(holding: shelved, for: song)
+        // This row's own stream, not `currentStream`: at a gapless advance the start is reported
+        // before `currentStream` moves on, and the last row's lossless would pass this one's copy over.
+        let ownStream = player.sources.facts.stream(for: player.sources.engineItemID(for: song))
+        let playsLossless = playsIt && shelved.format.isLossless == true
+            || ownStream?.format.isLossless == true
+            || upgrade.isLookingForAtmos(song.videoId)
+        return playsLossless ? nil : shelved
     }
 
     private func generation(for song: Song) -> Int {
         // A shelved copy goes back into the slot it already fills: read from there, it costs
         // no download, where "the slot not playing" fetched all of it again into the other one.
-        if let shelved = upgrade.shelved(song.videoId), let slot = player?.sources.upgradeSlot(holding: shelved, for: song) {
+        if let shelved = kept(for: song), let slot = player?.sources.upgradeSlot(holding: shelved, for: song) {
             return slot.rendition == "hifi-2" ? 2 : 1
         }
         return Self.generation(playing: player?.sources.renditionTag(for: song) ?? player?.sources.playingCacheKey(for: song.videoId)?.rendition)
@@ -430,18 +455,20 @@ final class QualityUpgradeController {
 
     // MARK: The second look
 
-    private func start(for song: Song, playing: StreamFormat?, generation: Int, adoptCached: Bool = false, afresh: Bool = false) {
+    private func start(for song: Song, playing: StreamFormat?, generation: Int, adoptCached: Bool = false, afresh: Bool = false, quiet: Bool = false) {
         job?.cancel()
         candidate = nil
         jobVideoId = song.videoId
         // The cached path only earns the badge once adoption has actually made the track a
-        // candidate: a track that turns out already to be lossless must not flash "Upgrading".
-        if !adoptCached { status = QualityUpgradeStatus(videoId: song.videoId, phase: .searching) }
+        // candidate: a track that turns out already to be lossless must not flash "Upgrading". Nor
+        // must a look for the immersive mix alone, which mostly ends in nothing being found: the
+        // badge waits until it has a copy.
+        if !adoptCached, !quiet { status = QualityUpgradeStatus(videoId: song.videoId, phase: .searching) }
         job = Task { @MainActor [weak self] in
             // A press asks the sources as they are now (Android `upgradeQualityNow`): an answer
             // cached a minute ago, an add-on's "nothing" while its upstream was down, is dropped.
             if afresh { await self?.upgrade.clearCompletedAnswers() }
-            await self?.lookForBetterCopy(song, playing: playing, generation: generation, adoptCached: adoptCached)
+            await self?.lookForBetterCopy(song, playing: playing, generation: generation, adoptCached: adoptCached, afresh: afresh, quiet: quiet)
             self?.settle(song)
         }
     }
@@ -462,7 +489,8 @@ final class QualityUpgradeController {
         finish(song, phase: .unavailable)
     }
 
-    private func lookForBetterCopy(_ song: Song, playing: StreamFormat?, generation: Int, adoptCached: Bool) async {
+    private func lookForBetterCopy(_ song: Song, playing: StreamFormat?, generation: Int, adoptCached: Bool, afresh: Bool = false, quiet: Bool = false) async {
+        var quiet = quiet
         defer {
             if jobVideoId == song.videoId, !Task.isCancelled {
                 jobVideoId = nil
@@ -495,13 +523,16 @@ final class QualityUpgradeController {
                 return
             case .adopted(let adoptedFloor):
                 floor = adoptedFloor
-                status = QualityUpgradeStatus(videoId: song.videoId, phase: .searching)
+                // An adoption that turns out to be a look for the mix alone keeps its quiet —
+                // unless the listener asked for the look, whose state shows as it always did.
+                quiet = !afresh && upgrade.isLookingForAtmos(song.videoId)
+                if !quiet { status = QualityUpgradeStatus(videoId: song.videoId, phase: .searching) }
             }
         }
         // Back on a row that opened its shelved copy whole off the disk (`cachedCopy` picks a whole
         // `#hifi`): it already plays the upgrade, and proving it again would only cross it over to
         // itself. Asked once the item has opened, when the key it opened under is known.
-        if let shelved = upgrade.shelved(song.videoId), let slot = player.sources.upgradeSlot(holding: shelved, for: song),
+        if let shelved = kept(for: song), let slot = player.sources.upgradeSlot(holding: shelved, for: song),
            player.sources.playingFromCache(for: song.videoId), player.sources.playingCacheKey(for: song.videoId) == slot {
             Self.log("second look for '\(song.title)' not needed: it opened its shelved \(shelved.format.summary) off the disk", song)
             upgrade.unshelve(song.videoId)
@@ -510,7 +541,7 @@ final class QualityUpgradeController {
         }
         let searched = ContinuousClock.now
         // A copy shelved on an earlier visit is proved again (mostly from disk) instead of searched for.
-        var found = upgrade.shelved(song.videoId)
+        var found = kept(for: song)
         if found == nil { found = await upgrade.lookAgain(song.videoId, playingDurationSec: playingSeconds.map { Int($0.rounded()) }) }
         guard !Task.isCancelled else { return }
         Self.log("second look for '\(song.title)' answered in \(TrackLog.ms(since: searched))ms: "
@@ -523,6 +554,14 @@ final class QualityUpgradeController {
         // here, before it costs data, and again before the cut (Android `swapIn`).
         guard upgrade.permitsForPlayback(found) else {
             Self.log("upgrade dropped: the quality ceiling no longer allows \(found.sourceConfigId ?? found.origin.rawValue)", song)
+            finish(song, phase: .unavailable)
+            return
+        }
+        // The mix stopped being wanted while the look was open (the switch was flipped, a device
+        // without a decoder took over): the copy it found is not one to cut the audio for. Dropped
+        // as a ceiling no longer allows its source is.
+        guard !(found.format.isDolbyAtmos && !upgrade.wantsAtmos) else {
+            Self.log("upgrade dropped: the immersive mix is no longer wanted", song)
             finish(song, phase: .unavailable)
             return
         }
@@ -546,7 +585,11 @@ final class QualityUpgradeController {
             return
         }
         let tag = generation <= 1 ? "hifi" : "hifi-\(generation)"
-        status = QualityUpgradeStatus(videoId: song.videoId, phase: .proving(found.format))
+        // The quiet look ends here: a copy is in hand and about to be brought in, and from proving
+        // on the badge describes it as any look's would.
+        if !quiet || found.format.isDolbyAtmos {
+            status = QualityUpgradeStatus(videoId: song.videoId, phase: .proving(found.format))
+        }
         upgrade.force(song.videoId, stream: found)
         upgrade.beginAudition(song.videoId)
         let reference = decoded ?? (player.engine.duration > 0 ? player.engine.duration : nil)
@@ -667,7 +710,7 @@ final class QualityUpgradeController {
         TrackLog.d("PlaybackPolicy", "upgraded '\(song.title)' to \(found.format.summary)", about: song.videoId)
 
         guard await watch(song, previousSeconds: reference) else {
-            TrackLog.w("PlaybackPolicy", "upgrade reverted: the replacement's length disagrees", about: song.videoId)
+            TrackLog.w("PlaybackPolicy", "upgrade reverted: the replacement never took over, failed, or its length disagrees", about: song.videoId)
             upgrade.forget(song.videoId)
             upgrade.refuseUpgrades(song.videoId)
             if isStillPlaying(song) { player.reopenCurrent(onRendition: previousTag, stream: previousStream) }
@@ -783,6 +826,12 @@ final class QualityUpgradeController {
     private func adoptCachedTrack(_ song: Song) async -> CachedAdoption {
         guard let player else { return .refused }
         let itemID = player.sources.engineItemID(for: song)
+        // The stats are sampled off the main actor, so they can land just after the decoder's
+        // length that started this look.
+        let deadline = ContinuousClock.now + Self.decoderGrace
+        while player.engine.stats?.itemID != itemID, ContinuousClock.now < deadline, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
         // The decoder must be reporting THIS item: after a queue advance the renderer still names
         // the outgoing track's codec for a moment, and reading it here cost Android a track its
         // upgrade for the rest of the session.
@@ -937,7 +986,6 @@ final class QualityUpgradeController {
     /// After the swap: true once the new copy reports a length within the slack; false if it
     /// disagrees, fails, or never says (Android `watchUpgrade`).
     private func watch(_ song: Song, previousSeconds: TimeInterval?) async -> Bool {
-        guard let previousSeconds, previousSeconds > 0 else { return true }
         // The copy becomes current when the engine's crossover lands, seconds after the request
         // (``AudioPlayerEngine/replaceCurrent(with:)``): its ``watchTimeout`` starts then.
         var deadline = ContinuousClock.now + Self.swapTimeout + Self.watchTimeout
@@ -946,9 +994,17 @@ final class QualityUpgradeController {
             guard let player, isStillPlaying(song) else { return true }
             if player.engine.lastError?.itemID == player.engine.currentItem?.id, player.engine.lastError?.isPermanent == true { return false }
             let current = player.engine.currentItem?.id == player.sources.engineItemID(for: song)
+            // The engine gave up on the copy (it was still opening at its deadline) and kept the one
+            // playing: nothing was upgraded.
+            if !current, !player.engine.isSwapping { return false }
             if current, !landed {
                 landed = true
                 deadline = ContinuousClock.now + Self.watchTimeout
+            }
+            guard let previousSeconds, previousSeconds > 0 else {
+                if current { return true }
+                guard (try? await Task.sleep(for: .milliseconds(100))) != nil else { return true }
+                continue
             }
             if current, !player.engine.isBuffering, player.engine.duration > 0 {
                 return lengthsAgree(player.engine.duration, previousSeconds)

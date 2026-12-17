@@ -114,6 +114,65 @@ final class CrossfadeTimingTests: XCTestCase {
         XCTAssertTrue(host.armed.isEmpty)
     }
 
+    /// What lets the session deck run on into its queued copy at the end of the current track.
+    func testOnlyAPairThatWontBlendIsLeftToRunOn() {
+        func blends(_ change: (FakeCrossfadeHost) -> Void) -> Bool {
+            let host = FakeCrossfadeHost.playing()
+            change(host)
+            let controller = CrossfadeController(host: host)
+            controller.tick()
+            return controller.blendsNext
+        }
+        XCTAssertTrue(blends { _ in })
+        XCTAssertTrue(blends { $0.crossfadeSeconds = 0; $0.automixActive = true })
+        XCTAssertFalse(blends { $0.crossfadeSeconds = 0 })
+        XCTAssertFalse(blends { $0.transitionsSuspended = true })
+        XCTAssertFalse(blends { $0.upcoming = $0.current }, "repeat-one loops")
+        let refusing = StubPlanner(spec: nil)
+        XCTAssertFalse(blends { $0.automixActive = true; $0.planner = refusing }, "Automix sees nothing to mix")
+        XCTAssertFalse(blends { $0.automixActive = true; $0.upcoming = FakeCrossfadeHost.item("clip", videoOrigin: true) })
+    }
+
+    /// The session deck may already be rendering its queued copy this near the end, and then every
+    /// volume step of a fade would cut its sound.
+    func testACrossfadeSwitchedOnNearTheEndWaitsForTheNextTrack() {
+        let host = FakeCrossfadeHost.playing(duration: 60)
+        host.crossfadeSeconds = 0
+        let controller = CrossfadeController(host: host)
+        controller.tick()
+
+        host.crossfadeSeconds = 6
+        host.deckA.position = 41
+        controller.tick()
+        XCTAssertFalse(controller.blendsNext)
+        host.deckA.position = 55
+        controller.tick()
+        XCTAssertTrue(host.armed.isEmpty, "this one runs on gaplessly")
+
+        host.deckA.position = 39
+        controller.tick()
+        XCTAssertTrue(controller.blendsNext, "sought back, there is time again")
+        host.deckA.position = 50
+        controller.tick()
+        XCTAssertEqual(controller.phase, .arming)
+    }
+
+    func testACrossfadeSwitchedOnWhilePausedBlendsThisTrack() {
+        let host = FakeCrossfadeHost.playing(duration: 60)
+        host.crossfadeSeconds = 0
+        let controller = CrossfadeController(host: host)
+        controller.tick()
+        XCTAssertFalse(controller.blendsNext)
+
+        host.deckA.playWhenReady = false
+        host.crossfadeSeconds = 6
+        controller.onSettingsChanged()
+        host.deckA.position = 51
+        host.deckA.playWhenReady = true
+        controller.tick()
+        XCTAssertEqual(controller.phase, .arming)
+    }
+
     func testTickCadenceFollowsThePhase() {
         XCTAssertEqual(CrossfadeController.step(for: .idle), 0.25)
         XCTAssertEqual(CrossfadeController.step(for: .arming), 0.04)
@@ -278,7 +337,10 @@ final class CrossfadeInterruptionTests: XCTestCase {
         XCTAssertEqual(controller.phase, .idle)
     }
 
-    func testArmFailureAndErrorsBail() {
+    /// The engine reopens a failed arm on the same dead asset, which fails again at once: re-armed
+    /// on every 40 ms tick, it failed 163 times in a track's last 7 s. A failed row isn't armed
+    /// again, and the queue moves on plainly; the next row arms as usual.
+    func testAFailedArmIsNotArmedAgain() {
         let host = FakeCrossfadeHost.playing()
         let controller = CrossfadeController(host: host)
         host.deckA.position = 20
@@ -288,6 +350,21 @@ final class CrossfadeInterruptionTests: XCTestCase {
         controller.onArmFailed(itemID: "two")
         XCTAssertEqual(controller.phase, .idle)
 
+        controller.tick()
+        controller.tick()
+        XCTAssertEqual(host.armed.count, 1, "one failed arm, not one every tick")
+        XCTAssertEqual(controller.phase, .idle)
+
+        host.upcoming = FakeCrossfadeHost.item("three", duration: 30)
+        controller.tick()
+        XCTAssertEqual(controller.phase, .arming)
+        XCTAssertEqual(host.armed.last?.item.id, "three")
+    }
+
+    func testErrorsBail() {
+        let host = FakeCrossfadeHost.playing()
+        let controller = CrossfadeController(host: host)
+        host.deckA.position = 20
         controller.tick()
         XCTAssertEqual(controller.phase, .arming)
         controller.onError()

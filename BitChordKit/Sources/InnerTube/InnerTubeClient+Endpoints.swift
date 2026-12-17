@@ -65,11 +65,61 @@ extension InnerTubeClient {
     /// AutoPlay going past the last track, and carries the track's own menu (rating, library tokens)
     /// and its Lyrics tab.
     public func next(videoId: String) async throws -> InnerTubeJSON {
-        try await postMusic("next", body: InnerTubeJSONObject([
+        await networkBlock.setRecoveryVideoId(videoId)
+        return try await postMusic("next", body: InnerTubeJSONObject([
             "videoId": .string(videoId),
             "playlistId": .string("RDAMVM\(videoId)"),
             "isAudioOnly": true,
         ]))
+    }
+
+    /// youtube.com's own `next` answer for `videoId`, asked as the plain WEB client rather than
+    /// YouTube Music, for the `MARKER_TYPE_HEATMAP` ("Most replayed") markers only that answer
+    /// carries (Android: `Innertube.webNext`).
+    ///
+    /// Anonymous on purpose: no cookie, no visitor id, no account. Which part of a song the world
+    /// replays is not something the listener's account has any say in, and asking under it would put
+    /// a watch-page visit on their history. One retry rather than the usual two, because a miss only
+    /// costs a pill that doesn't show, and the answer is around half a megabyte.
+    public func webNext(videoId: String) async throws -> InnerTubeJSON {
+        await networkBlock.setRecoveryVideoId(videoId)
+        let language = currentLanguage
+        do {
+            return try await withRetry(attempts: 2) { () async throws -> InnerTubeJSON in
+                var request = URLRequest(url: Self.webNextURL)
+                request.httpMethod = "POST"
+                // The session's cookie jar would hand over a signed-in listener's cookies.
+                request.httpShouldHandleCookies = false
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                request.setValue(BitChordHTTP.UserAgent.chromeDesktop, forHTTPHeaderField: "User-Agent")
+                request.setValue(Self.youtubeOrigin, forHTTPHeaderField: "Origin")
+                request.setValue("\(Self.youtubeOrigin)/", forHTTPHeaderField: "Referer")
+                request.setValue(Self.webClientId, forHTTPHeaderField: "X-YouTube-Client-Name")
+                request.setValue(Self.webClientVersion, forHTTPHeaderField: "X-YouTube-Client-Version")
+                request.setValue(InnerTubeLocale.acceptLanguage(for: language), forHTTPHeaderField: "Accept-Language")
+                request.httpBody = Self.webNextBody(videoId: videoId, language: language)
+                return try Self.jsonObject(from: try await send(request, label: "webNext").0, label: "webNext")
+            }
+        } catch {
+            DebugLog.w(Self.log, "webNext failed for \(videoId)", error: error)
+            throw error
+        }
+    }
+
+    static var webNextURL: URL { URL(string: "\(youtubeOrigin)/youtubei/v1/next?prettyPrint=false")! }
+
+    static func webNextBody(videoId: String, language: String) -> Data {
+        InnerTubeJSON.object(InnerTubeJSONObject([
+            "context": .object(InnerTubeJSONObject([
+                "client": .object(InnerTubeJSONObject([
+                    "clientName": "WEB",
+                    "clientVersion": .string(webClientVersion),
+                    "hl": .string(language),
+                    "gl": .string(region),
+                ])),
+            ])),
+            "videoId": .string(videoId),
+        ])).serialized()
     }
 
     /// Timed caption transcript, a last-resort lyrics source. `get_transcript` expects a tiny
@@ -106,7 +156,15 @@ extension InnerTubeClient {
     /// "Pe", "Perf…") to the account's server-side search history. Confirmed searches still go
     /// through the authenticated path.
     public func searchTypeahead(_ query: String) async throws -> InnerTubeJSON {
-        try await postMusicAnonymous("search", body: InnerTubeJSONObject(["query": .string(query)]))
+        try await searchSignedOut(query)
+    }
+
+    /// A search with no account, in English: nothing lands in the account's search history and
+    /// nothing is reordered by its listening.
+    public func searchSignedOut(_ query: String, params: String? = nil) async throws -> InnerTubeJSON {
+        var body = InnerTubeJSONObject(["query": .string(query)])
+        if let params { body["params"] = .string(params) }
+        return try await postMusicAnonymous("search", body: body)
     }
 
     private func continuationQuery(_ token: String) -> [URLQueryItem] {

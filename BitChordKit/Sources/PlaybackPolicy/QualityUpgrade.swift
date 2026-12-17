@@ -30,6 +30,12 @@ public protocol QualityUpgradeSearching: Sendable {
     /// - the *first* stream for which `isWorthSwapping` returns true wins; refusals should be logged
     ///   (a silent skip reads exactly like a source having nothing).
     ///
+    /// With `atmosOnly` the look is for the immersive mix alone: nothing short of the mix counts as
+    /// an answer, and nil — a verdict the caller keeps for the rest of the session — may only be
+    /// returned when the sources really answered. A search in which a source failed (no network, a
+    /// dead server), or that was cut short while a source was still looking, throws instead, so the
+    /// question stays open for a later start.
+    ///
     /// `playing` is the floor the track was marked with (resolved, or measured off the disk for a
     /// row nothing resolved): the search weighs candidates against it before proving any.
     ///
@@ -39,6 +45,7 @@ public protocol QualityUpgradeSearching: Sendable {
         for target: QualityUpgrade.Target,
         playing: StreamFormat?,
         excluding servedBy: String?,
+        atmosOnly: Bool,
         isWorthSwapping: @escaping @Sendable (ResolvedStream) -> Bool
     ) async throws -> ResolvedStream?
 
@@ -183,6 +190,9 @@ public final class QualityUpgrade: @unchecked Sendable {
         var playing: StreamFormat?
         /// The source already serving this track, left out of the second look.
         var servedBy: String?
+        /// The look is for the immersive mix: the copy playing is lossless and Atmos is preferred,
+        /// so nothing short of Atmos is worth the seam.
+        var forAtmos = false
     }
 
     private struct State {
@@ -206,6 +216,10 @@ public final class QualityUpgrade: @unchecked Sendable {
         /// ``QualityUpgrade/adoptUnresolved(_:uri:target:playingMime:playing:)``, offered the same
         /// playing track every few seconds.
         var asked: Set<String> = []
+        /// Songs whose immersive look came back empty, this session: the same sources asked again
+        /// on a later start would answer the same nothing. A press (``askByHand(_:)``) reopens the
+        /// question.
+        var noAtmos: Set<String> = []
         /// Tracks the listener has asked to upgrade themselves — the one exemption from the marker
         /// rule in ``QualityUpgrade/couldStillUpgrade(_:uri:)``; see ``QualityUpgrade/askByHand(_:)``.
         var handAsked: Set<String> = []
@@ -215,6 +229,7 @@ public final class QualityUpgrade: @unchecked Sendable {
     private var state = State()
     private let search: QualityUpgradeSearching
     private let requestForNow: @Sendable () -> StreamRequest
+    private let atmosWanted: @Sendable () -> Bool
     private let streamChoice: StreamChoice
     private let nerdStats: NerdStats
     private let manualThrottle: ManualUpgradeThrottle
@@ -224,19 +239,29 @@ public final class QualityUpgrade: @unchecked Sendable {
     ///   - requestForNow: what the connection and settings currently add up to — usually
     ///     ``PlaybackQualityCeiling/currentRequest``. Decides whether a lossy upgrade earns a
     ///     lossless follow-up.
+    ///   - atmosWanted: whether the listener prefers the immersive mix and this device plays it
+    ///     (the app wires its Atmos switch and decoders in). A copy that is already lossless is
+    ///     then still short of what was asked for, and the second look it earns is for Atmos alone.
     public init(
         search: QualityUpgradeSearching,
         requestForNow: @escaping @Sendable () -> StreamRequest,
+        atmosWanted: @escaping @Sendable () -> Bool = { false },
         streamChoice: StreamChoice = .shared,
         nerdStats: NerdStats = .shared,
         manualThrottle: ManualUpgradeThrottle = ManualUpgradeThrottle(cooldownMs: QualityUpgrade.manualUpgradeCooldownMs)
     ) {
         self.search = search
         self.requestForNow = requestForNow
+        self.atmosWanted = atmosWanted
         self.streamChoice = streamChoice
         self.nerdStats = nerdStats
         self.manualThrottle = manualThrottle
     }
+
+    /// Whether the immersive mix is what the listener prefers and this device plays it: with it on,
+    /// a copy that is already lossless is still short of the request, and the second look it gets
+    /// is for Atmos alone — never the other way round, off the mix.
+    public var wantsAtmos: Bool { atmosWanted() }
 
     // MARK: Decisions (pure)
 
@@ -246,8 +271,12 @@ public final class QualityUpgrade: @unchecked Sendable {
     /// Lossless always is: it is what was asked for. A lossy candidate has to clear
     /// ``minimumLossyGainKbps`` over what is playing — a wide gap on purpose, because bitrate
     /// compares poorly across codecs (Opus 160 and AAC 256 are much the same to listen to). 160 to
-    /// 320 clears it; 128 to 192 does not. An unknown bitrate on either side is a no.
-    public static func worthSwapping(_ candidate: StreamFormat, over playing: StreamFormat?) -> Bool {
+    /// 320 clears it; 128 to 192 does not. An unknown bitrate on either side is a no. With
+    /// `atmosOnly` — the look a lossless copy earns while the immersive mix is preferred — nothing
+    /// short of Atmos clears the bar at all.
+    public static func worthSwapping(_ candidate: StreamFormat, over playing: StreamFormat?, atmosOnly: Bool = false) -> Bool {
+        // Another lossless copy over a lossless one re-pays the tier it already has, with a seam.
+        if atmosOnly, !candidate.isDolbyAtmos { return false }
         // Never away from an immersive mix. A FLAC is a better *copy* and a worse *mix* once Atmos is
         // what the listener chose; this also covers a late answer from a pass started before the
         // Atmos stream landed.
@@ -344,7 +373,8 @@ public final class QualityUpgrade: @unchecked Sendable {
     // MARK: Becoming a candidate
 
     /// Records that `mediaId` is playing on less than was asked for — a lossy stream a source
-    /// handed over, or YouTube's own because nothing answered in time. Called from the resolver, the
+    /// handed over, YouTube's own because nothing answered in time, or, with the immersive mix
+    /// preferred, a lossless copy that is not it. Called from the resolver, the
     /// only place that knows both what was requested and what came back.
     ///
     /// The track stays in ``NerdStats/racingLossless`` from here until the second look finishes, so
@@ -354,6 +384,10 @@ public final class QualityUpgrade: @unchecked Sendable {
     /// Not gated on the request being lossless: a source ranked above YouTube can be worth swapping
     /// to on bitrate alone, and requiring lossless meant a lookup still running got cancelled the
     /// moment YouTube won, so a 320 kbps source never finished and never played.
+    ///
+    /// A look for the immersive mix alone is not opened again once this session's verdict says the
+    /// song has none: the same sources asked again would answer the same nothing. An ordinary
+    /// upgrade is never blocked by that verdict.
     ///
     /// - Returns: true if the track is now pending. When false, `inFlight` has been cancelled.
     @discardableResult
@@ -370,8 +404,18 @@ public final class QualityUpgrade: @unchecked Sendable {
             inFlight?.cancel()
             return false
         }
-        lock.withLock {
-            state.pending[mediaId] = Pending(target: target, inFlight: inFlight, playing: playing, servedBy: servedBy)
+        let opened = lock.withLock { () -> Bool in
+            let forAtmos = atmosWanted() && playing?.isLossless == true && playing?.isDolbyAtmos != true
+            if forAtmos, state.noAtmos.contains(mediaId) { return false }
+            state.pending[mediaId] = Pending(
+                target: target, inFlight: inFlight, playing: playing, servedBy: servedBy,
+                forAtmos: forAtmos
+            )
+            return true
+        }
+        if !opened {
+            inFlight?.cancel()
+            return false
         }
         nerdStats.onLosslessRaceStart(mediaId)
         TrackLog.d(
@@ -388,6 +432,12 @@ public final class QualityUpgrade: @unchecked Sendable {
     public func isPending(_ mediaId: String?) -> Bool {
         guard let mediaId else { return false }
         return lock.withLock { state.pending[mediaId] != nil }
+    }
+
+    /// Whether the open look for `mediaId` is for the immersive mix alone — a verdict-bearing look
+    /// the badge stays quiet about until it has a copy in hand (see ``settledForLess(_:target:inFlight:playing:servedBy:)``).
+    public func isLookingForAtmos(_ mediaId: String) -> Bool {
+        lock.withLock { state.pending[mediaId]?.forAtmos == true }
     }
 
     /// Stops offering `mediaId` any further upgrades this session — its last one is what broke it.
@@ -431,7 +481,8 @@ public final class QualityUpgrade: @unchecked Sendable {
     ///   - playingMime: what the *decoder* says about this track's bytes
     ///     (``MeasuredAudioFormat/mimeType``). The one thing worth not doing here is hunting a
     ///     lossless copy of a track already playing one — which is exactly what a cache entry
-    ///     written by a previous session's successful upgrade holds.
+    ///     written by a previous session's successful upgrade holds — unless the immersive mix is
+    ///     preferred, in which case the lossless copy is looked past, for Atmos alone.
     ///   - playing: how good those bytes are, measured off the decoder or the cache entry's size.
     ///     This used to be hardcoded nil ("an unknown floor is conservative"). It is not
     ///     conservative: it is a floor nothing lossy clears, and it quietly narrowed the path to
@@ -450,7 +501,13 @@ public final class QualityUpgrade: @unchecked Sendable {
         // `asked` is set only on the two *verdicts* below, not on adoption: pending keeps
         // couldStillUpgrade off an adopted track for exactly as long as the question is open, and
         // marking it answered before it was asked is what made a skip permanent.
-        if NerdStats.isLosslessMime(playingMime) {
+        //
+        // A lossless copy off the disk is the end of the question only while nothing above
+        // lossless is wanted. With the immersive mix preferred it still gets a look — for Atmos
+        // alone — unless one already came back empty this session.
+        let lossless = NerdStats.isLosslessMime(playingMime)
+        let forAtmos = lossless && atmosWanted()
+        if lossless, !forAtmos || lock.withLock({ state.noAtmos.contains(mediaId) }) {
             _ = lock.withLock { state.asked.insert(mediaId) }
             // The codec is named because this line is a dead end, and without it a correct verdict
             // can't be told from one reached on the previous track's format.
@@ -466,7 +523,7 @@ public final class QualityUpgrade: @unchecked Sendable {
             return false
         }
         lock.withLock {
-            state.pending[mediaId] = Pending(target: target, inFlight: nil, playing: playing, servedBy: nil)
+            state.pending[mediaId] = Pending(target: target, inFlight: nil, playing: playing, servedBy: nil, forAtmos: forAtmos)
         }
         nerdStats.onLosslessRaceStart(mediaId)
         TrackLog.d(
@@ -511,6 +568,7 @@ public final class QualityUpgrade: @unchecked Sendable {
         }
         let target = waiting.target.with(durationSec: effectiveSec)
         let playing = waiting.playing
+        let atmosOnly = waiting.forAtmos
 
         // The lookup still running when the fallback won the race gets first refusal: what it
         // returns is the stream that would have played with no seam at all. It is not taken on
@@ -520,7 +578,7 @@ public final class QualityUpgrade: @unchecked Sendable {
         if let lookup = waiting.inFlight {
             let late = await awaitUnlessCancelled(lookup)
             if Task.isCancelled { return notAnswered(mediaId) }
-            if let late, Self.worthSwapping(late.format, over: playing),
+            if let late, Self.worthSwapping(late.format, over: playing, atmosOnly: atmosOnly),
                Self.sameRecording(candidateSec: late.durationSeconds, playingSec: effectiveSec) {
                 return answered(mediaId, with: late, target: target)
             }
@@ -552,9 +610,14 @@ public final class QualityUpgrade: @unchecked Sendable {
                 for: target,
                 playing: playing,
                 excluding: waiting.servedBy,
-                isWorthSwapping: { Self.worthSwapping($0.format, over: playing) }
+                atmosOnly: atmosOnly,
+                isWorthSwapping: { Self.worthSwapping($0.format, over: playing, atmosOnly: atmosOnly) }
             )
             if Task.isCancelled { return notAnswered(mediaId) }
+            // An immersive look the sources answered with nothing settles the question for the
+            // session: the same sources asked on a later start would answer the same nothing. A
+            // search that did not answer threw above, and left the question open.
+            if found == nil, atmosOnly { _ = lock.withLock { state.noAtmos.insert(mediaId) } }
             return answered(mediaId, with: found, target: target)
         } catch is CancellationError {
             return notAnswered(mediaId)
@@ -681,7 +744,7 @@ public final class QualityUpgrade: @unchecked Sendable {
     }
 
     /// Re-opens the upgrade question for `mediaId` because the listener asked (the player menu's
-    /// "Upgrade quality"). Both sets this clears hold a *no* that is right for the automatic path
+    /// "Upgrade quality"). The sets this clears hold a *no* that is right for the automatic path
     /// and does not survive being contradicted by the listener. A lookup already in flight is left
     /// alone: it is the answer being waited for, not a stale one.
     public func askByHand(_ mediaId: String) {
@@ -689,6 +752,7 @@ public final class QualityUpgrade: @unchecked Sendable {
             state.handAsked.insert(mediaId)
             state.asked.remove(mediaId)
             state.refused.remove(mediaId)
+            state.noAtmos.remove(mediaId)
         }
     }
 
@@ -786,6 +850,7 @@ public final class QualityUpgrade: @unchecked Sendable {
         lock.withLock {
             state.asked.removeAll()
             state.refused.removeAll()
+            state.noAtmos.removeAll()
         }
     }
 

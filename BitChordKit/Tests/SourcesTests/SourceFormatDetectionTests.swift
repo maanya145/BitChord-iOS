@@ -112,6 +112,28 @@ final class SourceFormatDetectionTests: XCTestCase {
         XCTAssertEqual(baseUrl, "https://addon.example/tok")
     }
 
+    /// With the token in the query, appending `/manifest.json` to the string corrupts the token's
+    /// value (`?token=abc/manifest.json`); the manifest path belongs in front of the query.
+    func testIdentifyFindsAManifestWhenTheTokenIsInTheQuery() async throws {
+        let stub = URLProtocolStub()
+        stub.register(matching: { _ in true }) { _ in .status(404) }
+        stub.register(url: URL(string: "https://addon.example/manifest.json?token=abc")!, response: .json(#"{"id":"a","name":"A","resources":["search","stream"]}"#))
+        let found = try await SourceFormats.identify("https://addon.example?token=abc", session: stub.makeSession())
+        guard case .addon(let manifest, let baseUrl) = found else { return XCTFail("\(found)") }
+        XCTAssertEqual(manifest.name, "A")
+        XCTAssertEqual(baseUrl, "https://addon.example?token=abc")
+    }
+
+    /// A trailing slash belongs to the query token when it is the last character the user pasted.
+    func testIdentifyKeepsATrailingSlashInAQueryToken() async throws {
+        let stub = URLProtocolStub()
+        stub.register(matching: { _ in true }) { _ in .status(404) }
+        stub.register(url: URL(string: "https://addon.example/manifest.json?token=abc/")!, response: .json(#"{"id":"a","name":"A","resources":["search","stream"]}"#))
+        let found = try await SourceFormats.identify("https://addon.example?token=abc/", session: stub.makeSession())
+        guard case .addon(_, let baseUrl) = found else { return XCTFail("\(found)") }
+        XCTAssertEqual(baseUrl, "https://addon.example?token=abc/")
+    }
+
     /// No manifest anywhere, but `/search` answers: the endpoints are the addon.
     func testIdentifyAcceptsAnAddonWithNoManifestWhenItsSearchAnswers() async throws {
         let stub = URLProtocolStub()

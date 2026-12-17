@@ -185,6 +185,17 @@ final class YTMusicRepositoryTests: XCTestCase {
         XCTAssertEqual(suggestions.count, 6)
     }
 
+    func testSignedOutSearchKeepsTheFilterAndLeavesTheAccountOut() async throws {
+        try await signIn()
+        try stub.on("search", fixture: "search_all.json")
+        let rows = try await repository.searchSignedOut(query: "red right hand nick cave", filter: .songs)
+        XCTAssertFalse(rows.isEmpty)
+        let request = try XCTUnwrap(stub.requests(to: "search").first)
+        XCTAssertEqual(InnerTubeStub.bodyField("query", of: request), "red right hand nick cave")
+        XCTAssertEqual(InnerTubeStub.bodyField("params", of: request), SearchFilter.songs.params)
+        XCTAssertNil(request.value(forHTTPHeaderField: "Cookie"))
+    }
+
     func testTypeaheadIsAMusicOnlyAnonymousSearch() async throws {
         try await signIn()
         try stub.on("search", fixture: "search_all.json")
@@ -492,6 +503,49 @@ final class YTMusicRepositoryTests: XCTestCase {
         XCTAssertEqual(stub.requests(to: "search").count, 1)
     }
 
+    /// An offline moment, a timeout or a 5xx is not "no other version": remembering it would keep
+    /// the video as its own audio for the rest of the session.
+    func testAFailedAudioLookupIsNotRememberedAsAMiss() async throws {
+        stub.on("search", "{}", status: 500)
+        let video = Song(videoId: "a5uQMwRMHcs", title: "Instant Crush", artist: "Daft Punk", isVideo: true)
+        let unanswered = await repository.resolveAudio(for: video, using: TitleMatcher())
+        XCTAssertEqual(unanswered, video)
+        let cachedAfterFailure = await repository.cachedAudioVersion(videoId: video.videoId)
+        XCTAssertNil(cachedAfterFailure)
+
+        try stub.on("search", fixture: "search_songs.json")
+        let answered = await repository.resolveAudio(for: video, using: TitleMatcher())
+        XCTAssertEqual(answered.videoId, "khnokW3Mw24")
+        XCTAssertEqual(stub.requests(to: "search").count, 2, "the failed lookup was asked again, not served from a miss cache")
+    }
+
+    func testAFailedVideoLookupIsNotRememberedAsAMiss() async throws {
+        stub.on("search", "{}", status: 500)
+        let track = Song(videoId: "khnokW3Mw24", title: "No such video", artist: "Nobody")
+        let unanswered = await repository.resolveVideo(for: track, using: TitleMatcher())
+        XCTAssertNil(unanswered)
+
+        try stub.on("search", fixture: "search_videos.json")
+        _ = await repository.resolveVideo(for: track, using: TitleMatcher())
+        XCTAssertEqual(stub.requests(to: "search").count, 2, "the failed lookup was asked again, not served from a miss cache")
+    }
+
+    /// A song whose metadata yields no query has not been answered by the catalogue either, so a
+    /// later resolve of the same video with proper metadata still searches.
+    func testASongWithNoSearchQueryDoesNotPoisonTheVersionCache() async throws {
+        let placeholder = Song(videoId: "a5uQMwRMHcs", title: "", artist: "", isVideo: true)
+        _ = await repository.resolveAudio(for: placeholder, using: NoQueryMatcher())
+        let cached = await repository.cachedAudioVersion(videoId: placeholder.videoId)
+        XCTAssertNil(cached)
+        XCTAssertTrue(stub.requests(to: "search").isEmpty)
+
+        try stub.on("search", fixture: "search_songs.json")
+        let full = Song(videoId: "a5uQMwRMHcs", title: "Instant Crush", artist: "Daft Punk", isVideo: true)
+        let audio = await repository.resolveAudio(for: full, using: TitleMatcher())
+        XCTAssertEqual(audio.videoId, "khnokW3Mw24")
+        XCTAssertEqual(stub.requests(to: "search").count, 1)
+    }
+
     // MARK: - Samples
 
     nonisolated static func home(shelves: [(String, [String])]) -> String {
@@ -525,4 +579,10 @@ private struct TitleMatcher: SongVersionMatching {
     func bestMatch(among candidates: [Song], for song: Song) -> Song? {
         candidates.first { $0.title.localizedCaseInsensitiveContains(song.title) && $0.artist.localizedCaseInsensitiveContains(song.artist) }
     }
+}
+
+/// The matcher's answer for a song with nothing searchable in its title.
+private struct NoQueryMatcher: SongVersionMatching {
+    func searchQueries(for song: Song) -> [String] { [] }
+    func bestMatch(among candidates: [Song], for song: Song) -> Song? { nil }
 }

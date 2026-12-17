@@ -65,7 +65,7 @@ public final class SourceResolver: StreamResolving, @unchecked Sendable {
     ///   probed: the race is to sound, not to a URL.
     ///   A YouTube answer that won while ranked sources were still looking comes back
     ///   ``ResolvedStream/belowRequest`` — the signal for Playback's quality upgrade to call
-    ///   ``upgradeFor(_:playing:servedBy:request:)`` once audio is running. The sources' lookup is
+    ///   ``upgradeFor(_:playing:servedBy:atmosOnly:request:)`` once audio is running. The sources' lookup is
     ///   not cancelled but handed to that second look (``takeStillLooking(_:)``), which takes its
     ///   answer before searching again.
     ///   With ``StreamRequest/waitsForSources`` YouTube's stream is held instead, for up to
@@ -88,7 +88,20 @@ public final class SourceResolver: StreamResolving, @unchecked Sendable {
             }
             return try await youTube(song, request: request)
         }
-        return try await raceYouTube(song, target: target, request: request)
+        do {
+            return try await raceYouTube(song, target: target, request: request)
+        } catch let block as YouTubeNetworkError {
+            // The network refused every YouTube identity, so every enabled alternative gets a
+            // hearing, including sources below YouTube in the normal quality ladder.
+            guard target.title.nonBlank != nil, !target.isVideo else { throw block }
+            let alternatives = registry.active().filter { $0.kind != .youtube }
+            if let stream = try await withTimeout(substituteTimeout, {
+                try await self.bestAcross(alternatives, target, request.tier, provesFirstBytes: true)?.1
+            }) ?? nil {
+                return stream
+            }
+            throw block
+        }
     }
 
     private func youTube(_ song: Song, request: StreamRequest) async throws -> ResolvedStream {
@@ -181,6 +194,9 @@ public final class SourceResolver: StreamResolving, @unchecked Sendable {
                     }
                     note("YouTube won with \(stream.format.summary)" + (substituteDone ? "" : "; ranked sources still looking, handed to the second look"))
                     return stream
+                case .youTube(.failure(let error as YouTubeNetworkError)):
+                    lookup.cancel()
+                    throw error
                 case .youTube(let failure):
                     // A YouTube walk that ended without a URL has not won anything: an age-gated
                     // track YouTube will never serve may be one a catalogue has.
@@ -301,7 +317,7 @@ public final class SourceResolver: StreamResolving, @unchecked Sendable {
 
     /// The stream for a YouTube track from a source ranked above YouTube, or nil. Every ranked
     /// source is asked at once and the first playable answer taken — this is the latency-critical
-    /// half, racing YouTube's own walk; ``upgradeFor(_:playing:servedBy:request:)`` is where a slow
+    /// half, racing YouTube's own walk; ``upgradeFor(_:playing:servedBy:atmosOnly:request:)`` is where a slow
     /// source's better answer gets its hearing.
     public func substituteForYouTube(_ target: TrackMatcher.Target, request: StreamRequest) async throws -> ResolvedStream? {
         // Video rows keep YouTube's own stream: a catalogue match is another recording and can be a
@@ -351,22 +367,28 @@ public final class SourceResolver: StreamResolving, @unchecked Sendable {
     /// bar is ``worthSwapping(_:playing:)``, not "satisfies the request", and a 320 kbps AAC clears
     /// it over YouTube's AAC. `target` must carry the runtime of the track actually playing: length
     /// is the check a title can't fake. `servedBy` is left out (asking it again only reproduces the
-    /// stream playing). A copy whose server won't send it (a 502, a dead link) is passed over for
+    /// stream playing), except from a look for the mix: that is another copy it may hold. A copy whose server won't send it (a 502, a dead link) is passed over for
     /// the next source's, rather than chosen and then dropped by the upgrade's own warm-up.
+    ///
+    /// With `atmosOnly` the look is for the immersive mix alone: a copy short of the mix neither
+    /// wins it nor ends it while a source that may hold the mix is still looking, and a search in
+    /// which a source failed (no network, a dead server) is not a verdict that none exists — it
+    /// throws, so the question stays open for a later start.
     public func upgradeFor(
         _ target: TrackMatcher.Target,
         playing: StreamFormat?,
         servedBy: String? = nil,
+        atmosOnly: Bool = false,
         request: StreamRequest
     ) async throws -> ResolvedStream? {
         guard target.title.nonBlank != nil, target.durationSec != nil, !target.isVideo else { return nil }
         let active = registry.activeForPlayback(request)
         guard let youtube = active.first(where: { $0.kind == .youtube }) else { return nil }
-        let candidates = Self.rankedAbove(youtube.configId, active).filter { $0.configId != servedBy }
+        let candidates = Self.rankedAbove(youtube.configId, active).filter { atmosOnly || $0.configId != servedBy }
         guard let (source, chosen) = try await bestAcross(
             candidates, target, request.tier,
             waitForAll: true, strictLength: true, requireSharedArtist: true, provesFirstBytes: true,
-            patience: Self.upgradePatience,
+            patience: Self.upgradePatience, atmosOnly: atmosOnly,
             accept: { candidate, stream in
                 let worth = Self.worthSwapping(stream.format, playing: playing)
                 if !worth {
@@ -471,6 +493,11 @@ public final class SourceResolver: StreamResolving, @unchecked Sendable {
     /// With `provesFirstBytes` (a track's start, and the copy an upgrade swaps in), an answer counts
     /// only once its server has sent audio (``firstBytesArrive(_:)``): a URL is not sound, and a
     /// dead one falls to the next source.
+    ///
+    /// With `atmosOnly` the race is for the immersive mix alone: a copy short of the mix is not an
+    /// answer and starts no settle clock, a source that fails answers a `.failed` event rather than
+    /// nothing, and a nil with a failure behind it throws instead of answering — the caller keeps
+    /// that nil for the rest of the session.
     func bestAcross(
         _ sources: [MusicSource],
         _ target: TrackMatcher.Target,
@@ -480,12 +507,14 @@ public final class SourceResolver: StreamResolving, @unchecked Sendable {
         requireSharedArtist: Bool = false,
         provesFirstBytes: Bool = false,
         patience: TimeInterval? = nil,
+        atmosOnly: Bool = false,
         accept: @escaping @Sendable (MusicSource, ResolvedStream) -> Bool = { _, _ in true }
     ) async throws -> (MusicSource, ResolvedStream)? {
         guard !sources.isEmpty else { return nil }
-        enum Event: Sendable {
+        enum Event: @unchecked Sendable {
             case answer(Int, ResolvedStream?)
             case settle
+            case failed(Int, Error)
         }
         let atmos = await environment.atmosWanted()
         return try await withThrowingTaskGroup(of: Event.self) { group in
@@ -498,24 +527,40 @@ public final class SourceResolver: StreamResolving, @unchecked Sendable {
                         var stream = try await self.matchAndStream(
                             source, target, tier,
                             waitForAll: waitForAll, strictLength: strictLength,
-                            requireSharedArtist: requireSharedArtist, atmosWanted: atmos
+                            requireSharedArtist: requireSharedArtist, atmosWanted: atmos,
+                            absorbFailures: !atmosOnly
                         )
                         SourcesLog.d("\(source.displayName) answered '\(target.title)' with \(stream?.format.summary ?? "nothing") "
                             + "in \(TrackLog.ms(since: asked))ms")
                         // Weighed before it is proved: no request for a copy that wouldn't be taken.
                         if let found = stream, !accept(source, found) { stream = nil }
+                        // An immersive-only look takes the mix alone: a copy short of it is not an
+                        // answer, and must not end the look while a source that may hold the mix is
+                        // still looking.
+                        if atmosOnly, let found = stream, !found.format.isDolbyAtmos {
+                            SourcesLog.d("\(source.displayName)'s \(found.format.summary) is not the immersive mix "
+                                + "'\(target.title)' is looking for")
+                            stream = nil
+                        }
                         if provesFirstBytes, let found = stream {
                             let sounded = await self.firstBytesArrive(found)
                             try Task.checkCancellation()
                             SourcesLog.d("\(source.displayName)'s copy of '\(target.title)' "
                                 + (sounded ? "sent its first bytes" : "sent no audio; passing over it")
                                 + " at \(TrackLog.ms(since: asked))ms")
+                            // A mix whose server sends nothing is a dead server, not a verdict that
+                            // no mix exists: an immersive-only look reports it failed.
+                            if !sounded, atmosOnly { return .failed(index, URLError(.badServerResponse)) }
                             if !sounded { stream = nil }
                         }
                         return .answer(index, stream)
                     } catch {
                         SourcesLog.d("\(source.displayName) stopped looking for '\(target.title)' after \(TrackLog.ms(since: asked))ms"
                             + (error is CancellationError ? " (no longer needed)" : ": \(error.localizedDescription)"))
+                        // An immersive-only look has to know a source failed rather than answered,
+                        // and the failure must not end the whole race while others may still hold
+                        // the mix.
+                        if atmosOnly, !(error is CancellationError) { return .failed(index, error) }
                         throw error
                     }
                 }
@@ -524,10 +569,14 @@ public final class SourceResolver: StreamResolving, @unchecked Sendable {
             var best: (index: Int, stream: ResolvedStream)?
             var settling = false
             var outstanding = sources.count
+            var failure: Error?
             while let event = try await group.next() {
                 switch event {
                 case .settle:
                     return best.map { (sources[$0.index], $0.stream) }
+                case .failed(_, let error):
+                    outstanding -= 1
+                    if failure == nil { failure = error }
                 case .answer(let index, let stream):
                     outstanding -= 1
                     guard let stream else { break }
@@ -548,6 +597,11 @@ public final class SourceResolver: StreamResolving, @unchecked Sendable {
                 }
                 if outstanding == 0 { break }
             }
+            // An immersive-only look's nil is kept for the rest of the session as "no immersive mix
+            // exists", so it may only be given when the sources really answered: one that failed
+            // (no network, a dead server) may have been holding the mix, and its failure rethrows
+            // to leave the question open.
+            if best == nil, let failure { throw failure }
             return best.map { (sources[$0.index], $0.stream) }
         }
     }
@@ -556,7 +610,9 @@ public final class SourceResolver: StreamResolving, @unchecked Sendable {
     ///
     /// Each matcher query is tried in turn: the first failing is usually the catalogue disagreeing
     /// about how a track is *filed*. A source that throws gets no second chance — that is its
-    /// server having a problem.
+    /// server having a problem. With `absorbFailures` (the default) the failure costs the *source*
+    /// its turn; without it the failure is thrown to the caller, which must know its sources
+    /// answered rather than failed (an immersive-only look, whose nil is a session verdict).
     func matchAndStream(
         _ source: MusicSource,
         _ target: TrackMatcher.Target,
@@ -564,14 +620,15 @@ public final class SourceResolver: StreamResolving, @unchecked Sendable {
         waitForAll: Bool = false,
         strictLength: Bool = false,
         requireSharedArtist: Bool = false,
-        atmosWanted: Bool? = nil
+        atmosWanted: Bool? = nil,
+        absorbFailures: Bool = true
     ) async throws -> ResolvedStream? {
         let atmos: Bool
         if let atmosWanted { atmos = atmosWanted } else { atmos = await environment.atmosWanted() }
         for query in TrackMatcher.queries(target) {
             guard let candidates = try await attempt(source, {
                 try await source.search(query, limit: Self.matchCandidates, waitForAll: waitForAll, tier: tier)
-            }) else { return nil }
+            }, absorb: absorbFailures) else { return nil }
             var matches = TrackMatcher.ranked(candidates, target)
             if requireSharedArtist {
                 matches = matches.filter { TrackMatcher.sharesArtist(target.artist, $0.artist) }
@@ -595,7 +652,7 @@ public final class SourceResolver: StreamResolving, @unchecked Sendable {
                 matches = matches.filter { Self.mayStartSongRow($0, target, from: source) }
             }
             if matches.isEmpty { continue }
-            return try await streamBest(source, matches, target, tier, atmosWanted: atmos)
+            return try await streamBest(source, matches, target, tier, atmosWanted: atmos, absorbFailures: absorbFailures)
         }
         return nil
     }
@@ -621,13 +678,14 @@ public final class SourceResolver: StreamResolving, @unchecked Sendable {
         _ matches: [Song],
         _ target: TrackMatcher.Target,
         _ tier: StreamRequest.Tier,
-        atmosWanted: Bool
+        atmosWanted: Bool,
+        absorbFailures: Bool = true
     ) async throws -> ResolvedStream? {
         let wantsLossless = tier == .lossless
         var settleFor: ResolvedStream?
         for match in Self.preferred(matches, target: target, wantsLossless: wantsLossless, atmosWanted: atmosWanted).prefix(Self.streamAttempts) {
             let trackId = SourceRegistry.parseTrackKey(match.videoId)?.trackId ?? match.videoId
-            guard var stream = try await attempt(source, { try await source.stream(trackId: trackId, tier: tier) }) else {
+            guard var stream = try await attempt(source, { try await source.stream(trackId: trackId, tier: tier) }, absorb: absorbFailures) else {
                 SourcesLog.d("\(source.displayName) has no stream for '\(match.title)' (\(trackId)); trying its next match, if any")
                 continue
             }
@@ -671,8 +729,10 @@ public final class SourceResolver: StreamResolving, @unchecked Sendable {
     }
 
     /// Runs `block`, turning a failure into nil and a log line: a source that throws costs the
-    /// *source* its turn, not the track its playback. Cancellation is rethrown.
-    private func attempt<T>(_ source: MusicSource, _ block: () async throws -> T?) async throws -> T? {
+    /// *source* its turn, not the track its playback. Cancellation is rethrown. A look that must
+    /// know whether its sources answered rather than failed (an immersive-only one, whose nil is a
+    /// session verdict) passes `absorb: false` and lets the failure through.
+    private func attempt<T>(_ source: MusicSource, _ block: () async throws -> T?, absorb: Bool = true) async throws -> T? {
         do {
             return try await block()
         } catch is CancellationError {
@@ -680,7 +740,8 @@ public final class SourceResolver: StreamResolving, @unchecked Sendable {
         } catch {
             if Task.isCancelled { throw CancellationError() }
             SourcesLog.w("\(source.displayName) failed: \(error.localizedDescription)")
-            return nil
+            if absorb { return nil }
+            throw error
         }
     }
 

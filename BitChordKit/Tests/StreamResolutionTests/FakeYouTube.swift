@@ -1,3 +1,4 @@
+import BitChordCore
 import Foundation
 import XCTest
 @testable import StreamResolution
@@ -93,18 +94,21 @@ final class FakeYouTube: @unchecked Sendable {
 
     func extractor(
         catalog: [StreamClientProfile] = StreamClientProfile.defaultCatalog, cipher: Bool = false,
-        poTokens: StreamPoTokenProvider? = nil, auth: StreamAuthProvider? = nil, clock: StreamTestClock = StreamTestClock()
+        poTokens: StreamPoTokenProvider? = nil, auth: StreamAuthProvider? = nil, clock: StreamTestClock = StreamTestClock(),
+        networkBlock: YouTubeNetworkBlock? = nil
     ) -> InnerTubeStreamExtractor {
         InnerTubeStreamExtractor(
             session: session, catalog: catalog, visitorData: StreamVisitorDataStore(session: session, now: clock.function),
             cipher: cipher ? StreamCipherSolver(session: session, cacheDirectory: nil, now: clock.function) : nil,
-            poTokens: poTokens, auth: auth, language: { "en" }, now: clock.function
+            poTokens: poTokens, auth: auth, language: { "en" }, now: clock.function,
+            networkBlock: networkBlock ?? YouTubeNetworkBlock(now: clock.function)
         )
     }
 
     func resolver(
         catalog: [StreamClientProfile] = StreamClientProfile.defaultCatalog, cipher: Bool = false,
-        auth: StreamAuthProvider? = nil, ceiling: Int = Int.max, clock: StreamTestClock = StreamTestClock()
+        auth: StreamAuthProvider? = nil, ceiling: Int = Int.max, clock: StreamTestClock = StreamTestClock(),
+        networkBlock: YouTubeNetworkBlock? = nil
     ) -> StreamResolver {
         var configuration = StreamResolver.Configuration()
         configuration.catalog = catalog
@@ -114,7 +118,7 @@ final class FakeYouTube: @unchecked Sendable {
             session: session, configuration: configuration,
             visitorData: StreamVisitorDataStore(session: session, now: clock.function),
             cipher: cipher ? StreamCipherSolver(session: session, cacheDirectory: nil, now: clock.function) : nil,
-            auth: auth, now: clock.function
+            auth: auth, now: clock.function, networkBlock: networkBlock ?? YouTubeNetworkBlock(now: clock.function)
         )
     }
 }

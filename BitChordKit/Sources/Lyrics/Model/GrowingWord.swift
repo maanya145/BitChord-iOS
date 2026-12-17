@@ -12,10 +12,15 @@ import Foundation
 /// without that a seven-letter word read as a wave with a tail that kept going after the
 /// singer had stopped.
 ///
+/// The whole treatment fades in with the hold (`strength`, see `LyricWord.growStrength`). A
+/// word held only a little past an ordinary one is an ordinary sung word with a faint swell
+/// and glow on top, its letters rising with the word as any word does; the swell, lean, glow
+/// and the letters' own rise grow towards the full move as the hold does.
+///
 /// Peaks are precomputed here because they depend only on the word — its length and how
 /// long it is held — while the frame only ever asks where in the move a given letter has
 /// got to. Letters are counted in UTF-16 units, as on Android; the words that qualify
-/// (see `canGrow`) are ones where that is also one unit per visible letter.
+/// (see `growStrength`) are ones where that is also one unit per visible letter.
 public struct GrowingWord: Sendable, Hashable {
     /// Which of the line's words this is.
     public let index: Int
@@ -26,15 +31,18 @@ public struct GrowingWord: Sendable, Hashable {
     /// How many letters (UTF-16 units) the word has.
     public let letterCount: Int
 
+    /// How much of the treatment the word gets, above 0 and up to 1.
+    private let strength: Float
     private let scalePeak: [Float]
     private let shiftPeak: [Float]
     private let risePeak: [Float]
     private let bloomPeak: [Float]
 
-    init(index: Int, word: LyricWord) {
+    init(index: Int, word: LyricWord, strength: Float) {
         self.index = index
         startMs = word.startMs
         endMs = word.endMs
+        self.strength = strength
         let chars = word.text.kLength
         letterCount = chars
 
@@ -61,15 +69,15 @@ public struct GrowingWord: Sendable, Hashable {
             let place: Float = chars > 1 ? Float(i) / Float(chars - 1) : 0
             let reach = earned * (1 - place * decay)
             let peak = 1 + base + reach * GrowConstants.scaleRange
-            scale[i] = peak * GrowConstants.scaleTrim
-            bloom[i] = (GrowConstants.bloomFloor + reach * GrowConstants.bloomRange) * bloomPace * bloomSpread
+            scale[i] = 1 + (peak * GrowConstants.scaleTrim - 1) * strength
+            bloom[i] = (GrowConstants.bloomFloor + reach * GrowConstants.bloomRange) * bloomPace * bloomSpread * strength
             // The lift is read off the swell rather than set on its own: a letter that grows
             // more rises further, which keeps the two reading as one movement.
             rise[i] = ((peak - 1) / GrowConstants.scaleCeiling) * liftPace
             // Letters lean away from the middle of the word as it swells, so it opens
             // outwards rather than every letter sliding the same way.
             let centre = (Float(i) + 0.5) / Float(chars)
-            shift[i] = (centre - 0.5) * 2 * (peak - 1) * GrowConstants.shiftEm * GrowConstants.scaleTrim
+            shift[i] = (centre - 0.5) * 2 * (peak - 1) * GrowConstants.shiftEm * GrowConstants.scaleTrim * strength
         }
         scalePeak = scale
         shiftPeak = shift
@@ -88,6 +96,17 @@ public struct GrowingWord: Sendable, Hashable {
     /// nothing (Android wrote into a reused object for the same reason).
     public func sample(_ charIndex: Int, _ positionMs: Int) -> CharGrowth {
         guard scalePeak.indices.contains(charIndex) else { return CharGrowth() }
+        var growth = move(charIndex, positionMs)
+        if strength < 1 {
+            // A faint treatment rises the way an ordinary word does, from its start, rather
+            // than staying down until each letter's own swell or settle carries it up.
+            let ordinary = lyricRise(Float(positionMs - startMs))
+            growth.rise = ordinary + (growth.rise - ordinary) * strength
+        }
+        return growth
+    }
+
+    private func move(_ charIndex: Int, _ positionMs: Int) -> CharGrowth {
         let span = Float(max(endMs - startMs, 1))
         let elapsed = Float(positionMs - startMs) - Float(charIndex) * span * GrowConstants.stagger
         let phase = kClamp(elapsed / (span * GrowConstants.span), 0, 1)
@@ -142,40 +161,59 @@ public struct CharGrowth: Sendable, Hashable {
 }
 
 extension LyricWord {
-    /// Whether this word is held long enough, and is short enough, to be animated a letter
-    /// at a time.
+    /// How much of the letter-by-letter treatment this word has earned: 0 for an ordinary
+    /// word, rising with the hold to 1 for the full move.
     ///
-    /// The thresholds are steeper for short words than the length alone suggests: a
-    /// two-letter word held for a second is a held note, whereas a seven-letter one held for
-    /// the same second is just being sung at an ordinary pace.
+    /// The full move takes a hold that is steeper for short words than the length alone
+    /// suggests: a two-letter word held for a second is a held note, whereas a seven-letter
+    /// one held for the same second is just being sung at an ordinary pace. Held for less
+    /// than `softStart` of that the word is ordinary, and between the two the treatment eases
+    /// in, so a word just short of the full hold gets nearly all of it rather than nothing.
     ///
-    /// Scripts whose letters are not laid out side by side independently are left alone —
-    /// Han, kana and Hangul draw as blocks, and right-to-left scripts join up, so moving one
-    /// letter of a word would come apart rather than swell. A hyphenated word is really two
-    /// words and would break at the hyphen.
-    var canGrow: Bool {
+    /// A word of more than `maxChars` letters gets at most `longWordCeiling`: a full wave
+    /// through that many letters reads as a ripple, a faint one does not.
+    ///
+    /// Only a word in which every UTF-16 unit is one visible letter of its own qualifies, since
+    /// each unit is drawn and moved on its own. Where letters join, stack or carry combining
+    /// marks (Arabic, Devanagari, Thai, an accent written as a separate mark, emoji), a cluster
+    /// would be drawn once per unit at a slightly different size and lean, and ghost. Han, kana
+    /// and Hangul draw as blocks. Those words get the ordinary sung-word lift. A hyphenated word
+    /// is really two words and would break at the hyphen, so the hyphen is left off the list.
+    var growStrength: Float {
         let length = text.kLength
-        if length == 0 || length > GrowConstants.maxChars { return false }
-        if text.contains("-") || text.utf16.contains(where: { $0.isBlockScript || $0.isJoinedScript }) { return false }
-        let held = endMs - startMs
+        if length == 0 || !text.utf16.allSatisfy(\.isSwellLetter) { return 0 }
+        let fullMs: Int
         switch length {
-        case 1: return held >= GrowConstants.minSoloMs
-        case 2...3: return held >= GrowConstants.minShortMs + (length - 2) * GrowConstants.shortStepMs
-        case 4: return held >= GrowConstants.minFourMs
-        default: return held >= GrowConstants.minLongMs && held >= length * GrowConstants.msPerChar
+        case 1: fullMs = GrowConstants.minSoloMs
+        case 2...3: fullMs = GrowConstants.minShortMs + (length - 2) * GrowConstants.shortStepMs
+        case 4: fullMs = GrowConstants.minFourMs
+        default: fullMs = max(GrowConstants.minLongMs, length * GrowConstants.msPerChar)
         }
+        let full = Float(fullMs)
+        let start = full * GrowConstants.softStart
+        let ramp = kClamp((Float(endMs - startMs) - start) / (full - start), 0, 1)
+        let strength = lyricSmooth(ramp) * (length > GrowConstants.maxChars ? GrowConstants.longWordCeiling : 1)
+        return strength < GrowConstants.softFloor ? 0 : strength
     }
 }
 
 private extension UInt16 {
-    /// Han, hiragana, katakana and Hangul syllables (Android: `isBlockScript`).
-    var isBlockScript: Bool {
-        (0x4E00...0x9FFF).contains(self) || (0x3040...0x309F).contains(self)
-            || (0x30A0...0x30FF).contains(self) || (0xAC00...0xD7AF).contains(self)
+    /// The units the letter-by-letter treatment was checked on: Latin letters and digits, the
+    /// punctuation a lyric word carries in the languages written with them, and Greek and
+    /// Cyrillic letters.
+    var isSwellLetter: Bool {
+        switch self {
+        case 0x30...0x39, 0x41...0x5A, 0x61...0x7A: true
+        // ' , . ! ? " ( ) : ; & and the curly apostrophes and quotes.
+        case 0x27, 0x2C, 0x2E, 0x21, 0x3F, 0x22, 0x28, 0x29, 0x3A, 0x3B, 0x26, 0x2018, 0x2019, 0x201C, 0x201D: true
+        // The inverted marks, the angle and low quotes, the ellipsis and the long dashes.
+        case 0xA1, 0xBF, 0xAB, 0xBB, 0x201E, 0x2026, 0x2013, 0x2014: true
+        // The multiplication and division signs, and Cyrillic's combining marks.
+        case 0xD7, 0xF7, 0x483...0x489: false
+        case 0xC0...0x24F, 0x370...0x3FF, 0x400...0x52F: true
+        default: false
+        }
     }
-
-    /// Hebrew and Arabic, U+0590–U+08FF (Android: `isJoinedScript`).
-    var isJoinedScript: Bool { (0x0590...0x08FF).contains(self) }
 }
 
 /// How much of the movement is taken back off the later letters of a word.
@@ -200,10 +238,17 @@ private func growDecayRate(length: Int, heldMs: Float) -> Float {
 }
 
 private enum GrowConstants {
-    /// Longest word worth running a wave through; past this it reads as a ripple.
+    /// Longest word worth running a full wave through; past this it reads as a ripple, so a
+    /// longer word gets `longWordCeiling` of the treatment at most.
     static let maxChars = 7
+    static let longWordCeiling: Float = 0.5
 
-    /// How long a word of each length has to be held before it qualifies.
+    /// The share of the full hold below which a word is ordinary.
+    static let softStart: Float = 0.6
+    /// Less of the treatment than this is too faint to see, so the word stays ordinary.
+    static let softFloor: Float = 0.3
+
+    /// How long a word of each length has to be held for the full treatment.
     static let minSoloMs = 1_100
     static let minShortMs = 1_360
     static let shortStepMs = 140

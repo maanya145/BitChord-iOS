@@ -48,7 +48,9 @@ final class SourcesModel {
     /// The group's footer: the order rule, then what caps lossless today if anything does.
     func footer(ceiling: AudioQuality) -> String {
         var text = L10n.sourcesOrderFooter
-        let anyLosslessSource = registry.configs.contains { $0.enabled && $0.isComplete && $0.kind.canServeLossless }
+        // Switched off still counts: the note's advice is to add an addon, which is wrong for
+        // someone who has one and turned it off, and its dimmed row already says why.
+        let anyLosslessSource = registry.configs.contains { $0.isComplete && $0.kind.canServeLossless }
         if ceiling != .lossless {
             text += "\n\n" + L10n.sourcesQualityCapped
         } else if !anyLosslessSource {
@@ -198,14 +200,15 @@ enum RemoteLibraryKind: String, Identifiable {
         self == .webDAV ? settings.isWebDAVConfigured : settings.isSMBConfigured
     }
 
-    /// "server · user", "host · share · user", or "not set up".
+    /// "server · user", "host · share · user", or "Not connected". Not the Library shelf's
+    /// "Connect a server under Sources": this row is on that page.
     func summary(_ settings: AppSettings) -> String {
         switch self {
         case .webDAV:
-            if settings.webdavUrl.isEmpty { return L10n.webdavNotConfigured }
+            if settings.webdavUrl.isEmpty { return L10n.notConnected }
             return settings.webdavUsername.isEmpty ? settings.webdavUrl : "\(settings.webdavUrl) · \(settings.webdavUsername)"
         case .smb:
-            if !settings.isSMBConfigured { return L10n.smbNotConfigured }
+            if !settings.isSMBConfigured { return L10n.notConnected }
             let base = "\(settings.smbHost) · \(settings.smbShare)"
             return settings.smbUsername.isEmpty ? base : "\(base) · \(settings.smbUsername)"
         }

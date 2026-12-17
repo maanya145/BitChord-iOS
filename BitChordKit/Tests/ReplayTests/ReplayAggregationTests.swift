@@ -16,6 +16,25 @@ final class ReplayAggregationTests: XCTestCase {
         return (stats, dir)
     }
 
+    func testAWriteDuringSummaryMergeIsVisibleOnTheNextRead() throws {
+        let facts = ReplayMergeWriteFacts()
+        let stats = ReplayListeningStats(store: JSONFileStore(directory: try makeTemporaryDirectory()), facts: facts,
+                                        calendar: replayUTCCalendar())
+        let at = replayUTCDate(2026, 8, 14)
+        stats.record(replaySong("first", art: nil), playedMs: 60_000, countsAsPlay: true, at: at)
+        facts.onNextNote {
+            stats.record(replaySong("second"), playedMs: 120_000, countsAsPlay: true, at: at)
+            stats.flush()
+        }
+        XCTAssertEqual(stats.summary(for: .thisMonth, today: at).totalMs, 60_000)
+        XCTAssertEqual(stats.summary(for: .thisMonth, today: at).totalMs, 180_000)
+        // Page polling, period selection and Library cards can read the cache together.
+        DispatchQueue.concurrentPerform(iterations: 30) { index in
+            let period: ReplayPeriod = index.isMultiple(of: 2) ? .thisMonth : .allTime
+            XCTAssertEqual(stats.summary(for: period, today: at).totalMs, 180_000)
+        }
+    }
+
     func testRanksByMinutesThenPlays() throws {
         let (stats, _) = try makeStats()
         let at = replayUTCDate(2026, 8, 14, 17)
@@ -330,5 +349,26 @@ final class ReplayAggregationTests: XCTestCase {
         try Data().write(to: blocker)
         let stats = ReplayListeningStats(store: JSONFileStore(directory: blocker), calendar: replayUTCCalendar())
         XCTAssertThrowsError(try stats.importAll([ReplayStoredBucket(month: "2026-08", days: [3: 60_000])]))
+    }
+}
+
+/// Records through the real stats boundary after the merger has taken its monthly snapshots.
+private final class ReplayMergeWriteFacts: ReplayArtistFactsReading, @unchecked Sendable {
+    private let lock = NSLock()
+    private var action: (@Sendable () -> Void)?
+    var replayFactsRevision: Int { 0 }
+    func replayGenres(for artist: String) -> [String] { [] }
+    func replayImage(for artist: String) -> String? { nil }
+    func replayBrowseId(for artist: String) -> String? { nil }
+    func onNextNote(_ action: @escaping @Sendable () -> Void) {
+        lock.withLock { self.action = action }
+    }
+    func noteReplayArtist(_ name: String) {
+        let next = lock.withLock {
+            let next = action
+            action = nil
+            return next
+        }
+        next?()
     }
 }

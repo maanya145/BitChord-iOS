@@ -56,6 +56,28 @@ final class LRCParsingTests: XCTestCase {
         XCTAssertEqual(words(lines), ["earlier", "later"])
     }
 
+    func testALineWithSeveralStampsIsSungAtEachOfThem() {
+        let lines = LRCFormat.parse("[00:12.00][00:45.00]chorus\n[00:20.00]verse")
+        XCTAssertEqual(lines.sung.map(\.timeMs), [12_000, 20_000, 45_000])
+        XCTAssertEqual(words(lines), ["chorus", "verse", "chorus"])
+    }
+
+    func testStampsWithASpaceBetweenThemAreStillOneRun() {
+        let lines = LRCFormat.parse("[00:12.00] [00:45.00] chorus").sung
+        XCTAssertEqual(lines.map(\.timeMs), [12_000, 45_000])
+        XCTAssertEqual(lines.map(\.text), ["chorus", "chorus"])
+        // Words end the run: a stamp after them is part of the line.
+        XCTAssertEqual(LRCFormat.parse("[00:12.00] one [00:45.00] two").sung.map(\.timeMs), [12_000])
+    }
+
+    func testWordStampsOnARepeatedLineAreSungAtEachOfItsStamps() {
+        let lines = LRCFormat.parse("[00:12.00][00:45.00]<00:12.00>la <00:12.50>lu<00:13.00>").sung
+        XCTAssertEqual(lines.map(\.timeMs), [12_000, 45_000])
+        // Left at 0:12, the second chorus would show already lit and end before it starts.
+        XCTAssertEqual(lines.map { $0.words.map(\.startMs) }, [[12_000, 12_500], [45_000, 45_500]])
+        XCTAssertEqual(lines.map(\.endMs), [13_000, 46_000])
+    }
+
     func testWindowsLineEndingsAreLineBreaks() {
         XCTAssertEqual(words(LRCFormat.parse("[00:01.00]one\r\n[00:02.00]two\r\n")), ["one", "two"])
     }
@@ -179,6 +201,21 @@ final class LRCWriterTests: XCTestCase {
         XCTAssertEqual(read[0].words.map(\.text), ["two", "words"])
         XCTAssertEqual(read[0].words.map(\.startMs), [1_000, 1_400])
         XCTAssertEqual(read[0].endMs, 2_000)
+    }
+
+    func testSyllablesWrittenWithoutASpaceAreReadAsOneWordAndWrittenBackAsOne() {
+        let read = LRCFormat.parse("[00:30.18]<00:30.18>glass <00:31.83>lan<00:31.99>tern<00:32.52>").sung
+        XCTAssertEqual(read.map(\.text), ["glass lantern"])
+        XCTAssertEqual(read.first?.words, [
+            LyricWord(startMs: 30_180, endMs: 31_830, text: "glass"),
+            LyricWord(startMs: 31_830, endMs: 32_520, text: "lantern"),
+        ])
+        XCTAssertEqual(LRCFormat.enhancedLRC(from: read), "[00:30.18]<00:30.18>glass <00:31.83>lantern<00:32.52>")
+    }
+
+    func testWhitespaceAfterTheLastStampDoesNotGlueALineWithoutSpaces() {
+        let read = LRCFormat.parse("[00:01.00]<00:01.00>we<00:01.20>row<00:01.50>home<00:02.00> \t").sung
+        XCTAssertEqual(read.first?.words.map(\.text), ["we", "row", "home"])
     }
 
     func testEnhancedLRCIsEmptyWhenNothingIsWordSynced() {

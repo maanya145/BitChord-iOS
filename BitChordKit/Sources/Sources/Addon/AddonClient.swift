@@ -195,17 +195,29 @@ final class AddonClient: @unchecked Sendable {
     }
 
     /// The option that best answers a request for `tier`, matched on what an option says rather
-    /// than its position; failing a word match, the first listed.
+    /// than its position; failing a word match, the first listed. A tier that didn't ask for
+    /// lossless never lands on a lossless option: `"hires_96"` reads as a low option by its "96"
+    /// and as a hi-res one by its "high", so the word lists alone would send a capped request to a
+    /// 24/96 FLAC. Only an addon that offers nothing else gets one.
     static func matchTier(_ tier: String, options: [String]) -> String? {
         guard !options.isEmpty else { return nil }
+        let upper = tier.uppercased()
         if let exact = options.first(where: { $0.caseInsensitiveCompare(tier) == .orderedSame }) { return exact }
         let wanted: [String]
-        switch tier.uppercased() {
+        switch upper {
         case tierLossless: wanted = losslessWords
         case tierLow: wanted = lowWords
         default: wanted = highWords
         }
-        return options.first { option in wanted.contains { option.lowercased().contains($0) } } ?? options.first
+        let allowed = upper == tierLossless ? options : options.filter { option in
+            let text = option.lowercased()
+            return !losslessWords.contains { text.contains($0) }
+        }
+        guard !allowed.isEmpty else { return options.first }
+        return allowed.first { option in
+            let text = option.lowercased()
+            return wanted.contains { text.contains($0) }
+        } ?? allowed.first
     }
 
     // MARK: Transport
@@ -353,18 +365,27 @@ final class AddonClient: @unchecked Sendable {
 
     /// A base URL from whatever was pasted. `https://host/` and `https://host/manifest.json` are
     /// both what people copy; any `.json` filename comes off (a manifest served as `addon.json`
-    /// gives the same base), and a token-bearing path is otherwise left intact.
+    /// gives the same base), and a token-bearing path is otherwise left intact. A query is part of
+    /// the base too — some addons put their token there — so only the path is trimmed.
     static func normalizeBase(_ raw: String) -> String {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).trimmingTrailing("/")
-        let lastSegment = trimmed.afterLast("/", missing: "")
-        if lastSegment.lowercased().hasSuffix(".json"), trimmed.contains("://") {
-            return String(trimmed.dropLast(lastSegment.count)).trimmingTrailing("/")
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.contains("://"), var components = URLComponents(string: trimmed) else {
+            return trimmed.trimmingTrailing("/")
         }
-        return trimmed
+        var path = components.percentEncodedPath.trimmingTrailing("/")
+        let lastSegment = path.afterLast("/", missing: "")
+        if lastSegment.lowercased().hasSuffix(".json") {
+            path = String(path.dropLast(lastSegment.count)).trimmingTrailing("/")
+        }
+        guard path != components.percentEncodedPath else { return trimmed }
+        components.percentEncodedPath = path
+        return components.url?.absoluteString ?? trimmed
     }
 
     static func manifestURL(_ base: String) -> URL {
-        URL(string: base + "/manifest.json") ?? URL(string: "about:blank")!
+        guard var components = URLComponents(string: base) else { return URL(string: "about:blank")! }
+        components.percentEncodedPath = components.percentEncodedPath.trimmingTrailing("/") + "/manifest.json"
+        return components.url ?? URL(string: "about:blank")!
     }
 
     /// An addon URL with its path hidden, for logging. The protocol puts a user's private token in

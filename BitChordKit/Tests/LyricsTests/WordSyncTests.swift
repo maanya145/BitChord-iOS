@@ -191,8 +191,91 @@ final class WordSyncTests: XCTestCase {
         XCTAssertEqual(lines[0].words.map(\.text), ["Paint", "frame", "clever", "paper"])
         // Only starts are written down, so a word ends where the next begins...
         XCTAssertEqual(lines[0].words[0].endMs, 27_540)
-        // ...and the last word of a line ends where the next line starts.
-        XCTAssertEqual(lines[0].words.last?.endMs, 30_180)
+        // ...and the last word of a line at three times the line's pace: Paint 150 / 5,
+        // frame 200 / 5 and clever 330 / 6 ms a letter have a median of 40, so the five letters
+        // of "paper" get 600 ms, ending at 28,670 rather than at the next line's 30,180. The
+        // TTML of these words above has "paper" ending at 28,960.
+        XCTAssertEqual(lines[0].words.last?.endMs, 28_670)
+    }
+
+    func testAWordStampedLineWithSeveralStampsIsSungAtEachOfThem() {
+        let lines = EnhancedLRC.parse("[00:12.00][00:45.00]<00:12.00>sky <00:12.50>blue\n[00:20.00]<00:20.00>verse").sung
+        XCTAssertEqual(lines.map(\.timeMs), [12_000, 20_000, 45_000])
+        XCTAssertEqual(lines.map { $0.words.map(\.startMs) }, [[12_000, 12_500], [20_000], [45_000, 45_500]])
+    }
+
+    func testAPlainLineWithSeveralStampsAmongWordStampedOnesIsSungAtEachOfThem() {
+        let lines = EnhancedLRC.parse("[00:12.00][00:45.00]chorus\n[00:20.00]<00:20.00>verse <00:20.50>words").sung
+        XCTAssertEqual(lines.map(\.text), ["chorus", "verse words", "chorus"])
+        XCTAssertEqual(lines.map(\.timeMs), [12_000, 20_000, 45_000])
+    }
+
+    /// Four words 400 ms apart, then five seconds before the next line.
+    private let evenLineThenSilence = """
+    [00:10.00]<00:10.00>rain <00:10.40>fell <00:10.80>down <00:11.20>slow
+    [00:17.40]<00:17.40>then <00:17.80>more
+    """
+
+    func testALinesLastWordIsNotStretchedOverTheSilenceAfterIt() {
+        let lines = EnhancedLRC.parse(evenLineThenSilence).sung
+        // The line runs at 400 / 4 = 100 ms a letter, so "slow" gets 3 * 100 * 4 = 1,200 ms
+        // (more than the longest earlier word's 400): 11,200 + 1,200.
+        XCTAssertEqual(lines[0].words.map(\.endMs), [10_400, 10_800, 11_200, 12_400])
+        // The song's last word keeps its 800 ms beat, under its own allowance of 1,200.
+        XCTAssertEqual(lines[1].words.last?.endMs, 18_600)
+    }
+
+    func testAGuessedEndDoesNotOpenABreak() {
+        // "slow" now ends at 12,400, five seconds before the next line, but that end is a guess:
+        // a note really held through those seconds would be cut off by a break's row. Only the
+        // intro's ten seconds, which nobody guessed, earn a break.
+        let lines = EnhancedLRC.parse(evenLineThenSilence)
+        XCTAssertEqual(lines.map(\.timeMs), [0, 10_000, 17_400])
+        XCTAssertEqual(lines.map(\.isGap), [true, false, false])
+    }
+
+    func testALastWordIsGivenAtLeastTheLinesLongestWordAndNeverNoTimeAtAll() {
+        // "whoa" takes 1,200 ms; "a" and "b" 100 ms each, so the pace is 100 ms a letter and
+        // three times it gives "x" 300 ms. The longest word already sung, 1,200 ms, is more:
+        // 11,400 + 1,200.
+        let held = EnhancedLRC.parse("""
+        [00:10.00]<00:10.00>whoa <00:11.20>a <00:11.30>b <00:11.40>x
+        [00:20.00]<00:20.00>then <00:20.40>more
+        """).sung
+        XCTAssertEqual(held[0].words.last?.endMs, 12_600)
+        // Words stamped 10 ms apart are no pace: 3 x 5 ms x 2 letters is 30 ms, and the last
+        // word would light the instant it started. It gets 400 ms: 10,030 + 400.
+        let fake = EnhancedLRC.parse("""
+        [00:10.00]<00:10.00>aa <00:10.01>bb <00:10.02>cc <00:10.03>dd
+        [00:15.00]<00:15.00>then <00:15.40>more
+        """).sung
+        XCTAssertEqual(fake[0].words.last?.endMs, 10_430)
+    }
+
+    func testALastWordSungUpToTheNextLineStillReachesIt() {
+        // The next line starts at 12,100, inside the 1,200 ms "slow" is allowed.
+        let lines = EnhancedLRC.parse("""
+        [00:10.00]<00:10.00>rain <00:10.40>fell <00:10.80>down <00:11.20>slow
+        [00:12.10]<00:12.10>then <00:12.50>more
+        """).sung
+        XCTAssertEqual(lines[0].words.last?.endMs, 12_100)
+    }
+
+    func testAOneWordLineIsGivenTheSongsPace() {
+        // The song's only earlier words run at 100 ms a letter, so "oh" gets 3 * 100 * 2 = 600 ms
+        // rather than the ten seconds to the next line.
+        let lines = EnhancedLRC.parse("""
+        [00:10.00]<00:10.00>rain <00:10.40>fell <00:10.80>down <00:11.20>slow
+        [00:20.00]<00:20.00>oh
+        [00:30.00]<00:30.00>bye
+        """).sung
+        XCTAssertEqual(lines[1].words.last?.endMs, 20_600)
+    }
+
+    func testASongOfOneWordLinesHasNoPaceToGoBy() {
+        // Each word runs until the next line, and the last for 800 ms.
+        let lines = EnhancedLRC.parse("[00:10.00]<00:10.00>oh\n[00:20.00]<00:20.00>yeah").sung
+        XCTAssertEqual(lines.map { $0.words.last?.endMs }, [20_000, 20_800])
     }
 
     func testPlainLRCIsLeftForTheLineSyncedParser() {
@@ -201,6 +284,11 @@ final class WordSyncTests: XCTestCase {
 
     func testDecodesTheHTMLEntitiesSimpMusicEscapes() {
         XCTAssertEqual(EnhancedLRC.parse("[00:01.00]<00:01.00>don&#x27;t <00:01.50>stop").sung.first?.text, "don't stop")
+    }
+
+    func testAnEntityNamingNoCharacterIsKeptAsWritten() {
+        let line = EnhancedLRC.parse("[00:01.00]<00:01.00>&#99999999999; <00:01.50>&#x110000;").sung.first
+        XCTAssertEqual(line?.text, "&#99999999999; &#x110000;")
     }
 
     func testDoesNotDoubleDecodeAnEscapedAmpersand() {
@@ -273,6 +361,30 @@ final class WordSyncTests: XCTestCase {
         XCTAssertEqual(line.words.map(\.text), ["long", "enough"])
         XCTAssertEqual(line.words[0].startMs, 30_189)
         XCTAssertEqual(line.words[1].endMs, 32_529)
+    }
+
+    private func plusWords(_ syllables: [String]) throws -> [String] {
+        let timed = syllables.enumerated().map { index, text in
+            LyricsPlusProvider.Syllable(time: 1_000 + index * 300, duration: 300, text: text)
+        }
+        let line = try XCTUnwrap(LyricsPlusProvider.parse(.init(type: "Word", lines: [
+            .init(time: 1_000, duration: 2_000, text: syllables.joined(), syllabus: timed),
+        ])).sung.first)
+        return line.words.map(\.text)
+    }
+
+    func testLyricsPlusSyllablesInAScriptWithoutSpacesKeepAWordEach() throws {
+        // Glued, the whole line would lift as one word.
+        XCTAssertEqual(try plusWords(["星", "の", "灯", "り"]), ["星", "の", "灯", "り"])
+    }
+
+    func testABlankLyricsPlusSyllableSeparatesTheWordsAroundIt() throws {
+        XCTAssertEqual(try plusWords(["paper", " ", "boats"]), ["paper", "boats"])
+    }
+
+    func testLyricsPlusSyllablesWithNoSpaceAnywhereInTheLineAreStillOneWord() throws {
+        // LyricsPlus writes every space it means, so a line that is one split word is believed.
+        XCTAssertEqual(try plusWords(["lan", "tern"]), ["lantern"])
     }
 
     // MARK: Instrumental breaks
@@ -385,16 +497,71 @@ final class WordSyncTests: XCTestCase {
         XCTAssertEqual(emoji.revealedChars(200), 5, accuracy: 0.01)
     }
 
-    func testTheLiftRisesAndSettlesAroundEachWord() {
+    /// Apple Music's words climb as they are sung and stay up until the line is done; the whole
+    /// line then settles together.
+    func testEachWordStaysUpUntilTheLineIsDone() {
         XCTAssertEqual(line.wordLift(0, 1_000), 0, accuracy: 0.001)
-        XCTAssertGreaterThan(line.wordLift(0, 1_300), 0)
-        // Past its own end by the whole rise, it has settled.
-        XCTAssertEqual(line.wordLift(0, 2_300), 0, accuracy: 0.001)
-        XCTAssertEqual(line.wordFall(0, 1_400), 1, accuracy: 0.001)
+        // A spring at 4.5 rad/s: 1 - (1 + 2.25) e^-2.25 = 0.657 up half a second in, 0.939 at one.
+        XCTAssertEqual(line.wordLift(0, 1_500), 0.657, accuracy: 0.001)
+        XCTAssertEqual(line.wordLift(0, 2_000), 0.939, accuracy: 0.001)
+        // Past its own end and while the next word is sung, "one" is still going up, not down.
+        XCTAssertEqual(line.wordLift(0, 2_200), 0.971, accuracy: 0.001)
+        XCTAssertEqual(line.wordFall(0, 2_200), 1, accuracy: 0.001)
+        XCTAssertEqual(line.wordLift(1, 1_900), 0, accuracy: 0.001)
+        XCTAssertEqual(line.wordLift(1, 2_500), 0.657, accuracy: 0.001)
+        // "two" ends at 2.4 s; the line holds 400 ms, then both words come down over 700 ms.
+        XCTAssertEqual(line.wordLift(0, 2_800), 0.997, accuracy: 0.001)
+        XCTAssertEqual(line.wordLift(1, 2_800), 0.874, accuracy: 0.001)
+        XCTAssertEqual(line.wordLift(0, 3_150), 0.5, accuracy: 0.001)
+        XCTAssertEqual(line.wordLift(1, 3_150), 0.5, accuracy: 0.001)
+        XCTAssertEqual(line.wordFall(0, 3_150), 0.5, accuracy: 0.001)
+        XCTAssertEqual(line.wordLift(0, 3_500), 0, accuracy: 0.001)
         XCTAssertEqual(line.wordLift(9, 1_300), 0)
         XCTAssertFalse(line.isLifted(1_000))
         XCTAssertTrue(line.isLifted(1_200))
-        XCTAssertFalse(line.isLifted(3_200))
+        XCTAssertTrue(line.isLifted(3_499))
+        XCTAssertFalse(line.isLifted(3_500))
+    }
+
+    /// A word rattled off rises as far, and over the same second, as one carried: snapping a quick
+    /// word up in its own 100 ms made patter look hurried against the singing.
+    func testAQuickWordRisesAsFarAndAsGentlyAsAHeldOne() {
+        let line = LyricLine(timeMs: 0, text: "a held", words: [
+            LyricWord(startMs: 0, endMs: 100, text: "a"),
+            LyricWord(startMs: 1_000, endMs: 1_900, text: "held"),
+        ])
+        XCTAssertEqual(line.wordLift(0, 500), 0.657, accuracy: 0.001)
+        XCTAssertEqual(line.wordLift(1, 1_500), 0.657, accuracy: 0.001)
+        XCTAssertEqual(line.wordLift(0, 1_000), 0.939, accuracy: 0.001)
+        XCTAssertEqual(line.wordLift(1, 2_000), 0.939, accuracy: 0.001)
+    }
+
+    /// A line's words settle while the page moves on to the next line, and are down as it lands.
+    /// Settled a beat after the last word instead, they came down on a line already at rest, after
+    /// the page had stopped, and the line was seen sinking.
+    func testALineSettlesWhileThePageMovesOnFromIt() {
+        func sung(_ at: Int, _ end: Int, _ text: String) -> LyricLine {
+            LyricLine(timeMs: at, text: text, words: [LyricWord(startMs: at, endMs: end, text: text)])
+        }
+        let lines = [sung(1_000, 1_500, "one"), sung(3_000, 3_400, "two"), sung(3_500, 3_900, "three"), sung(5_000, 5_400, "four")]
+        // A breath before the next line: the page sets off the longest run-up, 800 ms, ahead of it,
+        // and takes 570 ms.
+        XCTAssertEqual(LyricFocus.leavingMs(lines, index: 0), 2_200..<2_770)
+        // Sung straight on, the page sets off for "three" (350 ms ahead, at 3,150) while "two" is
+        // still being sung. Settling then would drop its last word as it is sung: it settles in the
+        // move after, on to "four".
+        XCTAssertEqual(LyricFocus.leavingMs(lines, index: 1), 4_200..<4_770)
+        XCTAssertNil(LyricFocus.leavingMs(lines, index: 3), "no move follows the last line")
+
+        var line = lines[0]
+        XCTAssertEqual(line.wordFall(0, 2_400), 0.198, accuracy: 0.001, "on its own, the line settles a beat after its last word")
+        line.leavingMs = LyricFocus.leavingMs(lines, index: 0)
+        XCTAssertEqual(line.wordLift(0, 2_100), 0.958, accuracy: 0.001, "still up through the breath")
+        XCTAssertEqual(line.wordFall(0, 2_200), 1)
+        XCTAssertEqual(line.wordFall(0, 2_485), 0.5, accuracy: 0.001, "half way down half way through the move")
+        XCTAssertTrue(line.isLifted(2_769))
+        XCTAssertEqual(line.wordFall(0, 2_770), 0, "down as the page lands")
+        XCTAssertFalse(line.isLifted(2_770))
     }
 
     // MARK: Words held long enough to animate letter by letter
@@ -414,14 +581,78 @@ final class WordSyncTests: XCTestCase {
         XCTAssertFalse(held("ah", 1_500).growingWords.isEmpty)
         XCTAssertTrue(held("holding", 900).growingWords.isEmpty)
         XCTAssertFalse(held("holding", 1_500).growingWords.isEmpty)
-        // Past seven letters there is no wave left to run, however long it goes.
-        XCTAssertTrue(held("standing", 4_000).growingWords.isEmpty)
+    }
+
+    /// The treatment fades in with the hold rather than switching on. A four-letter word earns
+    /// all of it at 1,050 ms and none of it up to 0.6 of that, 630 ms.
+    func testAHeldWordsSwellFadesInWithTheHold() throws {
+        XCTAssertTrue(held("hold", 630).growingWords.isEmpty)
+        // At 900 ms it is (900 - 630) / 420 = 0.643 of the way, eased to 0.708 of the treatment.
+        // The whole of it would swell the first letter to 0.98 * (1.04 + (500 / 2600)³ * 0.08)
+        // = 1.01976, so it swells to 1 + 0.01976 * 0.708 = 1.0140, at its peak 370 ms in.
+        let part = try XCTUnwrap(held("hold", 900).growingWords.first)
+        XCTAssertEqual(part.sample(0, 370).scale, 1.0140, accuracy: 0.002)
+        // At 1,050 ms, the full swell: 0.98 * (1.04 + (650 / 2600)³ * 0.08) = 1.020425.
+        let full = try XCTUnwrap(held("hold", 1_050).growingWords.first)
+        XCTAssertEqual(full.sample(0, 430).scale, 1.020425, accuracy: 0.0001)
+        XCTAssertLessThan(part.sample(0, 370).scale, full.sample(0, 430).scale)
+    }
+
+    func testTheSwellHasNoStepAtTheHoldThatEarnsAllOfIt() throws {
+        let under = try XCTUnwrap(held("hold", 1_049).growingWords.first).sample(0, 430)
+        let at = try XCTUnwrap(held("hold", 1_050).growingWords.first).sample(0, 430)
+        XCTAssertEqual(under.scale, at.scale, accuracy: 0.001)
+        XCTAssertEqual(under.bloom, at.bloom, accuracy: 0.001)
+    }
+
+    /// Past seven letters a full wave reads as a ripple, so a long word gets half the treatment
+    /// at most, and none where a shorter word's hold would earn little.
+    func testALongWordGetsAtMostHalfTheTreatment() throws {
+        XCTAssertTrue(held("standing", 900).growingWords.isEmpty)
+        // Held 2,500 ms the whole treatment would swell the first letter to
+        // 0.98 * (1.04 + (2100 / 2600)³ * 0.08) = 1.06051 and light it to
+        // (0.35 + (2100 / 2600)³ * 0.45) * 1.1 * 1.1 = 0.71040; half of each, at its peak 1 s in.
+        let peak = try XCTUnwrap(held("standing", 2_500).growingWords.first).sample(0, 1_000)
+        XCTAssertEqual(peak.scale, 1.03026, accuracy: 0.0005)
+        XCTAssertEqual(peak.bloom, 0.35520, accuracy: 0.0005)
+    }
+
+    /// A faintly treated word rises from its start as an ordinary word does, with a little of the
+    /// letters' own move on top, rather than staying down until each letter's swell lifts it.
+    func testAFaintlyTreatedWordRisesLikeAnOrdinaryWord() throws {
+        // 790 ms earns smooth(160 / 420) = 0.325 of the treatment. Halfway through, an ordinary
+        // word is 1 - (1 + 1.78) e^-1.78 = 0.530 of the way up; the full move has the first letter,
+        // just past its peak, at 0.172. A third of the way from the one to the other is 0.414.
+        let word = try XCTUnwrap(held("hold", 790).growingWords.first)
+        XCTAssertEqual(word.sample(0, 395).rise, 0.414, accuracy: 0.01)
+        // Under three tenths of the treatment nothing would be seen, so the word stays ordinary:
+        // 770 ms earns smooth(140 / 420) = 0.259.
+        XCTAssertTrue(held("hold", 770).growingWords.isEmpty, "a treatment too faint to see is still applied")
     }
 
     func testWordsThatDoNotComeApartIntoLettersAreLeftAlone() {
         XCTAssertTrue(held("一二三", 2_000).growingWords.isEmpty)
         XCTAssertTrue(held("re-do", 2_000).growingWords.isEmpty)
         XCTAssertTrue(held("שלום", 2_000).growingWords.isEmpty)
+        // Letters that join or stack, drawn once per UTF-16 unit, would ghost.
+        XCTAssertTrue(held("नमस्ते", 2_000).growingWords.isEmpty)
+        XCTAssertTrue(held("สวัสดี", 2_000).growingWords.isEmpty)
+        // So would an accent written as a mark of its own; the same letter precomposed is one unit.
+        XCTAssertTrue(held("cafe\u{301}", 2_000).growingWords.isEmpty)
+        XCTAssertEqual(held("caf\u{E9}", 2_000).growingWords.count, 1)
+    }
+
+    func testGreekAndCyrillicWordsSwellAsALatinWordOfTheSameLengthDoes() throws {
+        let greek = try XCTUnwrap(held("αγάπη", 2_000).growingWords.first)
+        let latin = try XCTUnwrap(held("hello", 2_000).growingWords.first)
+        XCTAssertEqual(greek.sample(0, 800), latin.sample(0, 800))
+        let cyrillic = try XCTUnwrap(held("любовь", 2_000).growingWords.first)
+        let golden = try XCTUnwrap(held("golden", 2_000).growingWords.first)
+        XCTAssertEqual(cyrillic.sample(0, 800), golden.sample(0, 800))
+        // The punctuation a word carries in those languages does not rule it out.
+        for word in ["¿Qué", "¡Ay", "love…", "«oui»", "‘cause"] {
+            XCTAssertFalse(held(word, 2_000).growingWords.isEmpty, "\(word) is left alone for its punctuation")
+        }
     }
 
     func testTheSwellTravelsAlongTheWordRatherThanPulsingAtOnce() throws {

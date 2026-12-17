@@ -83,10 +83,10 @@ enum LyricsDemo {
     static func repository(topAnswers: Bool = true) -> LyricsRepository {
         var overrides: [LyricsSource: any LyricsProvider] = [:]
         for source in LyricsSource.allCases { overrides[source] = Provider(lines: nil) }
-        overrides[.biniLyrics] = Provider(lines: topAnswers ? wordSynced : nil, delay: .milliseconds(80))
+        overrides[.lrcRed] = Provider(lines: topAnswers ? wordSynced : nil, delay: .milliseconds(80))
         overrides[.betterLyrics] = Provider(lines: wordSynced, delay: .milliseconds(20))
         overrides[.lrcLib] = Provider(lines: wordSynced.map { LyricLine(timeMs: $0.timeMs, text: $0.text) }, delay: .milliseconds(10))
-        overrides[.paxSenix] = Provider(lines: wordSynced, delay: .seconds(120))
+        overrides[.lyricsPlus] = Provider(lines: wordSynced, delay: .seconds(120))
         return LyricsRepository(overrides: overrides)
     }
 }

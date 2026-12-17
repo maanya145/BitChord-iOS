@@ -31,10 +31,15 @@ public struct LyricsProviderRequest: Hashable, Sendable {
 public struct LyricsProviderAnswer: Hashable, Sendable {
     public var lines: [LyricLine]
     public var isrc: String?
+    /// The timing was worked out by a model rather than by someone listening (lrc.red marks such
+    /// documents). It can be wrong by tens of seconds, so it is used only when no source has
+    /// timing a person made.
+    public var machineTimed: Bool
 
-    public init(lines: [LyricLine], isrc: String? = nil) {
+    public init(lines: [LyricLine], isrc: String? = nil, machineTimed: Bool = false) {
         self.lines = lines
         self.isrc = isrc
+        self.machineTimed = machineTimed
     }
 }
 

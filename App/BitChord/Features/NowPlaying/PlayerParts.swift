@@ -3,6 +3,7 @@ import Playback
 import PlaybackPolicy
 import PlaybackQueue
 import SwiftUI
+import UIKit
 
 // The pieces both layouts of the player share: the "Playing from" strip, the credits with the like
 // and menu discs, the menu itself, and the deck of controls under the artwork.
@@ -324,7 +325,11 @@ struct PlayerActions: View {
                 onParty: openListenTogether
             )
             PlayerOutputCaption(
-                outputName: PlayerOutputLabel.activeName(of: output.outputs, accountName: accountName),
+                outputName: PlayerOutputLabel.activeName(
+                    of: output.outputs,
+                    accountName: accountName,
+                    idiom: UIDevice.current.userInterfaceIdiom
+                ),
                 party: model.party,
                 shines: PlaybackQualityBadge.outputCaptionShines(
                     stats: PlayerQuality.snapshot(player: player),

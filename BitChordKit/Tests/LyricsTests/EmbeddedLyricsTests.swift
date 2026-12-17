@@ -81,6 +81,82 @@ final class EmbeddedLyricsTests: XCTestCase {
         XCTAssertNil(EmbeddedLyrics.fromBytes(Data(lying)))
     }
 
+    // MARK: MP3 (ID3v2)
+
+    func testAnMP3sTimedUSLTReadsBackInEveryID3VersionAndEncoding() {
+        XCTAssertEqual(EmbeddedLyrics.fromBytes(TestTagger.id3(major: 3, encoding: 0, lyrics: lrc)), lrc)
+        XCTAssertEqual(EmbeddedLyrics.fromBytes(TestTagger.id3(major: 4, encoding: 3, lyrics: lrc, description: "desc")), lrc)
+        XCTAssertEqual(EmbeddedLyrics.fromBytes(TestTagger.id3(major: 2, encoding: 0, lyrics: lrc)), lrc, "ULT in v2.2")
+        XCTAssertEqual(EmbeddedLyrics.fromBytes(TestTagger.id3(major: 3, encoding: 2, lyrics: lrc)), lrc, "UTF-16 big-endian")
+    }
+
+    /// UTF-16 with a byte order mark (little-endian here) on both the description and the lyrics.
+    func testAnMP3sUTF16LyricsWithAByteOrderMarkReadBack() {
+        let words = "[00:02.00]тихий берег\n[00:06.00]второй куплет"
+        XCTAssertEqual(EmbeddedLyrics.fromBytes(TestTagger.id3(major: 3, encoding: 1, lyrics: words, description: "описание")), words)
+    }
+
+    func testAnImportedMP3sTimedLyricsAreShownTimed() async throws {
+        let file = try packageDirectory([:]).appendingPathComponent("song.mp3")
+        try TestTagger.id3(lyrics: lrc).write(to: file)
+        let lines = try await XCTUnwrapAsync(await EmbeddedLyrics.lyrics(forFileAt: file)).filter { !$0.isGap }
+        XCTAssertEqual(lines.map(\.text), ["first line", "second line"])
+        XCTAssertEqual(lines.map(\.timeMs), [1_000, 5_000])
+    }
+
+    /// Most taggers store lyrics untimed: they show as plain lines, and an LRC header with
+    /// nothing stamped under it is not sung.
+    func testUntimedLyricsInAFileShowAsPlainLines() async throws {
+        let file = try packageDirectory([:]).appendingPathComponent("song.mp3")
+        try TestTagger.id3(lyrics: "[ar:Invented Band]\nfirst line\n\nsecond line\n").write(to: file)
+        let lines = await EmbeddedLyrics.lyrics(forFileAt: file)
+        XCTAssertEqual(lines?.map(\.text), ["first line", "second line"])
+        XCTAssertEqual(lines?.map(\.timeMs), [0, 0])
+        XCTAssertNil(EmbeddedLyrics.lines("[ar:Invented Band]\n[length:03:20]\n  \n"))
+    }
+
+    /// A download from an earlier build may have written an instrumental's notice as its lyrics.
+    func testAFileWhoseLyricsAreOnlyTheInstrumentalNoticeHasNone() async throws {
+        let file = try packageDirectory([:]).appendingPathComponent("song.mp3")
+        try TestTagger.id3(encoding: 3, lyrics: "[00:00.00]纯音乐，请欣赏").write(to: file)
+        let lines = await EmbeddedLyrics.lyrics(forFileAt: file)
+        XCTAssertNil(lines)
+    }
+
+    /// A compressed, encrypted, grouped or (v2.4) unsynchronised frame's bytes are not its text:
+    /// it is passed over for a plain one after it, and alone it is no lyrics.
+    func testAnMP3sPackedLyricsFrameIsPassedOver() {
+        let cases: [(major: UInt8, flags: UInt8)] = [(3, 0x80), (3, 0x40), (3, 0x20), (4, 0x40), (4, 0x08), (4, 0x04), (4, 0x02), (4, 0x01)]
+        for (major, flags) in cases {
+            let packed = (formatFlags: flags, lyrics: "packed bytes")
+            XCTAssertEqual(EmbeddedLyrics.fromBytes(TestTagger.id3(major: major, lyrics: lrc, packedBefore: packed)), lrc, "v2.\(major) flags \(flags)")
+            XCTAssertNil(EmbeddedLyrics.fromBytes(TestTagger.id3(major: major, lyrics: nil, packedBefore: packed)), "v2.\(major) flags \(flags) alone")
+        }
+    }
+
+    func testAnMP3WithNoLyricsFrameReadsAsNothing() {
+        XCTAssertNil(EmbeddedLyrics.fromBytes(TestTagger.id3(lyrics: nil)), "a title frame and no USLT")
+        XCTAssertNil(EmbeddedLyrics.fromBytes(Data("ID3".utf8) + Data([3, 0, 0, 0, 0, 0, 16]) + Data(count: 16)), "padding only")
+    }
+
+    func testATruncatedOrCorruptID3TagReadsAsNothingRatherThanCrashing() throws {
+        let whole = TestTagger.id3(lyrics: lrc)
+        // Padding and an MPEG frame header follow the frames: 20 bytes.
+        for length in [0, 3, 9, 14, 24, whole.count - 21] {
+            XCTAssertNil(EmbeddedLyrics.fromBytes(whole.prefix(length)), "cut to \(length) of \(whole.count) bytes")
+        }
+        var lying = [UInt8](TestTagger.id3(lyrics: lrc))
+        let uslt = try XCTUnwrap((0..<(lying.count - 4)).first { Array(lying[$0..<($0 + 4)]) == Array("USLT".utf8) })
+        lying.replaceSubrange((uslt + 4)..<(uslt + 8), with: [0xFF, 0xFF, 0xFF, 0xFF]) // a frame far longer than the file
+        XCTAssertNil(EmbeddedLyrics.fromBytes(Data(lying)))
+        var shortTag = [UInt8](TestTagger.id3(lyrics: lrc))
+        shortTag.replaceSubrange(6..<10, with: [0, 0, 0, 30]) // a tag that ends inside the lyrics frame
+        XCTAssertNil(EmbeddedLyrics.fromBytes(Data(shortTag)))
+        var unknownEncoding = [UInt8](TestTagger.id3(lyrics: lrc))
+        unknownEncoding[uslt + 10] = 9
+        XCTAssertNil(EmbeddedLyrics.fromBytes(Data(unknownEncoding)))
+    }
+
     // MARK: Offline packages
 
     func testAPackagesLyricsComeFromTheSidecarBesideItsPlaylist() throws {
@@ -111,6 +187,17 @@ final class EmbeddedLyricsTests: XCTestCase {
         XCTAssertEqual(lines?.first?.background?.text, "(echo)")
         let missing = await EmbeddedLyrics.lyrics(forFileAt: directory.appendingPathComponent("absent.m4a"))
         XCTAssertNil(missing)
+    }
+
+    /// A file tagged from a source that stamps a line's last word with no length reads back with
+    /// that word given the line's pace, as the network answer is: a download is read instead of it.
+    func testAClippedLastWordInAFileIsGivenTheLinesPace() async throws {
+        let directory = try packageDirectory([:])
+        let file = directory.appendingPathComponent("song.m4a")
+        try TestTagger.mp4(lyrics: "[00:01.00]<00:01.00>la <00:01.30>la <00:01.60>go <00:01.62>\n[00:08.00]<00:08.00>next <00:08.50>").write(to: file)
+        let lines = await EmbeddedLyrics.lyrics(forFileAt: file)
+        // 150 ms a letter, three times over two letters.
+        XCTAssertEqual(lines?.first { $0.text == "la la go" }?.words.last?.endMs, 2_500)
     }
 
     /// A file longer than the window read for tags: an m4a written without the faststart pass
@@ -223,6 +310,50 @@ enum TestTagger {
         out.append(comment)
         out.append(0xFF)
         return out
+    }
+
+    // MARK: MP3: an ID3v2 tag, a title frame and a lyrics frame, padding, then the audio
+
+    /// `encoding` is ID3's text encoding byte: 0 ISO-8859-1, 1 UTF-16 with a byte order mark,
+    /// 2 UTF-16 big-endian, 3 UTF-8. `ULT` and three-byte sizes in v2.2, syncsafe sizes in v2.4.
+    /// `packedBefore` writes a lyrics frame carrying those format flags ahead of the plain one.
+    static func id3(
+        major: UInt8 = 3, encoding: UInt8 = 0, lyrics: String?, description: String = "",
+        packedBefore: (formatFlags: UInt8, lyrics: String)? = nil
+    ) -> Data {
+        func encoded(_ text: String) -> Data {
+            switch encoding {
+            case 1: return Data([0xFF, 0xFE]) + text.data(using: .utf16LittleEndian)!
+            case 2: return text.data(using: .utf16BigEndian)!
+            case 3: return Data(text.utf8)
+            default: return text.data(using: .isoLatin1)!
+            }
+        }
+        func frame(_ id: String, _ body: Data, formatFlags: UInt8 = 0) -> Data {
+            let size = body.count
+            let sizeBytes: [UInt8]
+            switch major {
+            case 2: sizeBytes = [UInt8(size >> 16 & 0xFF), UInt8(size >> 8 & 0xFF), UInt8(size & 0xFF)]
+            case 4: sizeBytes = syncsafe(size)
+            default: sizeBytes = [UInt8(size >> 24 & 0xFF), UInt8(size >> 16 & 0xFF), UInt8(size >> 8 & 0xFF), UInt8(size & 0xFF)]
+            }
+            return Data(id.utf8) + Data(sizeBytes) + (major == 2 ? Data() : Data([0, formatFlags])) + body
+        }
+        func uslt(_ text: String, formatFlags: UInt8 = 0) -> Data {
+            let terminator: [UInt8] = encoding == 1 || encoding == 2 ? [0, 0] : [0]
+            return frame(major == 2 ? "ULT" : "USLT", Data([encoding]) + Data("eng".utf8) + encoded(description) + Data(terminator) + encoded(text),
+                         formatFlags: formatFlags)
+        }
+        var frames = frame(major == 2 ? "TT2" : "TIT2", Data([3]) + Data("Invented Title".utf8))
+        if let packedBefore { frames += uslt(packedBefore.lyrics, formatFlags: packedBefore.formatFlags) }
+        if let lyrics { frames += uslt(lyrics) }
+        let padding = Data(count: 16)
+        return Data("ID3".utf8) + Data([major, 0, 0]) + Data(syncsafe(frames.count + padding.count)) + frames + padding
+            + Data([0xFF, 0xFB, 0x90, 0x00])
+    }
+
+    private static func syncsafe(_ value: Int) -> [UInt8] {
+        [UInt8(value >> 21 & 0x7F), UInt8(value >> 14 & 0x7F), UInt8(value >> 7 & 0x7F), UInt8(value & 0x7F)]
     }
 
     // MARK: WebM (WebmTagger): Tags/Tag/Targets + SimpleTags appended to the Segment

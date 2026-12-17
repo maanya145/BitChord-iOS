@@ -42,7 +42,7 @@ struct PlayerLyricStrip: View {
         let lines = session.lines ?? []
         if !lines.isEmpty {
             if PlayerLyricLine.isSynced(lines) {
-                SyncedLyricStripLine(lines: lines, player: player, offsetMs: settings.lyricsOffsetMs, onOpen: onOpen)
+                SyncedLyricStripLine(lines: lines, player: player, offsetMs: session.offsetMs(global: settings.lyricsOffsetMs), onOpen: onOpen)
             } else {
                 // Plain lyrics have no current line to show: the strip becomes the way in.
                 LyricStripRow(instrumental: true, onOpen: onOpen) {
@@ -125,8 +125,11 @@ enum LyricStripMetrics {
     static let cornerRadius: CGFloat = 8
     /// How far a line travels on its way in and out, as a share of its own height.
     static let slide: CGFloat = 0.35
-    /// The handover's length (ms): the slide, the fade and the slot's size change together.
+    /// The handover's length (ms): the slide, the outgoing line's fade and the slot's size change
+    /// together.
     static let handoverMs = 340
+    /// A sung line is drawn a little under full strength.
+    static let strength = 0.78
     /// Unsung part of a word-synced line in the strip (UNSUNG_ALPHA_STRIP).
     static let unsungAlpha = 0.55
 
@@ -138,8 +141,8 @@ enum LyricStripMetrics {
 
 // MARK: - The synced line
 
-/// Which line the strip is on, updated from the frame clock only when it changes — the clock
-/// ticks every frame and must not invalidate the strip's body that often.
+/// Which line the strip is on, updated from the frame clock only when it changes. The clock ticks
+/// every frame and must not invalidate the strip's body that often.
 @MainActor
 @Observable
 final class LyricStripTracker {
@@ -172,10 +175,10 @@ struct LyricStripItem: Equatable {
 }
 
 /// The current line of a synced sheet, off its own frame clock (the panel's clock port), handing
-/// over to the next line the way Android's AnimatedContent does: the new line fades in rising
-/// from 35 % of its height below, the old one fades out rising 35 % above, and the slot's width
-/// eases to the new line's so the chevron follows. Nothing moves sideways: the words' leading
-/// edge stays on the row's.
+/// over to the next line the way Android's AnimatedContent does: the new line fades in rising from
+/// 35 % of its height below, the old one fades out rising 35 % above, and the
+/// slot's width eases to the new line's so the chevron follows. Nothing moves sideways: the
+/// words' leading edge stays on the row's.
 private struct SyncedLyricStripLine: View {
     let lines: [LyricLine]
     let player: PlayerController
@@ -195,6 +198,10 @@ private struct SyncedLyricStripLine: View {
         LyricStripRow(instrumental: item.instrumental, onOpen: onOpen) {
             LyricStripSlot(current: item.key) {
                 words(item, reduceMotion: reduceMotion)
+                    // A sung line stays until the next takes over, rather than fading out over the
+                    // end of its slot as Android's does: that left the strip empty, and the last
+                    // word fading before it was sung.
+                    .opacity(item.instrumental ? 1 : LyricStripMetrics.strength)
                     .layoutValue(key: LyricStripSlot.ItemKey.self, value: item.key)
                     .id(item.key)
                     .transition(reduceMotion ? .identity : LyricStripSlot.handover)
@@ -215,7 +222,8 @@ private struct SyncedLyricStripLine: View {
             clock.resume()
             tracker.update(positionMs: clock.positionMs)
         }
-        .onChange(of: scenePhase == .active, initial: true) { _, active in clock.isRunnable = active }
+        // Inactive is still on screen (under Control Center): only the background stops the words.
+        .onChange(of: scenePhase != .background, initial: true) { _, visible in clock.isRunnable = visible }
         .onDisappear { clock.stop() }
     }
 
@@ -259,7 +267,8 @@ struct LyricStripSlot: Layout {
         static let defaultValue = ""
     }
 
-    /// The handover: in from below, out upwards, fading, by 35 % of the line's own height.
+    /// The handover: the new line fades in rising from below, the old one fades out rising above,
+    /// each by 35 % of the line's own height.
     static var handover: AnyTransition {
         .asymmetric(
             insertion: .opacity.combined(with: .modifier(active: LyricStripShift(fraction: LyricStripMetrics.slide), identity: LyricStripShift(fraction: 0))),

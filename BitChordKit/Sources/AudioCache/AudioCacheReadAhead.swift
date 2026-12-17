@@ -1,5 +1,6 @@
 import Foundation
 import BitChordCore
+import StreamResolution
 
 // Ports AudioCache.prefetchQueue / fetchWhole / cacheWholeOnce / fetch.
 
@@ -63,6 +64,8 @@ actor AudioCacheReadAhead {
     private var pendingPlan: [PlanStep] = []
     private var job: Task<Void, Never>?
     private var warmedAt: [AudioCacheKey: ContinuousClock.Instant] = [:]
+    /// Permanent refusals stand for this cache session, including across pause/play replans.
+    private var refused: Set<AudioCacheKey> = []
 
     init(store: AudioCacheStore, configuration: AudioStreamCache.Configuration) {
         self.store = store
@@ -92,7 +95,11 @@ actor AudioCacheReadAhead {
                     group.addTask {
                         await TrackLog.about(next.key.trackID) {
                             guard (try? await Task.sleep(for: delay)) != nil else { return }
-                            await self.fetch(next.key, range: 0..<Self.preloadBytes, source: source)
+                            do {
+                                try await self.fetch(next.key, range: 0..<Self.preloadBytes, source: source)
+                            } catch AudioCacheError.noCopy {
+                                return
+                            } catch {}
                             await self.fetchWhole(next.key, source: source)
                         }
                     }
@@ -107,6 +114,9 @@ actor AudioCacheReadAhead {
                                 try await TrackLog.about(item.key.trackID) { try await warmUp() }
                                 await self.noteWarmed(item.key)
                             } catch {
+                                if (error as? StreamResolutionError)?.isPermanent == true {
+                                    await self.noteRefused(item.key)
+                                }
                                 TrackLog.d(AudioCacheStore.category, "queue warm-up skipped \(item.key): \(error)", about: item.key.trackID)
                             }
                         }
@@ -118,8 +128,13 @@ actor AudioCacheReadAhead {
     }
 
     private func isWarm(_ key: AudioCacheKey) -> Bool {
+        if refused.contains(key) { return true }
         guard let at = warmedAt[key] else { return false }
         return at.duration(to: .now) < Self.warmUpFreshness
+    }
+
+    private func noteRefused(_ key: AudioCacheKey) {
+        refused.insert(key)
     }
 
     private func noteWarmed(_ key: AudioCacheKey) {
@@ -146,15 +161,19 @@ actor AudioCacheReadAhead {
                 TrackLog.d(AudioCacheStore.category, "\(key) is no longer the read-ahead target; stopping", about: key.trackID)
                 return
             }
-            if await cacheWholeOnce(key, source: source, onlyWhileTarget: true) { return }
+            do {
+                if try await cacheWholeOnce(key, source: source, onlyWhileTarget: true) { return }
+            } catch AudioCacheError.noCopy {
+                return
+            } catch {}
             guard (try? await Task.sleep(for: retryDelay)) != nil else { return }
         }
         TrackLog.d(AudioCacheStore.category, "stopped short of caching \(key) in full", about: key.trackID)
     }
 
     /// True once every range of `key` is on disk.
-    func cacheWholeOnce(_ key: AudioCacheKey, source: any AudioRangeDataSource, onlyWhileTarget: Bool) async -> Bool {
-        guard let total = try? await store.contentInfo(for: key, source: source).contentLength else { return false }
+    func cacheWholeOnce(_ key: AudioCacheKey, source: any AudioRangeDataSource, onlyWhileTarget: Bool) async throws -> Bool {
+        let total = try await store.contentInfo(for: key, source: source).contentLength
         var position: Int64 = 0
         while position < total {
             // Checked per chunk, not once per pass: a long track can have the queue move on
@@ -163,7 +182,7 @@ actor AudioCacheReadAhead {
             if Task.isCancelled { return false }
             let length = min(Self.chunkBytes, total - position)
             if await store.cachedBytes(key, position: position, length: length) < length {
-                await fetch(key, range: position..<(position + length), source: source)
+                try await fetch(key, range: position..<(position + length), source: source)
                 if await store.cachedBytes(key, position: position, length: length) < length { return false }
             }
             position += length
@@ -171,10 +190,10 @@ actor AudioCacheReadAhead {
         return true
     }
 
-    /// Pulls `range` of `key` into the cache; only the gaps are fetched. Failures are logged:
-    /// expected on a skip, and never worth failing playback over. `exact` stops at the end of the
+    /// Pulls `range` of `key` into the cache; only the gaps are fetched. Failures are logged and
+    /// propagated so read-ahead can stop on a terminal no-copy answer. `exact` stops at the end of the
     /// range rather than lingering on (see ``AudioCacheStore/fill(_:range:source:info:exact:)``).
-    func fetch(_ key: AudioCacheKey, range: Range<Int64>, source: any AudioRangeDataSource, exact: Bool = false) async {
+    func fetch(_ key: AudioCacheKey, range: Range<Int64>, source: any AudioRangeDataSource, exact: Bool = false) async throws {
         guard !range.isEmpty else { return }
         let started = ContinuousClock.now
         // Read-ahead is the app's largest consumer of bandwidth and, unlogged, its most invisible.
@@ -190,6 +209,7 @@ actor AudioCacheReadAhead {
             TrackLog.d(AudioCacheStore.category, "read-ahead fetched \(key) [\(clamped.lowerBound), \(clamped.upperBound)) in \(elapsed.components.seconds * 1_000 + elapsed.components.attoseconds / 1_000_000_000_000_000)ms", about: key.trackID)
         } catch {
             TrackLog.d(AudioCacheStore.category, "read-ahead stopped for \(key): \(error)", about: key.trackID)
+            throw error
         }
     }
 }

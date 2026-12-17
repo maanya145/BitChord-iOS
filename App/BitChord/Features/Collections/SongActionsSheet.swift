@@ -12,7 +12,8 @@ import Theming
 /// Painted in the track's own colours. From the top: the track; the player's version rows (revert /
 /// upgrade quality, song ↔ video — only for the playing track opened from the player); the account
 /// rows (like, dislike, add to playlist, remove from this playlist on an editable playlist page) —
-/// hidden signed out and for a file on the device, which has no YouTube identity to rate; the
+/// hidden signed out and for a file on the device, which has no YouTube identity to rate, except
+/// remove from this playlist on a playlist kept on this device; the
 /// download row carrying the download's whole life; start radio, play next, add to queue; open
 /// album and open artist when the track knows them (resolved on the fly from the player); the
 /// player's sleep timer and lyrics offset; share; and the player's copy-log row.
@@ -80,35 +81,45 @@ struct SongActionsSheet: View {
 
         versionRows(palette: palette)
 
-        if store.service.isSignedIn && !isOffline {
-            let status = player.likeStatus(of: song)
-            let liked = status == .like
-            let disliked = status == .dislike
-            SheetActionRow(symbol: liked ? AppSymbol.heartFilled : AppSymbol.heart, label: liked ? L10n.removeFromLiked : L10n.like,
-                           tint: liked ? palette.accentColor : nil, accent: palette.accentColor, identifier: "songActions.like") {
-                // The sheet stays up for a rating: it shows the new state in place.
-                Haptics.shared.play(liked ? .toggleOff : .toggleOn)
-                let next = player.toggleLike(song)
-                Task { await store.ratingChanged(song.videoId, from: status, to: next) }
+        let account = store.service.isSignedIn && !isOffline
+        let removal = deviceRemoval
+        if account || removal != nil {
+            if account {
+                let status = player.likeStatus(of: song)
+                let liked = status == .like
+                let disliked = status == .dislike
+                SheetActionRow(symbol: liked ? AppSymbol.heartFilled : AppSymbol.heart, label: liked ? L10n.removeFromLiked : L10n.like,
+                               tint: liked ? palette.accentColor : nil, accent: palette.accentColor, identifier: "songActions.like") {
+                    // The sheet stays up for a rating: it shows the new state in place.
+                    Haptics.shared.play(liked ? .toggleOff : .toggleOn)
+                    let next = player.toggleLike(song)
+                    Task { await store.ratingChanged(song.videoId, from: status, to: next) }
+                }
+                SheetActionRow(symbol: disliked ? AppSymbol.dislikeFilled : AppSymbol.dislike,
+                               label: disliked ? L10n.undoDislike : L10n.dislike,
+                               tint: disliked ? palette.accentColor : nil, accent: palette.accentColor, identifier: "songActions.dislike") {
+                    Haptics.shared.play(disliked ? .toggleOff : .toggleOn)
+                    // Disliking the song that is playing skips it (the player's DislikeSkipPolicy).
+                    let next = player.toggleDislike(song)
+                    Task { await store.ratingChanged(song.videoId, from: status, to: next) }
+                }
+                SheetActionRow(symbol: AppSymbol.playlistAdd, label: L10n.addToPlaylist, accent: palette.accentColor,
+                               identifier: "songActions.addToPlaylist") {
+                    // The picker is the next step, replacing this sheet rather than stacking on it.
+                    model.router.present(.playlistPicker([song]))
+                }
             }
-            SheetActionRow(symbol: disliked ? AppSymbol.dislikeFilled : AppSymbol.dislike,
-                           label: disliked ? L10n.undoDislike : L10n.dislike,
-                           tint: disliked ? palette.accentColor : nil, accent: palette.accentColor, identifier: "songActions.dislike") {
-                Haptics.shared.play(disliked ? .toggleOff : .toggleOn)
-                // Disliking the song that is playing skips it (the player's DislikeSkipPolicy).
-                let next = player.toggleDislike(song)
-                Task { await store.ratingChanged(song.videoId, from: status, to: next) }
-            }
-            SheetActionRow(symbol: AppSymbol.playlistAdd, label: L10n.addToPlaylist, accent: palette.accentColor,
-                           identifier: "songActions.addToPlaylist") {
-                // The picker is the next step, replacing this sheet rather than stacking on it.
-                model.router.present(.playlistPicker([song]))
-            }
-            if let editable = editablePlaylist {
+            if account, let editable = editablePlaylist {
                 SheetActionRow(symbol: "text.badge.minus", label: L10n.removeFromPlaylist, accent: palette.accentColor,
                                identifier: "songActions.removeFromPlaylist") {
                     close()
                     Task { await store.removeFromPlaylist(editable.browseId, song: song) }
+                }
+            } else if let removal {
+                SheetActionRow(symbol: "text.badge.minus", label: L10n.removeFromPlaylist, accent: palette.accentColor,
+                               identifier: "songActions.removeFromPlaylist") {
+                    close()
+                    store.removeFromDevicePlaylist(removal, song: song)
                 }
             }
             SheetDivider(color: palette.dividerColor, vertical: 6)
@@ -144,6 +155,12 @@ struct SongActionsSheet: View {
             }
         } else if resolvingLinks {
             loadingRow(symbol: "person", label: L10n.openArtist, palette: palette)
+        }
+        if !isOffline, !song.videoId.isEmpty {
+            SheetActionRow(symbol: "info.circle", label: L10n.songInfo, accent: palette.accentColor, identifier: "songActions.songInfo") {
+                // Replaces this sheet, as the playlist picker does.
+                model.router.present(.songInfo(song))
+            }
         }
         if fromPlayer {
             SheetActionRow(symbol: AppSymbol.sleepTimer, label: L10n.sleepTimer, value: sleepTimerStatus,
@@ -222,6 +239,15 @@ struct SongActionsSheet: View {
         guard !fromPlayer, song.setVideoId != nil else { return nil }
         guard let top = model.router.path(for: model.router.selectedTab).last, case .playlist(let browseId, _) = top else { return nil }
         return store.editablePlaylist(browseId)
+    }
+
+    /// "Remove from this playlist" on a playlist kept on this device: any row, signed in or out, never
+    /// from the player (MainActivity's local-page removal). The page's browse id, or nil.
+    private var deviceRemoval: String? {
+        guard !fromPlayer, let top = model.router.path(for: model.router.selectedTab).last,
+              case .playlist(let browseId, _) = top,
+              store.devicePlaylists.playlists.contains(where: { $0.browseId == browseId }) else { return nil }
+        return browseId
     }
 
     private var sleepTimerStatus: String? {

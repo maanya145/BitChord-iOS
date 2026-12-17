@@ -333,13 +333,40 @@ public final class AudioStreamCache: Sendable {
     /// the request asks for that range and the fetch stops at its end, rather than lingering on
     /// the way a player's read does. Failures are logged, not thrown: nothing waits on a warm-up.
     public func warmRange(_ key: AudioCacheKey, source: any AudioRangeDataSource, range: Range<Int64>) async {
-        await readAhead.fetch(key, range: range, source: source, exact: true)
+        try? await readAhead.fetch(key, range: range, source: source, exact: true)
+    }
+
+    /// ``warmRange(_:source:range:)`` for each of `ranges`, `concurrency` at a time in their order,
+    /// while `keepGoing` holds: blocks a player would otherwise read one after another, each a
+    /// round trip it waits on. One log line for them all; failures are counted, not thrown, as
+    /// the player fetches whatever is still missing itself.
+    public func warmRanges(_ key: AudioCacheKey, source: any AudioRangeDataSource, ranges: [Range<Int64>], concurrency: Int,
+                           keepGoing: @escaping @Sendable () async -> Bool = { true }) async {
+        let store = store
+        guard !ranges.isEmpty, let info = try? await store.contentInfo(for: key, source: source) else { return }
+        let started = ContinuousClock.now
+        let failed = await withTaskGroup(of: Bool.self, returning: Int.self) { group in
+            var pending = ranges.map { $0.clamped(to: 0..<info.contentLength) }.filter { !$0.isEmpty }[...]
+            func addNext() async {
+                guard await keepGoing(), let range = pending.popFirst() else { return }
+                group.addTask { (try? await store.fill(key, range: range, source: source, info: info, exact: true)) != nil }
+            }
+            for _ in 0..<max(1, concurrency) { await addNext() }
+            var failed = 0
+            while let filled = await group.next() {
+                if !filled { failed += 1 }
+                await addNext()
+            }
+            return failed
+        }
+        TrackLog.d(AudioCacheStore.category, "warmed \(ranges.count) blocks of \(key) in \(TrackLog.ms(since: started))ms"
+            + (failed > 0 ? ", \(failed) failed" : ""), about: key.trackID)
     }
 
     /// Gets every byte of `key` onto disk now (no delay, no retries). True when it's all there.
     @discardableResult
     public func cacheCompletely(_ key: AudioCacheKey, source: any AudioRangeDataSource) async -> Bool {
-        await readAhead.cacheWholeOnce(key, source: source, onlyWhileTarget: false)
+        (try? await readAhead.cacheWholeOnce(key, source: source, onlyWhileTarget: false)) ?? false
     }
 
     // MARK: Inspecting

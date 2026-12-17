@@ -723,6 +723,43 @@ final class DownloadEmbeddingTests: XCTestCase {
         XCTAssertEqual(kept, DownloadLyrics(plain: "[ar:x]\n[00:01.00]la", enhanced: nil))
     }
 
+    func testDownloadBadgesFollowTheProbedBytesAndAdoptedFlac() async throws {
+        let fixtures = try makeTemporaryDirectory()
+        let flac = try Data(contentsOf: TestAudio.flacFixture)
+        let wav = try Data(contentsOf: TestAudio.wav(seconds: 0.1, at: fixtures.appending(path: "real.wav")))
+        XCTAssertEqual(flac.prefix(4), Data("fLaC".utf8), "the FLAC fixture must be a raw FLAC stream")
+        let mp3 = Data("ID3".utf8) + Data([0x04, 0, 0, 0, 0, 0, 0]) + Data(repeating: 0x55, count: 4_000)
+        let cases: [(body: Data, codec: String?, ext: String, badge: String?)] = [
+            (mp3, "flac", "mp3", nil),
+            (wav, "flac", "wav", nil),
+            (flac, nil, "flac", "FLAC"),
+        ]
+        for (index, item) in cases.enumerated() {
+            let codec = item.codec
+            let body = item.body
+            let harness = DownloadHarness(root: try makeTemporaryDirectory(), resolver: FakeResolver { _, _ in
+                ResolvedStream(url: URL(string: "https://cdn.example/audio")!, origin: .module,
+                               format: StreamFormat(codec: codec))
+            })
+            harness.stub.register(host: "cdn.example") { _ in .data(body) }
+            let id = "probed\(index)"
+            harness.manager.enqueue(song(id))
+            await harness.manager.waitUntilIdle()
+            XCTAssertEqual(harness.library.savedFileURL(for: id)?.pathExtension, item.ext)
+            let saved = try XCTUnwrap(harness.library.song(for: id))
+            XCTAssertEqual(saved.downloadFormat, item.badge)
+        }
+
+        let harness = DownloadHarness(root: try makeTemporaryDirectory())
+        harness.settings.downloadQuality = .lossless
+        let existing = harness.library.store.tracksDirectory.appending(path: "Artist - Adopted.flac")
+        try flac.write(to: existing)
+        harness.manager.enqueue(song("adopted", title: "Adopted"))
+        await harness.manager.waitUntilIdle()
+        XCTAssertTrue(harness.resolver.requests.isEmpty)
+        XCTAssertEqual(harness.library.song(for: "adopted")?.downloadFormat, "FLAC")
+    }
+
     /// A file already sitting under the name this download would write is adopted, not fetched again.
     func testAFileAlreadySavedUnderTheNameIsAdoptedNotFetchedAgain() async throws {
         let harness = DownloadHarness(root: try makeTemporaryDirectory())
@@ -767,6 +804,37 @@ final class DownloadEmbeddingTests: XCTestCase {
         let first = try XCTUnwrap(harness.library.savedFileURL(for: "first"))
         let second = try XCTUnwrap(harness.library.savedFileURL(for: "second"))
         XCTAssertNotEqual(first, second)
+    }
+
+    /// While the record can't be read, a file under the name may be another track's: the new track
+    /// neither adopts nor overwrites it, and both are filed right once the record reads again.
+    func testASameNameTrackGetsItsOwnFileWhileTheRecordIsUnreadable() async throws {
+        let harness = DownloadHarness(root: try makeTemporaryDirectory())
+        harness.serveYouTube(pattern(1_000))
+        harness.manager.enqueue(song("first", title: "Intro"))
+        await harness.manager.waitUntilIdle()
+        let first = try XCTUnwrap(harness.library.savedFileURL(for: "first"))
+        let firstBytes = try Data(contentsOf: first)
+        harness.terminate()
+        let libraryFile = harness.library.store.records.url(for: "library.json")
+        let held = harness.root.appending(path: "held.json")
+        try FileManager.default.moveItem(at: libraryFile, to: held)
+        // A directory at the file path produces a read error, independently of process privileges.
+        try FileManager.default.createDirectory(at: libraryFile, withIntermediateDirectories: false)
+
+        harness.launch()
+        harness.manager.enqueue(song("second", title: "Intro"))
+        await harness.manager.waitUntilIdle()
+        XCTAssertEqual(harness.library.savedFileURL(for: "second")?.lastPathComponent, "Artist - Intro [second].m4a")
+        XCTAssertEqual(try Data(contentsOf: first), firstBytes)
+
+        try FileManager.default.removeItem(at: libraryFile)
+        try FileManager.default.moveItem(at: held, to: libraryFile)
+        XCTAssertEqual(harness.library.savedFileURL(for: "first"), first)
+        let reopened = DownloadLibrary(store: harness.library.store)
+        XCTAssertEqual(reopened.savedFileURL(for: "first"), first)
+        XCTAssertEqual(reopened.savedFileURL(for: "second")?.lastPathComponent, "Artist - Intro [second].m4a")
+        XCTAssertEqual(try Data(contentsOf: first), firstBytes)
     }
 
     /// At Lossless, a `.flac` already saved answers the whole question before any lookup; an

@@ -1,6 +1,7 @@
 import AVKit
 import PlaybackPolicy
 import SwiftUI
+import UIKit
 
 // Ports ui/player/AudioOutputSheet.kt and AudioOutput.kt. Android listed the phone's outputs and
 // switched by telling its own player which sink to render into; iOS doesn't let an app list or pick
@@ -20,6 +21,7 @@ struct AudioOutputSheet: View {
     var body: some View {
         // Android's PlayerDrawer: a grab handle, a bold title, the rows; dragged down to put away.
         // The sheet's own drag indicator and detents are that drawer on iOS.
+        let idiom = UIDevice.current.userInterfaceIdiom
         ScrollView {
             VStack(alignment: .leading, spacing: 6) {
                 Text(L10n.audioOutput)
@@ -29,7 +31,10 @@ struct AudioOutputSheet: View {
                     .padding(.bottom, 8)
                     .accessibilityAddTraits(.isHeader)
                 ForEach(shownOutputs) { device in
-                    OutputRow(device: device, label: PlayerOutputLabel.label(for: device, accountName: accountName))
+                    OutputRow(
+                        device: device,
+                        label: PlayerOutputLabel.label(for: device, accountName: accountName, idiom: idiom)
+                    )
                 }
                 Spacer().frame(height: 4)
                 SystemVolumeRow()
@@ -74,7 +79,7 @@ private struct OutputRow: View {
 
     var body: some View {
         HStack(spacing: 13) {
-            Image(systemName: PlayerOutputLabel.symbol(for: device.kind))
+            Image(systemName: PlayerOutputLabel.symbol(for: device.kind, idiom: UIDevice.current.userInterfaceIdiom))
                 .font(.system(size: 18, weight: .medium))
                 .foregroundStyle(.white.opacity(device.isActive ? 1 : 0.7))
                 .frame(width: 40, height: 40)

@@ -175,7 +175,7 @@ Core features come first. Each item has: what the user can do, the source files,
   - Done: a known track shows word-by-word highlighting in time with the music.
   - Tests: BitChordTests/SyncedLyricsPanelTests.testAKnownTrackHighlightsWordByWordInTimeWithTheMusic, BitChordTests/SyncedLyricsPanelTests.testInstrumentalBreaksDuetSidesAndBackingVocals, BitChordTests/SyncedLyricsPanelTests.testUnfocusedLinesFallAwayAndBlurUnlessBrowsingOrSwitchedOff, LyricsTests/WordSyncTests.testLaysADuetOutOnAlternatingSides
 - [x] **Lyrics providers**
-  - 16 providers that the user can turn on or off and reorder, plus a picker to choose a provider for the current track.
+  - 11 providers that the user can turn on or off and reorder, plus a picker to choose a provider for the current track.
   - Files: `data/lyrics/LyricsSource.kt`, `LyricsRepository.kt`, `ui/components/LyricsSourcesDialog.kt`, `ui/player/LyricsProviderSheet.kt`
   - Done: turning off the top provider makes lyrics load from the next one.
   - Tests: BitChordTests/LyricsProviderUITests.testTurningOffTheTopProviderLoadsFromTheNextOne, BitChordTests/LyricsProviderUITests.testTheLastSourceStandingCantBeUntickedAndOrderIsIndependent, BitChordTests/LyricsProviderUITests.testPickingAFoundProviderSwitchesTheLyrics, LyricsTests/LyricsProviderPriorityTests.testTurningOffTheTopProviderLoadsFromTheNextOne
@@ -459,7 +459,7 @@ Core features come first. Each item has: what the user can do, the source files,
 
 ## 3. Out of scope
 
-- **In-app APK updates** (`data/AppUpdateChecker.kt`, `UpdateAvailableDialog.kt`): iOS can't sideload APKs. Updates come from the App Store or TestFlight.
+- **In-app APK updates** (`data/AppUpdateChecker.kt`, `UpdateAvailableDialog.kt`): iOS can't install an app's own update, so there is no download or install step. The notice itself is ported: a sheet once per launch and an arrow on Home that reopens it, and Download Now opens the BitChord download page. Tests: BitChordTests/AppUpdateNoticeTests, BitChordTests/UpdateSheetTests, BitChordTests/ProfileSwitchingTests.testTheUpdateArrowIsOnlyOnHomesOwnPage, BitChordCoreTests/AppUpdateTests, BitChordCoreTests/ReleaseNotesTests
 - **USB DAC direct / bit-perfect** (`playback/audio/usb/*`): it's a stub on Android too, and iOS already treats DACs as normal outputs.
 - **Bluetooth codec readout** (`playback/audio/bluetooth/*`): iOS doesn't expose the codec, sample rate or bit depth.
 - **16-bit vs float output precision and "Prefer USB DAC"** (`AudioOutputPolicy.kt`, `OutputNegotiator.kt`): these are Android output rules. iOS doesn't expose this choice.
@@ -527,7 +527,7 @@ Core features come first. Each item has: what the user can do, the source files,
 | AndroidX Palette | Artwork colours | Custom Core Image code, or a Swift package such as `DominantColors` |
 | Haze | Blur bars | SwiftUI `Material` / `.ultraThinMaterial` |
 | ZXing core | Invite QR code | Core Image `CIQRCodeGenerator` |
-| compose-richtext (Markdown) | Release notes in the update dialog | Not needed (the update dialog is out of scope). If ever needed: `AttributedString(markdown:)` |
+| compose-richtext (Markdown) | Release notes in the update dialog | Not needed: our release notes are plain text, which `ReleaseNotes` splits into headings, bullets and paragraphs |
 | Ktor client, OkHttp, content negotiation | HTTP | `URLSession` with async/await |
 | kotlinx.serialization | JSON | `Codable` |
 | Ktor WebSockets | Discord gateway, party socket | `URLSessionWebSocketTask` |

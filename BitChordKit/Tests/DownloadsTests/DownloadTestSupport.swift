@@ -33,6 +33,12 @@ enum TestAudio {
         ])
     }
 
+    /// A raw FLAC stream (`fLaC` first), checked in for the PlaybackPolicy tests. ``flac(seconds:at:)``
+    /// is decodable audio, but the simulator's encoder does not write it as a raw FLAC stream.
+    static let flacFixture = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .appending(path: "PlaybackPolicyTests/Fixtures/audio/flac_24_96.flac")
+
     /// A 16-bit PCM WAV.
     static func wav(seconds: Double = 2, at url: URL) throws -> URL {
         try write(url, seconds: seconds, settings: [
@@ -55,9 +61,11 @@ enum TestAudio {
             let samples = buffer.floatChannelData![channel]
             for i in 0..<Int(frames) { samples[i] = sin(Float(i) * 2 * .pi * 440 / 44_100) * 0.3 }
         }
-        do {
+        // Closed before returning, so the caller reads a finished file.
+        try autoreleasepool {
             let file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
             try file.write(from: buffer)
+            if #available(iOS 18, macOS 15, *) { file.close() }
         }
         return url
     }

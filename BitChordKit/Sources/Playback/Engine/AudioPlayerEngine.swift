@@ -84,6 +84,15 @@ public final class AudioPlayerEngine {
     public internal(set) var hasEnded = false
     /// Seconds into ``currentItem``.
     public internal(set) var position: TimeInterval = 0
+    /// Seconds into ``currentItem`` now, not as of the last position update: reads
+    /// `AVPlayer.currentTime()` on each call, returns the pending seek target until the seek lands,
+    /// and 0 before anything opens. Not observed. Only for per-frame sampling, never from a view body.
+    public var livePosition: TimeInterval { active.position }
+    /// The rate the audio is playing at now: the speed setting with any beat-matching stretch or
+    /// silence skipping on top. 0 while paused; keeps its value while the player waits on a stall,
+    /// so whether the audio is moving comes from ``livePosition`` advancing, not from this. Not
+    /// observed, like ``livePosition``.
+    public var liveRate: Float { active.player.rate }
     /// Length of ``currentItem``: the decoder's once known, else the catalogue's; 0 when unknown.
     public internal(set) var duration: TimeInterval = 0
     public internal(set) var lastError: PlaybackError?
@@ -122,12 +131,15 @@ public final class AudioPlayerEngine {
     /// Crossfade length in seconds, 0 (off) to 12.
     public var crossfadeDuration: TimeInterval {
         get { storedCrossfade }
-        set { storedCrossfade = min(max(newValue, Self.crossfadeRange.lowerBound), Self.crossfadeRange.upperBound) }
+        set {
+            storedCrossfade = min(max(newValue, Self.crossfadeRange.lowerBound), Self.crossfadeRange.upperBound)
+            crossfade.onSettingsChanged()
+        }
     }
 
     /// Let ``transitionPlanner`` time each transition. Independent of ``crossfadeDuration``, which it
     /// only uses as the fallback length.
-    public var automixEnabled = false
+    public var automixEnabled = false { didSet { crossfade.onSettingsChanged() } }
 
     /// Skip silent intros, outros and gaps of a second or more.
     public var skipSilence: Bool {
@@ -139,9 +151,13 @@ public final class AudioPlayerEngine {
         }
     }
 
+    /// A ``replaceCurrent(with:dropIfStillOpening:)`` is still working on its copy. Once it isn't,
+    /// the copy either became the current item or was dropped.
+    public var isSwapping: Bool { swapTask != nil }
+
     /// No transitions while true: a Listen Together party (every member would start the next song
     /// at a different moment), or a version swap that owns the standby deck. Also true, whatever it
-    /// was set to, while ``replaceCurrent(with:)`` holds the standby deck.
+    /// was set to, while ``replaceCurrent(with:dropIfStillOpening:)`` holds the standby deck.
     public var transitionsSuspended: Bool {
         get { storedTransitionsSuspended || swapTask != nil }
         set { storedTransitionsSuspended = newValue }
@@ -543,9 +559,10 @@ public final class AudioPlayerEngine {
     }
 
     /// "Sleep after this track" must stop the queue player moving on by itself, so the next track
-    /// is never heard.
+    /// is never heard; so must a blend, which brings the next track in on the other deck (see
+    /// ``CrossfadeController/blendsNext``).
     func updateAdvancePolicy() {
-        let advances = sleepTimer?.afterTrack != true
+        let advances = sleepTimer?.afterTrack != true && !crossfade.blendsNext
         active.advancesAutomatically = advances
         standby.advancesAutomatically = advances
     }

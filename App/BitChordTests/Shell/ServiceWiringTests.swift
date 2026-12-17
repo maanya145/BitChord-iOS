@@ -3,6 +3,8 @@ import BitChordCore
 import InnerTube
 import Integrations
 import NetworkLibrary
+import PlaybackQueue
+import SwiftUI
 import XCTest
 @testable import BitChord
 
@@ -14,9 +16,9 @@ import XCTest
 /// An app container that never restores a queue, integrates with the system or reaches the network
 /// by itself: `innerTube` and `settings` are what a test answers for.
 @MainActor
-func makeAppModel(_ test: XCTestCase, settings: AppSettings? = nil, innerTube: InnerTubeClient? = nil) -> AppModel {
+func makeAppModel(_ test: XCTestCase, settings: AppSettings? = nil, innerTube: InnerTubeClient? = nil, restoresQueue: Bool = false, lastPlayed: LastPlayedStore = .standard()) -> AppModel {
     var launch = AppLaunchOptions()
-    launch.restoresQueue = false
+    launch.restoresQueue = restoresQueue
     launch.integratesWithSystem = false
     launch.isUITest = true
     let model = AppModel(
@@ -26,7 +28,8 @@ func makeAppModel(_ test: XCTestCase, settings: AppSettings? = nil, innerTube: I
         network: NetworkMonitor(),
         innerTube: innerTube ?? InnerTubeClient(session: makeAccountOfflineSession()),
         audioCache: nil,
-        launch: launch
+        launch: launch,
+        lastPlayed: lastPlayed
     )
     let engine = model.engine
     test.addTeardownBlock { @MainActor in engine.shutdown() }
@@ -133,5 +136,16 @@ final class NetworkSourceWiringTests: XCTestCase {
         let nasPool = app.smbPool(for: nas)
         _ = app.smbPool(for: office)
         XCTAssertTrue(app.smbPool(for: nas) === nasPool, "coming back to the first share must find its warm pool")
+    }
+}
+
+/// Control Center or a notification over the app makes it inactive, not backgrounded: it is still
+/// on screen, so the canvas keeps moving.
+@MainActor
+final class ForegroundStateTests: XCTestCase {
+    func testAnInactiveAppStillCountsAsOnScreen() {
+        let app = makeAppModel(self)
+        app.scenePhaseChanged(.inactive)
+        XCTAssertTrue(app.isInForeground)
     }
 }
