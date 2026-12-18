@@ -24,6 +24,7 @@ struct LandscapePlayer: View {
     /// drag and `onEnded` never runs.
     @GestureState private var dragging = false
     @GestureState private var swiping = false
+    @State private var sleeveDragAxis: Axis?
 
     /// The widest the two columns get between them; lyrics are read down, not across.
     static let maxWidth: CGFloat = 1100
@@ -115,7 +116,11 @@ struct LandscapePlayer: View {
             if !now { router.nowPlaying.abandonHold(settlingOpen: true) }
         }
         .onChange(of: swiping) { _, now in
-            if !now { withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) { model.swipeTranslation = 0 } }
+            if !now {
+                sleeveDragAxis = nil
+                withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) { model.swipeTranslation = 0 }
+                router.nowPlaying.abandonHold(settlingOpen: true)
+            }
         }
     }
 
@@ -136,23 +141,46 @@ struct LandscapePlayer: View {
                 DragGesture(minimumDistance: 12, coordinateSpace: .global)
                     .updating($swiping) { _, state, _ in state = true }
                     .onChanged { value in
-                        guard abs(value.translation.width) > abs(value.translation.height) else { return }
-                        model.swipeTranslation = value.translation.width
-                    }
-                    .onEnded { value in
-                        switch PlayerSkipSwipe.outcome(translation: model.swipeTranslation, controlsLocked: player.controlsLocked, rightToLeft: layoutDirection == .rightToLeft) {
-                        case .next:
-                            Haptics.shared.play(.skipNext)
-                            player.next()
-                        case .previous:
-                            Haptics.shared.play(.skipPrevious)
-                            player.previous()
-                        case .blocked:
-                            player.notice = QueueNotice(message: L10n.listenTogetherHostOnlyNotice, symbol: nil)
-                        case .none:
+                        if sleeveDragAxis == nil {
+                            sleeveDragAxis = abs(value.translation.width) > abs(value.translation.height) ? .horizontal : .vertical
+                        }
+                        switch sleeveDragAxis {
+                        case .horizontal:
+                            model.swipeTranslation = value.translation.width
+                        case .vertical:
+                            let dock = router.nowPlaying
+                            let reach = PlayerDockMotion.reach(value.translation.height, from: value.startLocation.y, toward: dock.travel, travel: dock.travel)
+                            dock.hold(offset: value.translation.height > 0 ? reach : 0)
+                        case nil:
                             break
                         }
-                        withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) { model.swipeTranslation = 0 }
+                    }
+                    .onEnded { value in
+                        defer { sleeveDragAxis = nil }
+                        switch sleeveDragAxis {
+                        case .horizontal:
+                            switch PlayerSkipSwipe.outcome(translation: model.swipeTranslation, controlsLocked: player.controlsLocked, rightToLeft: layoutDirection == .rightToLeft) {
+                            case .next:
+                                Haptics.shared.play(.skipNext)
+                                player.next()
+                            case .previous:
+                                Haptics.shared.play(.skipPrevious)
+                                player.previous()
+                            case .blocked:
+                                player.notice = QueueNotice(message: L10n.listenTogetherHostOnlyNotice, symbol: nil)
+                            case .none:
+                                break
+                            }
+                            withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) { model.swipeTranslation = 0 }
+                        case .vertical:
+                            if PlayerVerticalDrag.outcome(translation: value.translation.height, predictedEnd: value.predictedEndTranslation.height, queueTravel: 0) == .dismiss {
+                                router.nowPlaying.close(velocity: value.velocity.height)
+                            } else {
+                                router.nowPlaying.open(velocity: value.velocity.height)
+                            }
+                        case nil:
+                            break
+                        }
                     }
             )
             .accessibilityIdentifier("nowPlaying.landscapeArtwork")
