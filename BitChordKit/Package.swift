@@ -1,4 +1,5 @@
 // swift-tools-version: 5.10
+import Foundation
 import PackageDescription
 
 // Every non-UI piece of the BitChord iOS port lives here, one module per
@@ -27,10 +28,22 @@ import PackageDescription
 
 let core: Target.Dependency = "BitChordCore"
 
-// ONNX Runtime runs Automix's two models (Beat This! beats, open-unmix vocals).
-// A static xcframework with iOS, iOS Simulator and macOS slices, so the package
-// tests still run on the Mac host.
-let onnxRuntime: Target.Dependency = .product(name: "onnxruntime", package: "onnxruntime-swift-package-manager")
+// Use the checked-in ONNX Runtime package by default. An explicit override can point SwiftPM
+// at another checkout or at a git mirror pinned to 1.24.2. "disabled" keeps the native analyzer only.
+let onnxRuntimeLocation = ProcessInfo.processInfo.environment["BITCHORD_ONNXRUNTIME"]
+    .flatMap { $0.isEmpty ? nil : $0 } ?? "../Vendor/onnxruntime-swift-package-manager"
+
+let onnxRuntimePackages: [Package.Dependency] = {
+    guard onnxRuntimeLocation != "disabled" else { return [] }
+    if onnxRuntimeLocation.hasPrefix("/") || onnxRuntimeLocation.hasPrefix(".") || onnxRuntimeLocation.hasPrefix("~") {
+        return [.package(path: NSString(string: onnxRuntimeLocation).expandingTildeInPath)]
+    }
+    return [.package(url: onnxRuntimeLocation, exact: "1.24.2")]
+}()
+
+let onnxRuntime: [Target.Dependency] = onnxRuntimePackages.isEmpty
+    ? []
+    : [.product(name: "onnxruntime", package: "onnxruntime-swift-package-manager")]
 
 let modules: [(name: String, dependencies: [Target.Dependency])] = [
     ("BitChordCore", []),
@@ -41,7 +54,7 @@ let modules: [(name: String, dependencies: [Target.Dependency])] = [
     ("AudioCache", [core, "StreamResolution"]),
     ("PlaybackPolicy", [core]),
     ("Playback", [core, "PlaybackQueue", "AudioDSP", "AudioCache", "PlaybackPolicy"]),
-    ("Automix", [core, "AudioDSP", "AutomixAnalyzer", onnxRuntime]),
+    ("Automix", [core, "AudioDSP", "AutomixAnalyzer"] + onnxRuntime),
     ("Lyrics", [core]),
     ("Downloads", [core]),
     ("Sources", [core]),
@@ -85,8 +98,7 @@ let package = Package(
     // Automix runs ONNX Runtime; CrashReporting wraps Sentry (MIT).
     dependencies: [
         .package(url: "https://github.com/amosavian/AMSMB2.git", from: "4.0.0"),
-        .package(path: "../Vendor/onnxruntime-swift-package-manager"),
-    ],
+    ] + onnxRuntimePackages,
     targets: modules.map { module in
         .target(name: module.name, dependencies: module.dependencies, resources: moduleResources[module.name])
     } + [
