@@ -69,8 +69,8 @@ final class VersionAlignmentService {
     private var statusTask: Task<Void, Never>?
 
     /// Android's `ALIGNMENT_HEAD_TIMEOUT_MS` and `ALIGNMENT_MEASURE_TIMEOUT_MS`.
-    static let headTimeout: Duration = .seconds(20)
-    static let measureTimeout: Duration = .seconds(30)
+    static let headTimeout: TimeSpan = .seconds(20)
+    static let measureTimeout: TimeSpan = .seconds(30)
 
     init(
         aligner: VersionAudioAligner,

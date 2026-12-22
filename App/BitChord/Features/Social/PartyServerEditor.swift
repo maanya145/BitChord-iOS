@@ -1,6 +1,6 @@
 import BitChordCore
 import ListenTogether
-import Observation
+import Perception
 import SwiftUI
 
 // Ports ui/screens/PartyServerEditor.kt: the party server's address on the same card an addon is
@@ -9,9 +9,9 @@ import SwiftUI
 // never while a party is live on it), Cancel.
 
 @MainActor
-@Observable
+@Perceptible
 final class PartyServerEditorModel {
-    @ObservationIgnored private let service: ListenTogetherService
+    @PerceptionIgnored private let service: ListenTogetherService
 
     /// A draft of the stored address, seeded once when the card opens: re-seeding it from the store
     /// while it is being typed into would overwrite the typing.
@@ -105,25 +105,27 @@ struct PartyServerEditor: View {
     }
 
     var body: some View {
-        @Bindable var model = model
-        ZStack {
-            Color.black.opacity(shown ? 0.4 : 0)
-                .ignoresSafeArea()
-                .onTapGesture { if !model.busy { close(nil) } }
-                .accessibilityHidden(true)
-            if shown {
-                card(model: model)
-                    .transition(.scale(scale: 1.1).combined(with: .opacity))
+        WithPerceptionTracking {
+            @Perception.Bindable var model = model
+            ZStack {
+                Color.black.opacity(shown ? 0.4 : 0)
+                    .ignoresSafeArea()
+                    .onTapGesture { if !model.busy { close(nil) } }
+                    .accessibilityHidden(true)
+                if shown {
+                    card(model: model)
+                        .transition(.scale(scale: 1.1).combined(with: .opacity))
+                }
             }
-        }
-        .onAppear {
-            withAnimation(.spring(duration: 0.28)) { shown = true }
-            fieldFocused = true
+            .onAppear {
+                withAnimation(.compatSpring(duration: 0.28)) { shown = true }
+                fieldFocused = true
+            }
         }
     }
 
     private func card(model: PartyServerEditorModel) -> some View {
-        @Bindable var model = model
+        @Perception.Bindable var model = model
         return VStack(spacing: 0) {
             VStack(spacing: 4) {
                 Text(L10n.listenTogetherCustomServer)
@@ -208,7 +210,7 @@ struct PartyServerEditor: View {
         fieldFocused = false
         withAnimation(.easeOut(duration: 0.18)) { shown = false }
         Task {
-            try? await Task.sleep(for: .milliseconds(180))
+            try? await Task.sleep(span: .milliseconds(180))
             onDismiss(toast)
         }
     }

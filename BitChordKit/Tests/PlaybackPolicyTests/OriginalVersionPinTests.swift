@@ -1,5 +1,5 @@
 import XCTest
-import Observation
+import Perception
 import BitChordCore
 import BitChordTestSupport
 @testable import PlaybackPolicy
@@ -91,7 +91,7 @@ final class OriginalVersionPinTests: XCTestCase {
     func testPinningIsObservable() {
         let pins = OriginalVersion(defaults: nil)
         let changed = expectation(description: "pinned changed")
-        withObservationTracking {
+        withPerceptionTracking {
             _ = pins.pinned
         } onChange: {
             changed.fulfill()

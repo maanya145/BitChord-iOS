@@ -48,7 +48,7 @@ actor AudioCacheStore {
     /// How long a free-space reading is trusted.
     static let capacityTTL: TimeInterval = 10
     /// How long touched-span timestamps wait before being written back.
-    static let flushDelay: Duration = .seconds(2)
+    static let flushDelay: TimeSpan = .seconds(2)
     private static let maxOpenFiles = 24
     private static let recordVersion = 1
 
@@ -638,7 +638,7 @@ actor AudioCacheStore {
     private func addSubscriber(to fetch: Fetch, at position: Int64, wantEnd: Int64) -> Subscription {
         nextID += 1
         let id = nextID
-        let (stream, continuation) = AsyncThrowingStream<Data, Error>.makeStream()
+        let (stream, continuation) = AsyncThrowingStream<Data, Error>.compatMakeStream()
         fetch.subscribers[id] = Subscriber(position: position, wantEnd: wantEnd, continuation: continuation)
         return Subscription(fetchID: fetch.id, subscriberID: id, stream: stream)
     }
@@ -838,9 +838,9 @@ actor AudioCacheStore {
     func removeAll() async {
         await ensureLoaded()
         for key in Array(entries.keys) { removeKey(key) }
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))) ?? []
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.compatPath(percentEncoded: false))) ?? []
         for name in names {
-            try? FileManager.default.removeItem(at: directory.appending(path: name))
+            try? FileManager.default.removeItem(at: directory.appendingPath(name))
         }
     }
 
@@ -915,7 +915,7 @@ actor AudioCacheStore {
             save(entry)
         } else if flushTask == nil {
             flushTask = Task {
-                try? await Task.sleep(for: Self.flushDelay)
+                try? await Task.sleep(span: Self.flushDelay)
                 await self.flushDirty()
             }
         }
@@ -959,20 +959,20 @@ actor AudioCacheStore {
 
     private nonisolated static func loadEntries(in directory: URL) -> [LoadedEntry] {
         let manager = FileManager.default
-        let names = (try? manager.contentsOfDirectory(atPath: directory.path(percentEncoded: false))) ?? []
+        let names = (try? manager.contentsOfDirectory(atPath: directory.compatPath(percentEncoded: false))) ?? []
         var loaded: [LoadedEntry] = []
         var described: Set<String> = []
         for name in names where name.hasSuffix(".json") {
             let base = String(name.dropLast(5))
-            let recordURL = directory.appending(path: name)
-            let dataURL = directory.appending(path: base + ".audio")
+            let recordURL = directory.appendingPath(name)
+            let dataURL = directory.appendingPath(base + ".audio")
             guard let data = try? Data(contentsOf: recordURL),
                   let record = try? JSONDecoder().decode(EntryRecord.self, from: data),
                   record.version == recordVersion else {
                 try? manager.removeItem(at: recordURL)
                 continue
             }
-            let size = (try? manager.attributesOfItem(atPath: dataURL.path(percentEncoded: false))[.size] as? NSNumber)?.int64Value
+            let size = (try? manager.attributesOfItem(atPath: dataURL.compatPath(percentEncoded: false))[.size] as? NSNumber)?.int64Value
             guard let size else {
                 // The bytes are gone; the index means nothing.
                 try? manager.removeItem(at: recordURL)
@@ -997,7 +997,7 @@ actor AudioCacheStore {
             ))
         }
         for name in names where name.hasSuffix(".audio") && !described.contains(String(name.dropLast(6))) {
-            try? manager.removeItem(at: directory.appending(path: name))
+            try? manager.removeItem(at: directory.appendingPath(name))
         }
         return loaded
     }
@@ -1008,8 +1008,8 @@ actor AudioCacheStore {
         SHA256.hash(data: Data(key.rawValue.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
     }
 
-    private func dataURL(_ base: String) -> URL { directory.appending(path: base + ".audio") }
-    private func recordURL(_ base: String) -> URL { directory.appending(path: base + ".json") }
+    private func dataURL(_ base: String) -> URL { directory.appendingPath(base + ".audio") }
+    private func recordURL(_ base: String) -> URL { directory.appendingPath(base + ".json") }
 
     private func descriptor(for entry: Entry) -> Int32 {
         if entry.fd >= 0 {
@@ -1019,7 +1019,7 @@ actor AudioCacheStore {
             }
             return entry.fd
         }
-        let fd = open(dataURL(entry.base).path(percentEncoded: false), O_RDWR | O_CREAT | O_CLOEXEC, 0o644)
+        let fd = open(dataURL(entry.base).compatPath(percentEncoded: false), O_RDWR | O_CREAT | O_CLOEXEC, 0o644)
         guard fd >= 0 else { return -1 }
         entry.fd = fd
         openFiles.append(entry.key)

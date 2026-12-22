@@ -19,9 +19,9 @@ struct AlbumPlaylistScreen: View {
     let browseId: String
     let seed: BrowseItem?
 
-    @Environment(AppModel.self) private var model
-    @Environment(PlayerController.self) private var player
-    @Environment(AppSettings.self) private var settings
+    @EnvironmentModel(AppModel.self) private var model
+    @EnvironmentModel(PlayerController.self) private var player
+    @EnvironmentModel(AppSettings.self) private var settings
     @State private var opened = false
     @State private var searching = false
     @State private var query = ""
@@ -45,31 +45,33 @@ struct AlbumPlaylistScreen: View {
     private var type: BrowseType { BrowseType.of(browseId: browseId, fallback: seed?.type ?? .playlist) }
 
     var body: some View {
-        let page = page
-        ArtworkPaletteReader(artwork: page.thumbnailUrl) { palette in
-            GeometryReader { proxy in
-                content(page: page, palette: palette, size: proxy.size, topInset: proxy.safeAreaInsets.top,
-                        bottomInset: proxy.safeAreaInsets.bottom)
+        WithPerceptionTracking {
+            let page = page
+            ArtworkPaletteReader(artwork: page.thumbnailUrl) { palette in
+                GeometryReader { proxy in
+                    content(page: page, palette: palette, size: proxy.size, topInset: proxy.safeAreaInsets.top,
+                            bottomInset: proxy.safeAreaInsets.bottom)
+                }
+                // Named outside the scroll view: named on it, the space scrolls with the content and the
+                // header's reading never moves.
+                .coordinateSpace(name: "detail")
+                .background(ArtworkWash(palette: palette))
+                .environment(\.colorScheme, palette.background.luminance < 0.5 ? .dark : .light)
             }
-            // Named outside the scroll view: named on it, the space scrolls with the content and the
-            // header's reading never moves.
-            .coordinateSpace(name: "detail")
-            .background(ArtworkWash(palette: palette))
-            .environment(\.colorScheme, palette.background.luminance < 0.5 ? .dark : .light)
+            .modifier(DetailBar(state: bar, title: page.title))
+            .navigationBarTitleDisplayMode(.inline)
+            .task {
+                guard !opened else { return }
+                opened = true
+                await store.openPage(browseId, seed: seed, type: type)
+            }
+            .task(id: CanvasQuery(type: page.type, title: page.title, credit: credit(of: page), enabled: canvasAllowed,
+                                  spotifyFirst: settings.prioritizeSpotifyCanvas)) {
+                await loadCanvas(page: page)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("screen.detail")
         }
-        .modifier(DetailBar(state: bar, title: page.title))
-        .navigationBarTitleDisplayMode(.inline)
-        .task {
-            guard !opened else { return }
-            opened = true
-            await store.openPage(browseId, seed: seed, type: type)
-        }
-        .task(id: CanvasQuery(type: page.type, title: page.title, credit: credit(of: page), enabled: canvasAllowed,
-                              spotifyFirst: settings.prioritizeSpotifyCanvas)) {
-            await loadCanvas(page: page)
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("screen.detail")
     }
 
     // MARK: - Content
@@ -86,54 +88,58 @@ struct AlbumPlaylistScreen: View {
         let downloadedTint: Color? = LocalBrowseID.isLocal(browseId) ? nil : palette.accentColor
 
         ScrollViewReader { reader in
-            ScrollView {
-                // The header sits outside the lazy stack: it reports how far the page has scrolled,
-                // and a lazy stack drops it once it is out of sight — which put the bar's title
-                // back to hidden just as the header's own title had gone under it.
-                VStack(spacing: 0) {
-                header(page: page, palette: palette, artHeight: artHeight, songs: tracks.sorted, playtime: tracks.playtime)
-                    .id("header")
-                LazyVStack(spacing: 0) {
-                    if searching {
-                        DetailSearchField(query: $query, focused: $searchFocused, palette: palette, onClose: closeSearch)
-                            .id("search")
-                    }
-                    if page.type == .album, let description = page.description, !description.isEmpty {
-                        AboutSection(title: L10n.aboutAlbum, text: description, palette: palette)
-                            .padding(.bottom, 12)
-                    }
-                    trackRows(page: page, palette: palette, queue: tracks.rows, numbers: tracks.numbers, downloadedTint: downloadedTint)
-                    if !suggested.isEmpty {
-                        DetailSectionHeading(title: L10n.suggested, palette: palette)
-                        ForEach(Array(suggested.enumerated()), id: \.element.videoId) { index, song in
-                            SuggestedSongRow(song: song, palette: palette) {
-                                player.play(suggested, startAt: index, source: source(page))
-                            } onMore: {
-                                openSongMenu(song, page: page)
-                            } onAdd: {
-                                Task { await store.addSuggestedSong(browseId, song: song) }
+            WithPerceptionTracking {
+                ScrollView {
+                    // The header sits outside the lazy stack: it reports how far the page has scrolled,
+                    // and a lazy stack drops it once it is out of sight — which put the bar's title
+                    // back to hidden just as the header's own title had gone under it.
+                    VStack(spacing: 0) {
+                    header(page: page, palette: palette, artHeight: artHeight, songs: tracks.sorted, playtime: tracks.playtime)
+                        .id("header")
+                    LazyVStack(spacing: 0) {
+                        if searching {
+                            DetailSearchField(query: $query, focused: $searchFocused, palette: palette, onClose: closeSearch)
+                                .id("search")
+                        }
+                        if page.type == .album, let description = page.description, !description.isEmpty {
+                            AboutSection(title: L10n.aboutAlbum, text: description, palette: palette)
+                                .padding(.bottom, 12)
+                        }
+                        trackRows(page: page, palette: palette, queue: tracks.rows, numbers: tracks.numbers, downloadedTint: downloadedTint)
+                        if !suggested.isEmpty {
+                            DetailSectionHeading(title: L10n.suggested, palette: palette)
+                            ForEach(Array(suggested.enumerated()), id: \.element.videoId) { index, song in
+                                WithPerceptionTracking {
+                                    SuggestedSongRow(song: song, palette: palette) {
+                                        player.play(suggested, startAt: index, source: source(page))
+                                    } onMore: {
+                                        openSongMenu(song, page: page)
+                                    } onAdd: {
+                                        Task { await store.addSuggestedSong(browseId, song: song) }
+                                    }
+                                    .prefetchingCovers(after: index, in: suggested) { [$0.thumbnailUrl] }
+                                    if index < suggested.count - 1 { RowDivider(color: palette.dividerColor) }
+                                }
                             }
-                            .prefetchingCovers(after: index, in: suggested) { [$0.thumbnailUrl] }
-                            if index < suggested.count - 1 { RowDivider(color: palette.dividerColor) }
                         }
                     }
+                    }
+                    .padding(.bottom, detailBottomInset(bottomInset: bottomInset, isPlaying: player.currentSong != nil))
                 }
+                .ignoresSafeArea(edges: .top)
+                .compatScrollDismissesKeyboard(.interactively)
+                .compatOnChange(of: searching) { _, isSearching in
+                    // Opening the search carries the page up to it, so the field lands under the bar
+                    // with the tracks beneath it.
+                    guard isSearching else { return }
+                    searchFocused = true
+                    // The list runs up under the bar, so "top" would park the field beneath it: the
+                    // anchor is set just clear of the bar instead (Android scrolls to the item less the
+                    // top bar's padding).
+                    let viewport = size.height + topInset
+                    let anchor = UnitPoint(x: 0.5, y: viewport > 0 ? min(0.5, (topInset + 8) / viewport) : 0)
+                    withAnimation(.easeInOut(duration: 0.3)) { reader.scrollTo("search", anchor: anchor) }
                 }
-                .padding(.bottom, detailBottomInset(bottomInset: bottomInset, isPlaying: player.currentSong != nil))
-            }
-            .ignoresSafeArea(edges: .top)
-            .scrollDismissesKeyboard(.interactively)
-            .onChange(of: searching) { _, isSearching in
-                // Opening the search carries the page up to it, so the field lands under the bar
-                // with the tracks beneath it.
-                guard isSearching else { return }
-                searchFocused = true
-                // The list runs up under the bar, so "top" would park the field beneath it: the
-                // anchor is set just clear of the bar instead (Android scrolls to the item less the
-                // top bar's padding).
-                let viewport = size.height + topInset
-                let anchor = UnitPoint(x: 0.5, y: viewport > 0 ? min(0.5, (topInset + 8) / viewport) : 0)
-                withAnimation(.easeInOut(duration: 0.3)) { reader.scrollTo("search", anchor: anchor) }
             }
         }
     }
@@ -178,7 +184,7 @@ struct AlbumPlaylistScreen: View {
         // Where the header sits against the page: past the foot of the artwork, its title is under
         // the bar and the bar takes it (MainActivity's `detailScrolled`). Read as geometry rather
         // than through a preference, which a scroll view does not re-send as it scrolls.
-        .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .named("detail")).minY }) { minY in
+        .compatOnGeometryChange(for: CGFloat.self, of: { $0.frame(in: .named("detail")).minY }) { minY in
             guard artHeight > 0 else { return }
             let now = -minY > artHeight - 40
             if now != bar.scrolled { withAnimation(.easeInOut(duration: 0.2)) { bar.scrolled = now } }
@@ -251,25 +257,27 @@ struct AlbumPlaylistScreen: View {
                 MessageState(message: L10n.nothingMatches(query), textColor: palette.onBackgroundVariantColor)
             }
             ForEach(queue.indices, id: \.self) { position in
-                let song = queue[position]
-                CollectionsSongRow(
-                    song: numbered ? song : song.withFallbackArtwork(page.thumbnailUrl),
-                    // The track's place on the release, not in what a filter or sort left.
-                    trackNumber: numbered ? numbers[song.videoId] : nil,
-                    subtitleColor: palette.onBackgroundVariantColor,
-                    titleColor: palette.onBackgroundColor,
-                    downloadedTint: downloadedTint,
-                    activeTint: palette.accentColor
-                ) {
-                    player.play(queue, startAt: position, source: source(page))
-                } onMore: {
-                    openSongMenu(song, page: page)
+                WithPerceptionTracking {
+                    let song = queue[position]
+                    CollectionsSongRow(
+                        song: numbered ? song : song.withFallbackArtwork(page.thumbnailUrl),
+                        // The track's place on the release, not in what a filter or sort left.
+                        trackNumber: numbered ? numbers[song.videoId] : nil,
+                        subtitleColor: palette.onBackgroundVariantColor,
+                        titleColor: palette.onBackgroundColor,
+                        downloadedTint: downloadedTint,
+                        activeTint: palette.accentColor
+                    ) {
+                        player.play(queue, startAt: position, source: source(page))
+                    } onMore: {
+                        openSongMenu(song, page: page)
+                    }
+                    // An album's rows are numbered and draw no cover.
+                    .prefetchingCovers(after: position, in: numbered ? [] : queue) {
+                        [$0.withFallbackArtwork(page.thumbnailUrl).thumbnailUrl]
+                    }
+                    if position < queue.count - 1 { RowDivider(color: palette.dividerColor) }
                 }
-                // An album's rows are numbered and draw no cover.
-                .prefetchingCovers(after: position, in: numbered ? [] : queue) {
-                    [$0.withFallbackArtwork(page.thumbnailUrl).thumbnailUrl]
-                }
-                if position < queue.count - 1 { RowDivider(color: palette.dividerColor) }
             }
         }
     }
@@ -346,7 +354,7 @@ struct AlbumPlaylistScreen: View {
 
 /// Whether an album or playlist page has scrolled its header under the bar.
 @MainActor
-@Observable
+@Perceptible
 final class DetailBarState {
     var scrolled = false
 }
@@ -359,9 +367,11 @@ private struct DetailBar: ViewModifier {
     let title: String
 
     func body(content: Content) -> some View {
-        content
-            .navigationTitle(state.scrolled ? title : "")
-            .toolbarBackground(state.scrolled ? .visible : .hidden, for: .navigationBar)
+        WithPerceptionTracking {
+            content
+                .navigationTitle(state.scrolled ? title : "")
+                .compatNavigationBarBackground(visible: state.scrolled)
+        }
     }
 }
 
@@ -375,37 +385,39 @@ struct DetailSearchField: View {
     let onClose: () -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: AppSymbol.search)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(palette.onBackgroundVariantColor)
-            TextField(L10n.searchThisList, text: $query)
-                .font(CollectionsType.body)
-                .foregroundStyle(palette.onBackgroundColor)
-                .tint(palette.accentColor)
-                .focused(focused)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.search)
-                .accessibilityIdentifier("detail.searchField")
-            Button {
-                if query.isEmpty { onClose() } else { query = "" }
-            } label: {
-                Image(systemName: AppSymbol.close)
-                    .font(.system(size: 14, weight: .semibold))
+        WithPerceptionTracking {
+            HStack(spacing: 10) {
+                Image(systemName: AppSymbol.search)
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(palette.onBackgroundVariantColor)
-                    .frame(width: 30, height: 30)
-                    .contentShape(Circle())
+                TextField(L10n.searchThisList, text: $query)
+                    .font(CollectionsType.body)
+                    .foregroundStyle(palette.onBackgroundColor)
+                    .tint(palette.accentColor)
+                    .focused(focused)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.search)
+                    .accessibilityIdentifier("detail.searchField")
+                Button {
+                    if query.isEmpty { onClose() } else { query = "" }
+                } label: {
+                    Image(systemName: AppSymbol.close)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(palette.onBackgroundVariantColor)
+                        .frame(width: 30, height: 30)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(query.isEmpty ? L10n.closeSearch : L10n.clearSearch)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(query.isEmpty ? L10n.closeSearch : L10n.clearSearch)
+            .padding(.horizontal, 12)
+            .frame(height: 46)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5))
+            .padding(.horizontal, CollectionsMetrics.headerGutter)
+            .padding(.bottom, 10)
         }
-        .padding(.horizontal, 12)
-        .frame(height: 46)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5))
-        .padding(.horizontal, CollectionsMetrics.headerGutter)
-        .padding(.bottom, 10)
     }
 }
 

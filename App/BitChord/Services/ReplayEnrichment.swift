@@ -16,7 +16,7 @@ import Replay
 final class ReplayEnrichment {
     /// The gap between artist lookups (Android's `REQUEST_SPACING_MS`), so a backfill after an
     /// update doesn't hammer YouTube Music or Last.fm.
-    static let requestSpacing: Duration = .milliseconds(1_500)
+    static let requestSpacing: TimeSpan = .milliseconds(1_500)
     private static let youTubeIdLength = 11
 
     private let stats: ReplayListeningStats
@@ -26,8 +26,8 @@ final class ReplayEnrichment {
     private var asked: Set<String> = []
     /// When a failed lookup may be tried again; a sample arrives every few seconds, so without a
     /// gap an offline device would make a request per tick.
-    private var retryAt: [String: ContinuousClock.Instant] = [:]
-    private let retryGap: Duration
+    private var retryAt: [String: MonotonicClock.Instant] = [:]
+    private let retryGap: TimeSpan
     private var draining = false
 
     /// - `searchArtist`: the top hit of a YouTube Music artist search for the name.
@@ -35,8 +35,8 @@ final class ReplayEnrichment {
     init(
         stats: ReplayListeningStats,
         facts: ReplayArtistFacts,
-        spacing: Duration = ReplayEnrichment.requestSpacing,
-        retryGap: Duration = .seconds(60),
+        spacing: TimeSpan = ReplayEnrichment.requestSpacing,
+        retryGap: TimeSpan = .seconds(60),
         trackLinks: @escaping @Sendable (String) async throws -> Song,
         searchArtist: @escaping @Sendable (String) async -> ReplayArtistCard?,
         topTags: @escaping @Sendable (String) async -> [String]
@@ -46,11 +46,11 @@ final class ReplayEnrichment {
         self.trackLinks = trackLinks
         self.retryGap = retryGap
         facts.cardProvider = { name in
-            try? await Task.sleep(for: spacing)
+            try? await Task.sleep(span: spacing)
             return await searchArtist(name)
         }
         facts.tagProvider = { name in
-            try? await Task.sleep(for: spacing)
+            try? await Task.sleep(span: spacing)
             return await topTags(name)
         }
     }
@@ -73,7 +73,7 @@ final class ReplayEnrichment {
         // Only tracks YouTube can answer for: a file on the device and an add-on's track carry
         // ids this endpoint has never heard of, and asking would be a failed request per play.
         if song.localUri != nil || song.videoId.count != Self.youTubeIdLength { return song }
-        if let at = retryAt[song.videoId], ContinuousClock.now < at { return song }
+        if let at = retryAt[song.videoId], MonotonicClock.now < at { return song }
         if asked.insert(song.videoId).inserted {
             let videoId = song.videoId
             Task {

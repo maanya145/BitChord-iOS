@@ -32,7 +32,7 @@ public final class TemporaryDirectory: @unchecked Sendable {
 
     public init(prefix: String = "BitChordTests") throws {
         url = FileManager.default.temporaryDirectory
-            .appending(path: "\(prefix)-\(UUID().uuidString)", directoryHint: .isDirectory)
+            .appendingPath("\(prefix)-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     }
 
@@ -72,8 +72,8 @@ public struct FixtureLoader: Sendable {
     /// The fixture's URL. `name` includes the extension and may include subfolders.
     public func url(_ name: String) throws -> URL {
         if let root = bundle.resourceURL {
-            let candidate = root.appending(path: folder, directoryHint: .isDirectory).appending(path: name)
-            if FileManager.default.fileExists(atPath: candidate.path(percentEncoded: false)) { return candidate }
+            let candidate = root.appendingPath(folder, directoryHint: .isDirectory).appendingPath(name)
+            if FileManager.default.fileExists(atPath: candidate.compatPath(percentEncoded: false)) { return candidate }
         }
         if let found = bundle.url(forResource: name, withExtension: nil, subdirectory: folder) { return found }
         throw FixtureError.notFound(name)

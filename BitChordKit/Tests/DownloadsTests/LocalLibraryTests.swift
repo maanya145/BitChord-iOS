@@ -248,8 +248,8 @@ final class LocalMusicImportTests: XCTestCase {
 
     func testAPickedFileIsCopiedInWithItsOwnTagsAndCover() async throws {
         let dir = try makeTemporaryDirectory()
-        let picked = try taggedM4a(dir.appending(path: "picked.m4a"), seconds: 3, title: "Picked", artist: "Someone", album: "Theirs")
-        let library = DownloadLibrary(store: DownloadStore(root: dir.appending(path: "store")))
+        let picked = try taggedM4a(dir.appendingPath("picked.m4a"), seconds: 3, title: "Picked", artist: "Someone", album: "Theirs")
+        let library = DownloadLibrary(store: DownloadStore(root: dir.appendingPath("store")))
         let importer = LocalMusicImporter(library: library)
 
         let result = await importer.importItems(at: [picked])
@@ -275,8 +275,8 @@ final class LocalMusicImportTests: XCTestCase {
 
     func testTheSameFileImportedTwiceIsKeptOnce() async throws {
         let dir = try makeTemporaryDirectory()
-        let picked = try TestAudio.m4a(seconds: 1, at: dir.appending(path: "Same.m4a"))
-        let library = DownloadLibrary(store: DownloadStore(root: dir.appending(path: "store")))
+        let picked = try TestAudio.m4a(seconds: 1, at: dir.appendingPath("Same.m4a"))
+        let library = DownloadLibrary(store: DownloadStore(root: dir.appendingPath("store")))
         let importer = LocalMusicImporter(library: library)
         _ = await importer.importItems(at: [picked])
         let again = await importer.importItems(at: [picked])
@@ -291,30 +291,30 @@ final class LocalMusicImportTests: XCTestCase {
     /// a file picked on its own is the user's decision and comes in whatever its length.
     func testAFolderIsFilteredButASinglePickIsNot() async throws {
         let dir = try makeTemporaryDirectory()
-        let folder = dir.appending(path: "Picked Folder", directoryHint: .isDirectory)
-        let recordings = folder.appending(path: "Recordings", directoryHint: .isDirectory)
+        let folder = dir.appendingPath("Picked Folder", directoryHint: .isDirectory)
+        let recordings = folder.appendingPath("Recordings", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: recordings, withIntermediateDirectories: true)
-        _ = try TestAudio.m4a(seconds: 31, at: folder.appending(path: "Long Song.m4a"))
-        _ = try TestAudio.m4a(seconds: 2, at: folder.appending(path: "Ping.m4a"))
-        _ = try TestAudio.m4a(seconds: 31, at: recordings.appending(path: "Interview.m4a"))
-        try Data("not audio".utf8).write(to: folder.appending(path: "notes.txt"))
-        let library = DownloadLibrary(store: DownloadStore(root: dir.appending(path: "store")))
+        _ = try TestAudio.m4a(seconds: 31, at: folder.appendingPath("Long Song.m4a"))
+        _ = try TestAudio.m4a(seconds: 2, at: folder.appendingPath("Ping.m4a"))
+        _ = try TestAudio.m4a(seconds: 31, at: recordings.appendingPath("Interview.m4a"))
+        try Data("not audio".utf8).write(to: folder.appendingPath("notes.txt"))
+        let library = DownloadLibrary(store: DownloadStore(root: dir.appendingPath("store")))
         let importer = LocalMusicImporter(library: library)
 
         let fromFolder = await importer.importItems(at: [folder])
         XCTAssertEqual(fromFolder.imported.map(\.title), ["Long Song"])
 
-        let single = await importer.importItems(at: [folder.appending(path: "Ping.m4a")])
+        let single = await importer.importItems(at: [folder.appendingPath("Ping.m4a")])
         XCTAssertEqual(single.imported.map(\.title), ["Ping"])
     }
 
     func testAFileAVFoundationCannotPlayIsSkippedWithAReason() async throws {
         let dir = try makeTemporaryDirectory()
-        let fake = dir.appending(path: "broken.mp3")
+        let fake = dir.appendingPath("broken.mp3")
         try Data("definitely not an mp3".utf8).write(to: fake)
-        let text = dir.appending(path: "readme.txt")
+        let text = dir.appendingPath("readme.txt")
         try Data("hello".utf8).write(to: text)
-        let library = DownloadLibrary(store: DownloadStore(root: dir.appending(path: "store")))
+        let library = DownloadLibrary(store: DownloadStore(root: dir.appendingPath("store")))
         let result = await LocalMusicImporter(library: library).importItems(at: [fake, text])
         XCTAssertTrue(result.imported.isEmpty)
         XCTAssertEqual(result.skipped.map(\.reason), ["Can't be played on this device", "Can't be played on this device"])
@@ -324,13 +324,13 @@ final class LocalMusicImportTests: XCTestCase {
     /// Two different files with the same name (two albums' `01 Intro.m4a`) both come in.
     func testNameCollisionsGetANumberRatherThanReplacingAFile() async throws {
         let dir = try makeTemporaryDirectory()
-        let one = dir.appending(path: "a", directoryHint: .isDirectory)
-        let two = dir.appending(path: "b", directoryHint: .isDirectory)
+        let one = dir.appendingPath("a", directoryHint: .isDirectory)
+        let two = dir.appendingPath("b", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: one, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: two, withIntermediateDirectories: true)
-        let first = try TestAudio.m4a(seconds: 1, at: one.appending(path: "01 Intro.m4a"))
-        let second = try TestAudio.m4a(seconds: 2, at: two.appending(path: "01 Intro.m4a"))
-        let library = DownloadLibrary(store: DownloadStore(root: dir.appending(path: "store")))
+        let first = try TestAudio.m4a(seconds: 1, at: one.appendingPath("01 Intro.m4a"))
+        let second = try TestAudio.m4a(seconds: 2, at: two.appendingPath("01 Intro.m4a"))
+        let library = DownloadLibrary(store: DownloadStore(root: dir.appendingPath("store")))
         let result = await LocalMusicImporter(library: library).importItems(at: [first, second])
         XCTAssertEqual(result.imported.count, 2)
         XCTAssertEqual(Set(result.imported.compactMap { $0.localPath.map { ($0 as NSString).lastPathComponent } }),
@@ -340,8 +340,8 @@ final class LocalMusicImportTests: XCTestCase {
     /// Deleting an imported track removes the app's copy and frees its bytes.
     func testDeletingAnImportFreesItsCopy() async throws {
         let dir = try makeTemporaryDirectory()
-        let picked = try TestAudio.m4a(seconds: 1, at: dir.appending(path: "Gone.m4a"))
-        let library = DownloadLibrary(store: DownloadStore(root: dir.appending(path: "store")))
+        let picked = try TestAudio.m4a(seconds: 1, at: dir.appendingPath("Gone.m4a"))
+        let library = DownloadLibrary(store: DownloadStore(root: dir.appendingPath("store")))
         let result = await LocalMusicImporter(library: library).importItems(at: [picked])
         let track = try XCTUnwrap(result.imported.first)
         let size = DownloadStore.fileSize(URL(fileURLWithPath: try XCTUnwrap(track.localPath)))
@@ -374,7 +374,7 @@ final class FragmentedMP4DurationTests: XCTestCase {
 
     /// An ordinary MP4 declares its real length there; zeroing it would break the file.
     func testAnOrdinaryMp4IsLeftAlone() throws {
-        let file = try TestAudio.m4a(seconds: 1, at: try makeTemporaryDirectory().appending(path: "plain.m4a"))
+        let file = try TestAudio.m4a(seconds: 1, at: try makeTemporaryDirectory().appendingPath("plain.m4a"))
         let before = try Data(contentsOf: file)
         XCTAssertEqual(try FragmentedMP4Durations.patchFile(at: file), 0)
         XCTAssertEqual(try Data(contentsOf: file), before)
@@ -383,7 +383,7 @@ final class FragmentedMP4DurationTests: XCTestCase {
     /// On a whole file, the patch is what makes AVFoundation read the true length.
     func testAVFoundationReadsAPatchedFileAtItsTrueLength() async throws {
         let dir = try makeTemporaryDirectory()
-        let file = dir.appending(path: "shaped.m4a")
+        let file = dir.appendingPath("shaped.m4a")
         try await TestAudio.youtubeShaped(seconds: 3, in: dir).write(to: file)
         XCTAssertEqual(try FragmentedMP4Durations.patchFile(at: file), 3)
         let tags = await EmbeddedTags.read(from: file)

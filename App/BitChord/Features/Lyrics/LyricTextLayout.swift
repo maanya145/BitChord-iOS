@@ -215,6 +215,6 @@ final class LyricTextLayout {
 
     private static func isRightToLeft(_ text: String) -> Bool {
         guard let language = NLLanguageRecognizer.dominantLanguage(for: text) else { return false }
-        return Locale.Language(identifier: language.rawValue).characterDirection == .rightToLeft
+        return Locale.characterDirection(forLanguage: language.rawValue) == .rightToLeft
     }
 }

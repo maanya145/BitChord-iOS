@@ -1,5 +1,5 @@
 import Foundation
-import Observation
+import Perception
 import BitChordCore
 
 // Ports data/sources/SourceRegistry.kt. Android kept the list in EncryptedSharedPreferences; here it
@@ -16,19 +16,19 @@ import BitChordCore
 /// UI state (``configs``) is main-actor; the resolver reads the same state from any thread through
 /// the nonisolated accessors (``active()``, ``instance(_:)``…), which see a locked snapshot.
 @MainActor
-@Observable
+@Perceptible
 public final class SourceRegistry {
     /// Every configured source, enabled or not, in stored (priority) order.
     public private(set) var configs: [SourceConfig] = []
 
-    @ObservationIgnored nonisolated let environment: SourceEnvironment
-    @ObservationIgnored private let store: SourceConfigStore?
-    @ObservationIgnored private let factory: @Sendable (SourceConfig, SourceEnvironment) -> MusicSource
-    @ObservationIgnored nonisolated private let snapshot = LockedBox(Snapshot())
+    @PerceptionIgnored nonisolated let environment: SourceEnvironment
+    @PerceptionIgnored private let store: SourceConfigStore?
+    @PerceptionIgnored private let factory: @Sendable (SourceConfig, SourceEnvironment) -> MusicSource
+    @PerceptionIgnored nonisolated private let snapshot = LockedBox(Snapshot())
     /// False when the stored file exists but could not be read (a transient filesystem error, or
     /// file protection before the first unlock). Nothing is written then: the seeded list would
     /// replace every source the user configured, addon tokens included.
-    @ObservationIgnored private var storeIsReadable = true
+    @PerceptionIgnored private var storeIsReadable = true
 
     private struct Snapshot {
         var configs: [SourceConfig] = []

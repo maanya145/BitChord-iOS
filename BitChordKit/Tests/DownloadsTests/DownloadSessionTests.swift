@@ -131,7 +131,7 @@ final class DownloadCollectionTests: XCTestCase {
     /// As a downloaded track comes back off the Downloads page: with a file.
     private func onDisk(_ id: String, album: String? = nil) -> Song {
         var track = song(id, album: album)
-        track.localUri = library.store.tracksDirectory.appending(path: "\(id).m4a").absoluteString
+        track.localUri = library.store.tracksDirectory.appendingPath("\(id).m4a").absoluteString
         return track
     }
 

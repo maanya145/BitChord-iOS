@@ -32,9 +32,9 @@ enum MiniPlayerSwipe: Hashable {
 struct MiniPlayer: View {
     let tab: AppTab
 
-    @Environment(PlayerController.self) private var player
-    @Environment(AppRouter.self) private var router
-    @Environment(AppSettings.self) private var settings
+    @EnvironmentModel(PlayerController.self) private var player
+    @EnvironmentModel(AppRouter.self) private var router
+    @EnvironmentModel(AppSettings.self) private var settings
 
     @State private var dragOffset: CGFloat = 0
     /// How far a pull has raised the bar (a rubber band on the finger's travel).
@@ -46,8 +46,10 @@ struct MiniPlayer: View {
     @GestureState private var dragging = false
 
     var body: some View {
-        if let song = player.currentSong {
-            content(song)
+        WithPerceptionTracking {
+            if let song = player.currentSong {
+                content(song)
+            }
         }
     }
 
@@ -57,7 +59,7 @@ struct MiniPlayer: View {
             ArtworkImage(song: song, pixels: ArtworkSize.row)
                 .frame(width: 40, height: 40)
                 .opacity(router.nowPlaying.coversMiniArt ? 0 : 1)
-                .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { rect in
+                .compatOnGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { rect in
                     router.nowPlaying.reportMiniArt(MiniArt(rect: rect, corner: AppTheme.artCorner), on: tab)
                 }
             VStack(alignment: .leading, spacing: 1) {
@@ -117,7 +119,7 @@ struct MiniPlayer: View {
             router.nowPlaying.open()
         }
         .gesture(drag)
-        .onChange(of: dragging) { _, now in
+        .compatOnChange(of: dragging) { _, now in
             guard !now, let cancelled = axis else { return }
             cancelDrag(cancelled)
         }
@@ -176,7 +178,7 @@ struct MiniPlayer: View {
                 defer { axis = nil; slop = nil }
                 switch axis {
                 case .swipe:
-                    withAnimation(.spring(duration: 0.25)) { dragOffset = 0 }
+                    withAnimation(.compatSpring(duration: 0.25)) { dragOffset = 0 }
                     perform(MiniPlayerSwipe.action(
                         forTranslation: value.translation.width,
                         verticalTranslation: value.translation.height,
@@ -199,7 +201,7 @@ struct MiniPlayer: View {
             withAnimation(PlayerDockMotion.liftSpringBack) { lift = 0 }
             router.nowPlaying.abandonHold()
         case .swipe:
-            withAnimation(.spring(duration: 0.25)) { dragOffset = 0 }
+            withAnimation(.compatSpring(duration: 0.25)) { dragOffset = 0 }
         case .scroll:
             break
         }
@@ -249,21 +251,23 @@ struct MiniPlayer: View {
 /// The thin progress line along the bottom of the mini player. Its own view so the four-times-a-
 /// second position only redraws this, not the bar (PlayerConnection.kt's `PlaybackPosition`).
 private struct MiniPlayerProgress: View {
-    @Environment(PlayerController.self) private var player
+    @EnvironmentModel(PlayerController.self) private var player
 
     var body: some View {
-        let duration = player.duration
-        let position = player.position
-        let fraction = duration > 0 ? min(max(position / duration, 0), 1) : 0
-        GeometryReader { proxy in
-            Capsule()
-                .fill(Color.primary.opacity(0.55))
-                .frame(width: proxy.size.width * fraction, height: 2)
+        WithPerceptionTracking {
+            let duration = player.duration
+            let position = player.position
+            let fraction = duration > 0 ? min(max(position / duration, 0), 1) : 0
+            GeometryReader { proxy in
+                Capsule()
+                    .fill(Color.primary.opacity(0.55))
+                    .frame(width: proxy.size.width * fraction, height: 2)
+            }
+            .frame(height: 2)
+            .accessibilityElement()
+            .accessibilityIdentifier("miniPlayer.progress")
+            .accessibilityLabel(L10n.nowPlaying)
+            .accessibilityValue(String(format: "%.1f", position))
         }
-        .frame(height: 2)
-        .accessibilityElement()
-        .accessibilityIdentifier("miniPlayer.progress")
-        .accessibilityLabel(L10n.nowPlaying)
-        .accessibilityValue(String(format: "%.1f", position))
     }
 }

@@ -2,7 +2,7 @@ import AudioCache
 import AVFoundation
 import BitChordCore
 import Foundation
-import Observation
+import Perception
 import Playback
 import PlaybackPolicy
 import Sources
@@ -98,54 +98,54 @@ final class SourceUpgradeSearch: QualityUpgradeSearching, @unchecked Sendable {
 /// checked against the one playing (the listener's upgrade-length slack); after the swap the new
 /// copy is watched the same way and the old one put back if it disagrees.
 @MainActor
-@Observable
+@Perceptible
 final class QualityUpgradeController {
     /// The playing track's upgrade, or nil when none was ever in question.
     private(set) var status: QualityUpgradeStatus?
 
-    @ObservationIgnored let upgrade: QualityUpgrade
-    @ObservationIgnored weak var player: PlayerController?
-    @ObservationIgnored private let search: SourceUpgradeSearch?
-    @ObservationIgnored private let nerdStats: NerdStats
-    @ObservationIgnored private let settings: AppSettings
-    @ObservationIgnored private let isPinned: (String) -> Bool
+    @PerceptionIgnored let upgrade: QualityUpgrade
+    @PerceptionIgnored weak var player: PlayerController?
+    @PerceptionIgnored private let search: SourceUpgradeSearch?
+    @PerceptionIgnored private let nerdStats: NerdStats
+    @PerceptionIgnored private let settings: AppSettings
+    @PerceptionIgnored private let isPinned: (String) -> Bool
     /// Opens a stream silently and answers its length in seconds, or nil if it wouldn't open.
-    @ObservationIgnored private let prove: @MainActor (Song, ResolvedStream, String) async -> TimeInterval?
-    @ObservationIgnored private var job: Task<Void, Never>?
-    @ObservationIgnored private var jobVideoId: String?
+    @PerceptionIgnored private let prove: @MainActor (Song, ResolvedStream, String) async -> TimeInterval?
+    @PerceptionIgnored private var job: Task<Void, Never>?
+    @PerceptionIgnored private var jobVideoId: String?
     /// The copy the running look has in hand and hasn't swapped in yet, so a lowered ceiling can
     /// tell one it still allows from one it doesn't (``follow(_:)``).
-    @ObservationIgnored private var candidate: ResolvedStream?
+    @PerceptionIgnored private var candidate: ResolvedStream?
     /// The ceiling ``follow(_:)`` last saw.
-    @ObservationIgnored private var ceilingInForce: AudioQuality?
+    @PerceptionIgnored private var ceilingInForce: AudioQuality?
     /// Reads the ceiling again at every change of connection.
-    @ObservationIgnored private var connectionWatch: Task<Void, Never>?
+    @PerceptionIgnored private var connectionWatch: Task<Void, Never>?
     /// The least of the track left for a swap to go ahead; see ``roomToSwap(length:)``.
-    @ObservationIgnored private let minRemaining: TimeInterval
-    @ObservationIgnored private let proofClock: ProofClock
+    @PerceptionIgnored private let minRemaining: TimeInterval
+    @PerceptionIgnored private let proofClock: ProofClock
     /// The monotonic clock the manual throttle counts in.
-    @ObservationIgnored private let nowMs: () -> Int64
+    @PerceptionIgnored private let nowMs: () -> Int64
 
     /// How long a proof may take before the upgrade is let go (Android `UPGRADE_AUDITION_MS`),
     /// unless its copy is still arriving faster than it plays (see ``proof(of:stream:tag:against:)``).
-    static let proveTimeout: Duration = .seconds(20)
+    static let proveTimeout: TimeSpan = .seconds(20)
     /// How often a proof past ``proveTimeout`` looks at how much of its copy has arrived.
-    static let proveCheck: Duration = .seconds(1)
+    static let proveCheck: TimeSpan = .seconds(1)
     /// How long a proof past ``proveTimeout`` goes on with nothing new arriving: longer than a
     /// segment takes at the rate it plays, so only a fetch that has stopped (a dropped connection
     /// whose retry never lands) trips it.
-    static let proveStall: Duration = .seconds(10)
+    static let proveStall: TimeSpan = .seconds(10)
     /// The longest any proof runs, however its copy is arriving: past it the track has mostly
     /// played without the copy.
-    static let proveCeiling: Duration = .seconds(120)
+    static let proveCeiling: TimeSpan = .seconds(120)
 
     /// The proof's clock: ``proveTimeout``, ``proveCheck``, ``proveStall`` and ``proveCeiling``. A test
     /// runs the same rules on a shorter one rather than waiting out real minutes.
     struct ProofClock: Sendable {
-        var timeout: Duration
-        var check: Duration
-        var stall: Duration
-        var ceiling: Duration
+        var timeout: TimeSpan
+        var check: TimeSpan
+        var stall: TimeSpan
+        var ceiling: TimeSpan
     }
     static let standardProof = ProofClock(timeout: proveTimeout, check: proveCheck, stall: proveStall, ceiling: proveCeiling)
     /// How much of the track must be left for a swap to be worth its fetch (Android
@@ -156,19 +156,19 @@ final class QualityUpgradeController {
     static let swapHold: TimeInterval = 10
     /// How long a resolved row's second look waits for the decoder's length before it searches with
     /// the catalogue's: an ordinary start reports within it, a slow one doesn't hold the search.
-    static let decoderGrace: Duration = .seconds(2)
+    static let decoderGrace: TimeSpan = .seconds(2)
     /// The longest anything waits for the decoder's length: a cached row's adoption, and the proof.
-    static let decoderWait: Duration = .seconds(10)
+    static let decoderWait: TimeSpan = .seconds(10)
     /// How long the swapped-in copy has to report a length that agrees (Android `UPGRADE_PROVE_MS`).
-    static let watchTimeout: Duration = .seconds(10)
+    static let watchTimeout: TimeSpan = .seconds(10)
     /// How long the engine's crossover may take to land: its own 8 s deadline, the copy's open
     /// and the wait for it to sound.
-    static let swapTimeout: Duration = .seconds(15)
+    static let swapTimeout: TimeSpan = .seconds(15)
     /// The longest a swap waits on a crossfade in flight (Android `UPGRADE_CROSSFADE_WAIT_TIMEOUT_MS`):
     /// well past any transition the engine plans, so it only ever binds on something stuck.
-    static let crossfadeWait: Duration = .seconds(20)
+    static let crossfadeWait: TimeSpan = .seconds(20)
     /// How often the wait looks at whether the crossfade has ended (Android `UPGRADE_CROSSFADE_POLL_MS`).
-    static let crossfadePoll: Duration = .milliseconds(250)
+    static let crossfadePoll: TimeSpan = .milliseconds(250)
     /// How long a crossfade must have been over before a swap may cut into the track it handed to
     /// (Android `UPGRADE_AFTER_CROSSFADE_MS`): the mix lands, then the music doesn't stop for the swap.
     static let afterCrossfade: TimeInterval = 5
@@ -205,9 +205,9 @@ final class QualityUpgradeController {
     }
 
     /// Stands in for the engine's crossfade state, for a test that cannot run a real blend.
-    @ObservationIgnored private let crossfadeOverride: (@MainActor () -> CrossfadeReading)?
+    @PerceptionIgnored private let crossfadeOverride: (@MainActor () -> CrossfadeReading)?
 
-    @ObservationIgnored private var usesDefaultProof = false
+    @PerceptionIgnored private var usesDefaultProof = false
 
     // MARK: Player hooks
 
@@ -385,7 +385,7 @@ final class QualityUpgradeController {
 
     /// The two settings, through observation.
     private func observe(_ ceiling: PlaybackQualityCeiling) {
-        let quality = withObservationTracking { ceiling.effectiveQuality } onChange: { [weak self, weak ceiling] in
+        let quality = withPerceptionTracking { ceiling.effectiveQuality } onChange: { [weak self, weak ceiling] in
             // onChange fires before the new value lands; it is read once it has.
             Task { @MainActor in
                 guard let self, let ceiling else { return }
@@ -471,7 +471,7 @@ final class QualityUpgradeController {
             }
         }
         guard let player else { return }
-        let waited = ContinuousClock.now
+        let waited = MonotonicClock.now
         // A cached row is adopted from what the decoder reports, so it waits for it; a resolved row
         // searches after a short grace with the catalogue's length if the start is slow. A
         // row with no catalogue length waits as long as a cached one: with neither length the
@@ -508,7 +508,7 @@ final class QualityUpgradeController {
             finish(song, phase: .upgraded(from: nil, to: shelved.format))
             return
         }
-        let searched = ContinuousClock.now
+        let searched = MonotonicClock.now
         // A copy shelved on an earlier visit is proved again (mostly from disk) instead of searched for.
         var found = upgrade.shelved(song.videoId)
         if found == nil { found = await upgrade.lookAgain(song.videoId, playingDurationSec: playingSeconds.map { Int($0.rounded()) }) }
@@ -561,7 +561,7 @@ final class QualityUpgradeController {
         // hold the upgrade open for good.
         let sources = player.sources
         let engine = player.engine
-        let warming = ContinuousClock.now
+        let warming = MonotonicClock.now
         let warmed = await withDeadline(Self.proveTimeout) { @Sendable () async -> WarmedHead? in
             let layout = await sources.warmUpgradeHead(for: song, stream: found, tag: tag)
             QualityUpgradeController.log("upgrade warm: header " + (layout.map { "of \($0.headerRange.upperBound) bytes" } ?? "unread (fixed opening)")
@@ -588,7 +588,7 @@ final class QualityUpgradeController {
             finish(song, phase: .unavailable)
             return
         }
-        let proving = ContinuousClock.now
+        let proving = MonotonicClock.now
         Self.log("upgrade audition: proving \(found.format.summary)", song)
         let proved = await proof(of: song, stream: found, tag: tag, against: reference)
         upgrade.endAudition(song.videoId)
@@ -721,15 +721,15 @@ final class QualityUpgradeController {
     /// just ended is ``afterCrossfade`` behind (Android's two waits before the swap). Returns early
     /// if the job is cancelled.
     private func waitOutCrossfade(for song: Song) async {
-        let deadline = ContinuousClock.now + Self.crossfadeWait
-        while crossfadeReading().isRunning, ContinuousClock.now < deadline {
-            guard (try? await Task.sleep(for: Self.crossfadePoll)) != nil else { return }
+        let deadline = MonotonicClock.now + Self.crossfadeWait
+        while crossfadeReading().isRunning, MonotonicClock.now < deadline {
+            guard (try? await Task.sleep(span: Self.crossfadePoll)) != nil else { return }
         }
         // Read again after each hold: a blend that began and ended during it starts the grace over.
         while let since = crossfadeReading().sinceEnded, since < Self.afterCrossfade {
             let hold = Self.afterCrossfade - since
             Self.log("upgrade holding \(Int(hold * 1_000))ms: a transition just ended", song)
-            guard (try? await Task.sleep(for: .seconds(hold))) != nil else { return }
+            guard (try? await Task.sleep(span: .seconds(hold))) != nil else { return }
         }
     }
 
@@ -738,14 +738,14 @@ final class QualityUpgradeController {
     /// The stream resolves while the engine is still opening the item, when `engine.duration` is
     /// only the catalogue's figure (PlayableItem's placeholder); the decoder's own length lands when
     /// the item has opened, so the wait is for that (Android read `player.duration`).
-    private func playingDuration(of song: Song, within wait: Duration) async -> TimeInterval? {
-        let deadline = ContinuousClock.now + wait
-        while ContinuousClock.now < deadline, !Task.isCancelled, isStillPlaying(song) {
+    private func playingDuration(of song: Song, within wait: TimeSpan) async -> TimeInterval? {
+        let deadline = MonotonicClock.now + wait
+        while MonotonicClock.now < deadline, !Task.isCancelled, isStillPlaying(song) {
             if let player, player.engine.currentItem?.id == player.sources.engineItemID(for: song),
                !player.engine.isBuffering, player.engine.duration > 0 {
                 return player.engine.duration
             }
-            try? await Task.sleep(for: .milliseconds(100))
+            try? await Task.sleep(span: .milliseconds(100))
         }
         return nil
     }
@@ -882,7 +882,7 @@ final class QualityUpgradeController {
             return duration.seconds
         }
         defer { opening.cancel() }
-        let started = ContinuousClock.now
+        let started = MonotonicClock.now
         var lastArrival = started
         while true {
             if let answer = await withDeadline(clock.check, { () async -> TimeInterval?? in .some(await opening.value) }) {
@@ -897,7 +897,7 @@ final class QualityUpgradeController {
                 if now.bytes > (arrived?.bytes ?? now.bytes) { lastArrival = .now }
                 arrived = now
             }
-            let elapsed = ContinuousClock.now - started
+            let elapsed = MonotonicClock.now - started
             guard elapsed >= clock.timeout else { continue }
             guard let progress = arrived, let baseline = before, progress.length > 0, let reference else { return nil }
             let arrivedSeconds = Double(progress.bytes - baseline) / Double(progress.length) * reference
@@ -909,7 +909,7 @@ final class QualityUpgradeController {
                 TrackLog.w("PlaybackPolicy", "upgrade proof given up at its \(clock.ceiling) ceiling: \(summary)", about: song.videoId)
                 return nil
             }
-            if !complete, ContinuousClock.now - lastArrival >= clock.stall {
+            if !complete, MonotonicClock.now - lastArrival >= clock.stall {
                 TrackLog.w("PlaybackPolicy", "upgrade proof given up: nothing arrived for \(TrackLog.ms(since: lastArrival))ms, "
                            + "\(progress.bytes) of \(progress.length) bytes in (\(summary))", about: song.videoId)
                 return nil
@@ -940,20 +940,20 @@ final class QualityUpgradeController {
         guard let previousSeconds, previousSeconds > 0 else { return true }
         // The copy becomes current when the engine's crossover lands, seconds after the request
         // (``AudioPlayerEngine/replaceCurrent(with:)``): its ``watchTimeout`` starts then.
-        var deadline = ContinuousClock.now + Self.swapTimeout + Self.watchTimeout
+        var deadline = MonotonicClock.now + Self.swapTimeout + Self.watchTimeout
         var landed = false
-        while ContinuousClock.now < deadline {
+        while MonotonicClock.now < deadline {
             guard let player, isStillPlaying(song) else { return true }
             if player.engine.lastError?.itemID == player.engine.currentItem?.id, player.engine.lastError?.isPermanent == true { return false }
             let current = player.engine.currentItem?.id == player.sources.engineItemID(for: song)
             if current, !landed {
                 landed = true
-                deadline = ContinuousClock.now + Self.watchTimeout
+                deadline = MonotonicClock.now + Self.watchTimeout
             }
             if current, !player.engine.isBuffering, player.engine.duration > 0 {
                 return lengthsAgree(player.engine.duration, previousSeconds)
             }
-            guard (try? await Task.sleep(for: .milliseconds(100))) != nil else { return true }
+            guard (try? await Task.sleep(span: .milliseconds(100))) != nil else { return true }
         }
         return false
     }

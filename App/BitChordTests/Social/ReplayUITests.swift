@@ -70,9 +70,9 @@ final class ReplayStatsPageTests: XCTestCase {
     func testTheReplayPageRendersLoadedEmptyAndInRightToLeft() {
         let app = makeSocialApp()
         let full = ReplayPage(source: FixedReplaySource(summaries: [.thisYear: sample()]), period: .thisYear)
-        assertSocialRendered(hostSocial(NavigationStack { full }.socialEnvironment(app)))
+        assertSocialRendered(hostSocial(NBNavigationStack { full }.socialEnvironment(app)))
         let empty = ReplayPage(source: FixedReplaySource(summaries: [:]), period: .thisMonth)
-        assertSocialRendered(hostSocial(NavigationStack { empty }.socialEnvironment(app)
+        assertSocialRendered(hostSocial(NBNavigationStack { empty }.socialEnvironment(app)
             .environment(\.layoutDirection, .rightToLeft).environment(\.colorScheme, .light)))
     }
 }

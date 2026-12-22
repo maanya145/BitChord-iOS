@@ -1,6 +1,6 @@
 import BitChordCore
 import Foundation
-import Observation
+import Perception
 import PlaybackQueue
 import UIKit
 
@@ -9,7 +9,7 @@ import UIKit
 
 /// The app's navigation: one NavigationStack path per tab, one sheet, Now Playing.
 @MainActor
-@Observable
+@Perceptible
 final class AppRouter {
     var selectedTab: AppTab = .home
     /// Each tab's pushed pages. Kept per tab so switching tabs and back keeps your place.
@@ -38,7 +38,7 @@ final class AppRouter {
     }
 
     /// Opens a web page outside the app (a shared link's "Playing from").
-    @ObservationIgnored var openExternalURL: @MainActor (URL) -> Void = { UIApplication.shared.open($0) }
+    @PerceptionIgnored var openExternalURL: @MainActor (URL) -> Void = { UIApplication.shared.open($0) }
 
     init() {}
 

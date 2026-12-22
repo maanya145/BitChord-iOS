@@ -24,15 +24,15 @@ final class VersionUpdateWipeTests: XCTestCase {
     private func seededCaches() throws -> [URL] {
         let root = makeTemporaryDirectory(self)
         return try ["audio", "links", "artwork", "canvas", "remote"].map { name in
-            let directory = root.appending(path: name, directoryHint: .isDirectory)
+            let directory = root.appendingPath(name, directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try Data("seed".utf8).write(to: directory.appending(path: "entry"))
+            try Data("seed".utf8).write(to: directory.appendingPath("entry"))
             return directory
         }
     }
 
     private func contents(of directory: URL) -> [String]? {
-        try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))
+        try? FileManager.default.contentsOfDirectory(atPath: directory.compatPath(percentEncoded: false))
     }
 
     /// An update from 0.9.0, which never recorded its build: that launch clears every cache,
@@ -58,7 +58,7 @@ final class VersionUpdateWipeTests: XCTestCase {
     /// instead of keeping the stale bytes for good.
     func testAWipeThatFailsIsRetriedNextLaunch() throws {
         let caches = try seededCaches()
-        let stuck = caches[0].path(percentEncoded: false)
+        let stuck = caches[0].compatPath(percentEncoded: false)
         let recorded = settings(lastLaunched: 1)
         // An immutable directory refuses both the rename and the delete, even to its owner.
         try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: stuck)

@@ -41,7 +41,7 @@ extension View {
                                      @ViewBuilder content: @escaping (AccountAlert) -> Content) -> some View {
         fullScreenCover(item: alert) { which in
             content(which)
-                .presentationBackground(.clear)
+                .compatPresentationBackground(.clear)
         }
     }
 }
@@ -61,36 +61,38 @@ struct FrostedAlertCard<Content: View>: View {
     let onDismiss: () -> Void
     @ViewBuilder var content: () -> Content
 
-    @Environment(AppSettings.self) private var settings
+    @EnvironmentModel(AppSettings.self) private var settings
     @State private var shown = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        ZStack {
-            Color.black.opacity(shown ? 0.28 : 0)
-                .ignoresSafeArea()
-                .contentShape(Rectangle())
-                .onTapGesture { if dismissible { onDismiss() } }
-                .accessibilityHidden(true)
-            VStack(spacing: 0, content: content)
-                .frame(width: alertWidth)
-                .background {
-                    if settings.reduceDynamicBlur {
-                        Color(.secondarySystemBackground)
-                    } else {
-                        Rectangle().fill(.regularMaterial)
+        WithPerceptionTracking {
+            ZStack {
+                Color.black.opacity(shown ? 0.28 : 0)
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture { if dismissible { onDismiss() } }
+                    .accessibilityHidden(true)
+                VStack(spacing: 0, content: content)
+                    .frame(width: alertWidth)
+                    .background {
+                        if settings.reduceDynamicBlur {
+                            Color(.secondarySystemBackground)
+                        } else {
+                            Rectangle().fill(.regularMaterial)
+                        }
                     }
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .scaleEffect(shown || reduceMotion ? 1 : 1.12)
-                .opacity(shown ? 1 : 0)
-                .accessibilityElement(children: .contain)
-                .accessibilityAddTraits(.isModal)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .scaleEffect(shown || reduceMotion ? 1 : 1.12)
+                    .opacity(shown ? 1 : 0)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityAddTraits(.isModal)
+            }
+            .onAppear {
+                withAnimation(.easeOut(duration: 0.2)) { shown = true }
+            }
+            .accessibilityAction(.escape) { if dismissible { onDismiss() } }
         }
-        .onAppear {
-            withAnimation(.easeOut(duration: 0.2)) { shown = true }
-        }
-        .accessibilityAction(.escape) { if dismissible { onDismiss() } }
     }
 }
 
@@ -101,29 +103,33 @@ struct AlertHeader: View {
     var isError = false
 
     var body: some View {
-        VStack(spacing: 4) {
-            Text(title)
-                .font(.headline)
-                .foregroundStyle(.primary)
-                .accessibilityAddTraits(.isHeader)
-            if let message {
-                Text(message)
-                    .font(.footnote)
-                    .foregroundStyle(isError ? Color.red : Color.primary)
+        WithPerceptionTracking {
+            VStack(spacing: 4) {
+                Text(title)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                    .accessibilityAddTraits(.isHeader)
+                if let message {
+                    Text(message)
+                        .font(.footnote)
+                        .foregroundStyle(isError ? Color.red : Color.primary)
+                }
             }
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
         }
-        .multilineTextAlignment(.center)
-        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
 /// The hairline between the card's sections.
 struct AlertRule: View {
     var body: some View {
-        Rectangle()
-            .fill(Color(.separator))
-            .frame(height: 1 / UIScreen.main.scale)
-            .accessibilityHidden(true)
+        WithPerceptionTracking {
+            Rectangle()
+                .fill(Color(.separator))
+                .frame(height: 1 / UIScreen.main.scale)
+                .accessibilityHidden(true)
+        }
     }
 }
 
@@ -137,15 +143,17 @@ struct AlertAction: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Text(label)
-                .font(emphasised ? .body.weight(.semibold) : .body)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, minHeight: actionHeight)
-                .contentShape(Rectangle())
+        WithPerceptionTracking {
+            Button(action: action) {
+                Text(label)
+                    .font(emphasised ? .body.weight(.semibold) : .body)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, minHeight: actionHeight)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(AlertActionStyle(destructive: destructive))
+            .disabled(!enabled)
         }
-        .buttonStyle(AlertActionStyle(destructive: destructive))
-        .disabled(!enabled)
     }
 }
 
@@ -172,23 +180,25 @@ struct AlertTextField: View {
     var onSubmit: () -> Void = {}
 
     var body: some View {
-        Group {
-            if isSecure {
-                SecureField(placeholder, text: $text)
-            } else {
-                TextField(placeholder, text: $text)
+        WithPerceptionTracking {
+            Group {
+                if isSecure {
+                    SecureField(placeholder, text: $text)
+                } else {
+                    TextField(placeholder, text: $text)
+                }
             }
+            .textContentType(contentType)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .submitLabel(submitLabel)
+            .onSubmit(onSubmit)
+            .disabled(!enabled)
+            .font(.subheadline)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
-        .textContentType(contentType)
-        .textInputAutocapitalization(.never)
-        .autocorrectionDisabled()
-        .submitLabel(submitLabel)
-        .onSubmit(onSubmit)
-        .disabled(!enabled)
-        .font(.subheadline)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }
 
@@ -201,36 +211,38 @@ struct AlertChoiceRow: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 1) {
-                    // Explicit label colours: inside the action style `.primary` would resolve to
-                    // the accent the actions are tinted with (Android: onSurface, and 55 % of it).
-                    Text(label)
-                        .font(.subheadline)
-                        .foregroundStyle(Color(.label))
-                    if let detail {
-                        Text(detail)
-                            .font(.caption)
-                            .foregroundStyle(Color(.label).opacity(0.55))
-                            .fixedSize(horizontal: false, vertical: true)
+        WithPerceptionTracking {
+            Button(action: action) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        // Explicit label colours: inside the action style `.primary` would resolve to
+                        // the accent the actions are tinted with (Android: onSurface, and 55 % of it).
+                        Text(label)
+                            .font(.subheadline)
+                            .foregroundStyle(Color(.label))
+                        if let detail {
+                            Text(detail)
+                                .font(.caption)
+                                .foregroundStyle(Color(.label).opacity(0.55))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if checked {
+                        Image(systemName: "checkmark")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                            .accessibilityHidden(true)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if checked {
-                    Image(systemName: "checkmark")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.accentColor)
-                        .accessibilityHidden(true)
-                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 9)
+                .frame(minHeight: actionHeight)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 9)
-            .frame(minHeight: actionHeight)
-            .contentShape(Rectangle())
+            .buttonStyle(AlertActionStyle(destructive: false))
+            .accessibilityAddTraits(checked ? .isSelected : [])
         }
-        .buttonStyle(AlertActionStyle(destructive: false))
-        .accessibilityAddTraits(checked ? .isSelected : [])
     }
 }
 
@@ -239,9 +251,11 @@ struct AlertBody<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     var body: some View {
-        VStack(spacing: 0, content: content)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 19)
+        WithPerceptionTracking {
+            VStack(spacing: 0, content: content)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 19)
+        }
     }
 }
 
@@ -250,22 +264,24 @@ struct AlertBody<Content: View>: View {
 /// ListenBrainz token entry (Android `ListenBrainzTokenAlert`): Save stores the trimmed token.
 struct ListenBrainzTokenAlert: View {
     let onDismiss: () -> Void
-    @Environment(AppSettings.self) private var settings
+    @EnvironmentModel(AppSettings.self) private var settings
     @State private var token = ""
 
     var body: some View {
-        FrostedAlertCard(onDismiss: onDismiss) {
-            AlertBody {
-                AlertHeader(title: L10n.listenbrainzToken, message: L10n.listenbrainzTokenDescription)
-                    .padding(.bottom, 14)
-                AlertTextField(placeholder: L10n.apiToken, text: $token, onSubmit: save)
+        WithPerceptionTracking {
+            FrostedAlertCard(onDismiss: onDismiss) {
+                AlertBody {
+                    AlertHeader(title: L10n.listenbrainzToken, message: L10n.listenbrainzTokenDescription)
+                        .padding(.bottom, 14)
+                    AlertTextField(placeholder: L10n.apiToken, text: $token, onSubmit: save)
+                }
+                AlertRule()
+                AlertAction(label: L10n.save, emphasised: true, action: save)
+                AlertRule()
+                AlertAction(label: L10n.cancel, action: onDismiss)
             }
-            AlertRule()
-            AlertAction(label: L10n.save, emphasised: true, action: save)
-            AlertRule()
-            AlertAction(label: L10n.cancel, action: onDismiss)
+            .onAppear { token = settings.listenBrainzToken }
         }
-        .onAppear { token = settings.listenBrainzToken }
     }
 
     private func save() {
@@ -282,7 +298,7 @@ struct LastfmLoginAlert: View {
     /// Exchanges the credentials for a session; injectable so tests don't reach Last.fm.
     var signIn: (String, String) async throws -> LastFMSessionInfo
 
-    @Environment(AppSettings.self) private var settings
+    @EnvironmentModel(AppSettings.self) private var settings
     @State private var username = ""
     @State private var password = ""
     @State private var error: String?
@@ -292,23 +308,25 @@ struct LastfmLoginAlert: View {
     private enum Field { case username, password }
 
     var body: some View {
-        let canSubmit = !loading && !username.isBlankText && !password.isBlankText
-        FrostedAlertCard(dismissible: !loading, onDismiss: onDismiss) {
-            AlertBody {
-                AlertHeader(title: L10n.lastfmLogin, message: error ?? L10n.lastfmLoginDescription, isError: error != nil)
-                    .padding(.bottom, 14)
-                AlertTextField(placeholder: L10n.username, text: $username, enabled: !loading,
-                               contentType: .username, submitLabel: .next) { focus = .password }
-                    .focused($focus, equals: .username)
-                AlertTextField(placeholder: L10n.password, text: $password, isSecure: true, enabled: !loading,
-                               contentType: .password) { if canSubmit { submit() } }
-                    .focused($focus, equals: .password)
-                    .padding(.top, 8)
+        WithPerceptionTracking {
+            let canSubmit = !loading && !username.isBlankText && !password.isBlankText
+            FrostedAlertCard(dismissible: !loading, onDismiss: onDismiss) {
+                AlertBody {
+                    AlertHeader(title: L10n.lastfmLogin, message: error ?? L10n.lastfmLoginDescription, isError: error != nil)
+                        .padding(.bottom, 14)
+                    AlertTextField(placeholder: L10n.username, text: $username, enabled: !loading,
+                                   contentType: .username, submitLabel: .next) { focus = .password }
+                        .focused($focus, equals: .username)
+                    AlertTextField(placeholder: L10n.password, text: $password, isSecure: true, enabled: !loading,
+                                   contentType: .password) { if canSubmit { submit() } }
+                        .focused($focus, equals: .password)
+                        .padding(.top, 8)
+                }
+                AlertRule()
+                AlertAction(label: loading ? L10n.signingIn : L10n.signIn, emphasised: true, enabled: canSubmit, action: submit)
+                AlertRule()
+                AlertAction(label: L10n.cancel, enabled: !loading, action: onDismiss)
             }
-            AlertRule()
-            AlertAction(label: loading ? L10n.signingIn : L10n.signIn, emphasised: true, enabled: canSubmit, action: submit)
-            AlertRule()
-            AlertAction(label: L10n.cancel, enabled: !loading, action: onDismiss)
         }
     }
 
@@ -338,25 +356,27 @@ struct DiscordTokenAlert: View {
     let onDismiss: () -> Void
     var fetchUser: (String) async -> DiscordUserInfo?
 
-    @Environment(AppSettings.self) private var settings
+    @EnvironmentModel(AppSettings.self) private var settings
     @State private var token = ""
     @State private var error: String?
     @State private var checking = false
 
     var body: some View {
-        let canSave = !checking && !token.isBlankText
-        FrostedAlertCard(dismissible: !checking, onDismiss: onDismiss) {
-            AlertBody {
-                AlertHeader(title: L10n.discordToken, message: error ?? L10n.discordTokenDescription, isError: error != nil)
-                    .padding(.bottom, 14)
-                AlertTextField(placeholder: L10n.token, text: $token, isSecure: true, enabled: !checking) {
-                    if canSave { save() }
+        WithPerceptionTracking {
+            let canSave = !checking && !token.isBlankText
+            FrostedAlertCard(dismissible: !checking, onDismiss: onDismiss) {
+                AlertBody {
+                    AlertHeader(title: L10n.discordToken, message: error ?? L10n.discordTokenDescription, isError: error != nil)
+                        .padding(.bottom, 14)
+                    AlertTextField(placeholder: L10n.token, text: $token, isSecure: true, enabled: !checking) {
+                        if canSave { save() }
+                    }
                 }
+                AlertRule()
+                AlertAction(label: checking ? L10n.checking : L10n.save, emphasised: true, enabled: canSave, action: save)
+                AlertRule()
+                AlertAction(label: L10n.cancel, enabled: !checking, action: onDismiss)
             }
-            AlertRule()
-            AlertAction(label: checking ? L10n.checking : L10n.save, emphasised: true, enabled: canSave, action: save)
-            AlertRule()
-            AlertAction(label: L10n.cancel, enabled: !checking, action: onDismiss)
         }
     }
 
@@ -404,18 +424,20 @@ struct TextValueAlert: View {
     @State private var value = ""
 
     var body: some View {
-        FrostedAlertCard(onDismiss: onDismiss) {
-            AlertBody {
-                AlertHeader(title: title, message: message)
-                    .padding(.bottom, 14)
-                AlertTextField(placeholder: placeholder, text: $value) { save() }
+        WithPerceptionTracking {
+            FrostedAlertCard(onDismiss: onDismiss) {
+                AlertBody {
+                    AlertHeader(title: title, message: message)
+                        .padding(.bottom, 14)
+                    AlertTextField(placeholder: placeholder, text: $value) { save() }
+                }
+                AlertRule()
+                AlertAction(label: L10n.save, emphasised: true, action: save)
+                AlertRule()
+                AlertAction(label: L10n.cancel, action: onDismiss)
             }
-            AlertRule()
-            AlertAction(label: L10n.save, emphasised: true, action: save)
-            AlertRule()
-            AlertAction(label: L10n.cancel, action: onDismiss)
+            .onAppear { value = initial }
         }
-        .onAppear { value = initial }
     }
 
     private func save() {
@@ -436,20 +458,22 @@ struct ChoiceAlert<Option: Hashable>: View {
     let onDismiss: () -> Void
 
     var body: some View {
-        FrostedAlertCard(onDismiss: onDismiss) {
-            AlertBody {
-                AlertHeader(title: title, message: message)
-            }
-            ForEach(options, id: \.self) { option in
-                AlertRule()
-                AlertChoiceRow(label: label(option), detail: detail(option), checked: option == selected) {
-                    Haptics.shared.play(.tick)
-                    onSelect(option)
-                    onDismiss()
+        WithPerceptionTracking {
+            FrostedAlertCard(onDismiss: onDismiss) {
+                AlertBody {
+                    AlertHeader(title: title, message: message)
                 }
+                ForEach(options, id: \.self) { option in
+                    AlertRule()
+                    AlertChoiceRow(label: label(option), detail: detail(option), checked: option == selected) {
+                        Haptics.shared.play(.tick)
+                        onSelect(option)
+                        onDismiss()
+                    }
+                }
+                AlertRule()
+                AlertAction(label: L10n.cancel, action: onDismiss)
             }
-            AlertRule()
-            AlertAction(label: L10n.cancel, action: onDismiss)
         }
     }
 }

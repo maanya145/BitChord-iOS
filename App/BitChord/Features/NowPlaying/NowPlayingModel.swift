@@ -2,7 +2,7 @@ import BitChordCore
 import Canvas
 import Foundation
 import Lyrics
-import Observation
+import Perception
 import Playback
 import PlaybackPolicy
 import SwiftUI
@@ -42,7 +42,7 @@ enum NowPlayingSheet: Identifiable, Hashable {
 /// The open player's state, owned by ``NowPlayingScreen`` and shared by both its layouts, so
 /// rotating mid-song carries the open panel, the scrub and the sheets straight across.
 @MainActor
-@Observable
+@Perceptible
 final class NowPlayingModel {
     var panes: PlayerPaneState {
         didSet {
@@ -66,7 +66,7 @@ final class NowPlayingModel {
     var lyrics: LyricsSession { currentLyrics?.session ?? unattached }
     private var currentLyrics: CurrentTrackLyrics?
     /// Stands in until the app's is attached (previews, tests that host a part on its own).
-    @ObservationIgnored private let unattached = LyricsSession()
+    @PerceptionIgnored private let unattached = LyricsSession()
     var party = PlayerPartyBadge()
     var outputs: [AudioRouting.Device] = []
     /// Until when the menu glyph shows the undo arrow after a quality upgrade.
@@ -79,9 +79,9 @@ final class NowPlayingModel {
     /// never runs out under.
     var volumeDragging = false
 
-    @ObservationIgnored var persistPane: ((LastPlayerScreen) -> Void)?
-    @ObservationIgnored private var lastEntry: String?
-    @ObservationIgnored private var lastStream: ResolvedStream?
+    @PerceptionIgnored var persistPane: ((LastPlayerScreen) -> Void)?
+    @PerceptionIgnored private var lastEntry: String?
+    @PerceptionIgnored private var lastStream: ResolvedStream?
 
     init(restoring screen: LastPlayerScreen = .main, lyrics: CurrentTrackLyrics? = nil, palettes: ArtworkPaletteCache = .shared) {
         panes = PlayerPaneState(restoring: screen)
@@ -102,7 +102,7 @@ final class NowPlayingModel {
 
     /// How long the deck stands under the lyrics untouched before going (Android's
     /// `LYRICS_CONTROLS_IDLE_MS`).
-    nonisolated static let lyricsControlsIdle: Duration = .seconds(5)
+    nonisolated static let lyricsControlsIdle: TimeSpan = .seconds(5)
 
     /// What the lyrics panel hears from the portrait player: whether the deck is up, and how to put
     /// it away or bring it back. Each change runs on the deck's own 420 ms curve, so the lyrics
@@ -129,9 +129,9 @@ final class NowPlayingModel {
     /// letting go of the scrubber or the volume, starts the wait over. Never while either is held:
     /// they are used while nothing else on screen moves, and timing out under them would take the
     /// control away mid-gesture.
-    func hideLyricsControlsWhenIdle(after idle: Duration = lyricsControlsIdle) async {
+    func hideLyricsControlsWhenIdle(after idle: TimeSpan = lyricsControlsIdle) async {
         guard lyricsControlsCanIdle else { return }
-        try? await Task.sleep(for: idle)
+        try? await Task.sleep(span: idle)
         guard !Task.isCancelled, lyricsControlsCanIdle else { return }
         setLyricsControls(open: false)
     }
@@ -163,7 +163,7 @@ final class NowPlayingModel {
         let until = Date().addingTimeInterval(PlayerRevertCue.duration)
         revertCueUntil = until
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(PlayerRevertCue.duration))
+            try? await Task.sleep(span: .seconds(PlayerRevertCue.duration))
             if self?.revertCueUntil == until { self?.revertCueUntil = nil }
         }
     }

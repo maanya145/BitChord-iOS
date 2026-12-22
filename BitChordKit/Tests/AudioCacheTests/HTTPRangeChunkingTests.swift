@@ -234,7 +234,7 @@ final class HTTPRangeChunkingTests: XCTestCase {
         }
 
         XCTAssertEqual(received, 512 * 1_024)
-        try await Task.sleep(for: .milliseconds(100))
+        try await Task.sleep(span: .milliseconds(100))
         XCTAssertEqual(server.requests.count, 1, "no further range after the reader stopped")
     }
 }

@@ -50,7 +50,7 @@ final class SharedFetchTests: XCTestCase {
         _ = try? await reader.value
         await eventually { !(await cache.store.isFetching(key)) }
         let stoppedAt = source.delivered
-        try await Task.sleep(for: .milliseconds(100))
+        try await Task.sleep(span: .milliseconds(100))
 
         XCTAssertEqual(source.delivered, stoppedAt)
         XCTAssertLessThan(stoppedAt, 8_000_000)
@@ -123,7 +123,7 @@ private final class SlowSource: AudioRangeDataSource, @unchecked Sendable {
     private var _delivered = 0
     private var _reads: [Range<Int64>] = []
     private var _perRange: [Range<Int64>: Int64] = [:]
-    private var _delay: Duration = .milliseconds(5)
+    private var _delay: TimeSpan = .milliseconds(5)
 
     init(_ data: Data) { self.data = data }
 
@@ -150,7 +150,7 @@ private final class SlowSource: AudioRangeDataSource, @unchecked Sendable {
                 while position < min(range.upperBound, Int64(self.data.count)) {
                     if Task.isCancelled { break }
                     let delay = self.lock.withLock { self._delay }
-                    if delay > .zero { try? await Task.sleep(for: delay) }
+                    if delay > .zero { try? await Task.sleep(span: delay) }
                     let end = min(position + 16_384, range.upperBound, Int64(self.data.count))
                     let piece = self.data.subdata(in: Int(position)..<Int(end))
                     self.lock.withLock {

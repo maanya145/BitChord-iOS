@@ -212,7 +212,7 @@ public enum YouTubeWebLogin {
     /// path matched, secure cookies only over https, expired ones skipped. Nil when none apply.
     public static func cookieHeader(from cookies: [HTTPCookie], for url: URL = musicURL, now: Date = Date()) -> String? {
         guard let host = url.host()?.lowercased() else { return nil }
-        let path = url.path(percentEncoded: true).isEmpty ? "/" : url.path(percentEncoded: true)
+        let path = url.compatPath(percentEncoded: true).isEmpty ? "/" : url.compatPath(percentEncoded: true)
         let isSecure = url.scheme?.lowercased() == "https"
         let matching = cookies.filter { cookie in
             if let expires = cookie.expiresDate, expires <= now { return false }

@@ -1,5 +1,5 @@
 import BitChordCore
-import Observation
+import Perception
 import Photos
 import Replay
 import SwiftUI
@@ -31,15 +31,15 @@ enum ReplayPhotos {
 }
 
 @MainActor
-@Observable
+@Perceptible
 final class ReplayShareModel {
     private(set) var poster: UIImage?
     private(set) var failed = false
     private(set) var saved = false
     private(set) var saving = false
 
-    @ObservationIgnored private let draw: () async -> UIImage?
-    @ObservationIgnored private let saver: ReplayPhotoSaver
+    @PerceptionIgnored private let draw: () async -> UIImage?
+    @PerceptionIgnored private let saver: ReplayPhotoSaver
 
     init(draw: @escaping () async -> UIImage?, saver: @escaping ReplayPhotoSaver = ReplayPhotos.live) {
         self.draw = draw
@@ -80,52 +80,53 @@ struct ReplayShareSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(L10n.shareMyReplay)
-                .font(.title.weight(.heavy))
-                .accessibilityAddTraits(.isHeader)
-                .padding(.bottom, 4)
-            Text(page == nil ? L10n.replayShareSummaryDescription : L10n.replayShareCardDescription)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+        WithPerceptionTracking {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(L10n.shareMyReplay)
+                    .font(.title.weight(.heavy))
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.bottom, 4)
+                Text(page == nil ? L10n.replayShareSummaryDescription : L10n.replayShareCardDescription)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
 
-            preview
-                .padding(.top, 16)
+                preview
+                    .padding(.top, 16)
 
-            HStack(spacing: 12) {
-                ShareActionButton(title: model.saved ? L10n.saved : L10n.save,
-                                  symbol: model.saved ? "checkmark" : "square.and.arrow.down",
-                                  accent: false, enabled: model.canSave) {
-                    Task { await model.save() }
-                }
-                .accessibilityIdentifier("replayShare.save")
-                if let poster = model.poster {
-                    ShareLink(item: Image(uiImage: poster),
-                              preview: SharePreview(L10n.shareYourReplay, image: Image(uiImage: poster))) {
-                        ShareActionLabel(title: L10n.share, symbol: "square.and.arrow.up", accent: true, enabled: true)
+                HStack(spacing: 12) {
+                    ShareActionButton(title: model.saved ? L10n.saved : L10n.save,
+                                      symbol: model.saved ? "checkmark" : "square.and.arrow.down",
+                                      accent: false, enabled: model.canSave) {
+                        Task { await model.save() }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("replayShare.share")
-                } else {
-                    ShareActionButton(title: L10n.share, symbol: "square.and.arrow.up", accent: true, enabled: false) {}
+                    .accessibilityIdentifier("replayShare.save")
+                    if let poster = model.poster {
+                        CompatShareLink(item: poster) {
+                            ShareActionLabel(title: L10n.share, symbol: "square.and.arrow.up", accent: true, enabled: true)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("replayShare.share")
+                    } else {
+                        ShareActionButton(title: L10n.share, symbol: "square.and.arrow.up", accent: true, enabled: false) {}
+                    }
                 }
+                .padding(.top, 22)
             }
-            .padding(.top, 22)
+            .padding(.horizontal, 20)
+            .padding(.top, 28)
+            .padding(.bottom, 20)
+            .task { await model.render() }
+            // Android's sheet (skipPartiallyExpanded) wraps its column; a large detent left half the
+            // screen empty under the buttons.
+            .fittedSheet()
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 28)
-        .padding(.bottom, 20)
-        .task { await model.render() }
-        // Android's sheet (skipPartiallyExpanded) wraps its column; a large detent left half the
-        // screen empty under the buttons.
-        .fittedSheet()
     }
 
     /// Small enough that the two buttons are on screen with it.
     private var preview: some View {
         Color.clear
             .aspectRatio(9 / 16, contentMode: .fit)
-            .containerRelativeFrame(.horizontal) { length, _ in length * 0.42 }
+            .compatContainerRelativeWidth { length in length * 0.42 }
             .overlay { previewContent }
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .frame(maxWidth: .infinity)
@@ -161,11 +162,13 @@ struct ShareActionButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            ShareActionLabel(title: title, symbol: symbol, accent: accent, enabled: enabled)
+        WithPerceptionTracking {
+            Button(action: action) {
+                ShareActionLabel(title: title, symbol: symbol, accent: accent, enabled: enabled)
+            }
+            .buttonStyle(.plain)
+            .disabled(!enabled)
         }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
     }
 }
 
@@ -177,15 +180,17 @@ struct ShareActionLabel: View {
     let enabled: Bool
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: symbol).font(.system(size: 17, weight: .semibold))
-            Text(title).font(.headline).lineLimit(1)
+        WithPerceptionTracking {
+            HStack(spacing: 10) {
+                Image(systemName: symbol).font(.system(size: 17, weight: .semibold))
+                Text(title).font(.headline).lineLimit(1)
+            }
+            .foregroundStyle(accent ? Color.white : Color.primary)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 15)
+            .background((accent ? Color.accentColor : Color(.secondarySystemFill)).opacity(enabled ? 1 : 0.4),
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
-        .foregroundStyle(accent ? Color.white : Color.primary)
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 15)
-        .background((accent ? Color.accentColor : Color(.secondarySystemFill)).opacity(enabled ? 1 : 0.4),
-                    in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }

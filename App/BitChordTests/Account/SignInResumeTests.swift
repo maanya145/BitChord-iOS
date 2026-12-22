@@ -118,7 +118,7 @@ private final class NavigationRecorder: NSObject, WKNavigationDelegate {
 private func settle(timeout: TimeInterval = 10, until condition: () -> Bool) async {
     let deadline = Date().addingTimeInterval(timeout)
     while !condition(), Date() < deadline {
-        try? await Task.sleep(for: .milliseconds(50))
+        try? await Task.sleep(span: .milliseconds(50))
     }
 }
 

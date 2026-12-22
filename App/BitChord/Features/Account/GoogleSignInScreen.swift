@@ -15,8 +15,8 @@ import WebKit
 /// manager checks it answers as that profile before storing anything. A refusal leaves the page
 /// open with "Couldn't read this profile…" in place of the hint.
 struct GoogleSignInScreen: View {
-    @Environment(AppModel.self) private var model
-    @Environment(AppRouter.self) private var router
+    @EnvironmentModel(AppModel.self) private var model
+    @EnvironmentModel(AppRouter.self) private var router
     @Environment(\.dismiss) private var dismiss
     @State private var session: GoogleSignInModel
     private let startsLoading: Bool
@@ -30,19 +30,21 @@ struct GoogleSignInScreen: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            GoogleSignInWebView(controller: session.controller)
-                .ignoresSafeArea(edges: .bottom)
+        WithPerceptionTracking {
+            VStack(spacing: 0) {
+                header
+                GoogleSignInWebView(controller: session.controller)
+                    .ignoresSafeArea(edges: .bottom)
+            }
+            .background(Color(.systemBackground))
+            .task {
+                if startsLoading { await session.start() }
+            }
+            // Both ends of one pair: whatever takes the screen off and back on (a tab switch) must not
+            // leave the page stopped.
+            .onAppear { session.controller.resume() }
+            .onDisappear { session.controller.tearDown() }
         }
-        .background(Color(.systemBackground))
-        .task {
-            if startsLoading { await session.start() }
-        }
-        // Both ends of one pair: whatever takes the screen off and back on (a tab switch) must not
-        // leave the page stopped.
-        .onAppear { session.controller.resume() }
-        .onDisappear { session.controller.tearDown() }
     }
 
     /// Android's row: close, the title with the hint under it, and the confirm button on the end.
@@ -104,7 +106,7 @@ struct GoogleSignInScreen: View {
 /// The sign-in screen's state: the WebKit controller, whether YouTube Music has loaded (which
 /// reveals the confirm button), and a confirmation in flight or refused.
 @MainActor
-@Observable
+@Perceptible
 final class GoogleSignInModel {
     let controller: YouTubeLoginWebController
     private(set) var pageReady = false

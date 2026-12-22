@@ -15,10 +15,10 @@ struct LandscapePlayer: View {
     let model: NowPlayingModel
     let size: CGSize
 
-    @Environment(PlayerController.self) private var player
-    @Environment(AppRouter.self) private var router
-    @Environment(AppModel.self) private var app
-    @Environment(AppSettings.self) private var settings
+    @EnvironmentModel(PlayerController.self) private var player
+    @EnvironmentModel(AppRouter.self) private var router
+    @EnvironmentModel(AppModel.self) private var app
+    @EnvironmentModel(AppSettings.self) private var settings
     @Environment(\.layoutDirection) private var layoutDirection
     /// True while the player's drag is alive. SwiftUI resets it even when the system cancels the
     /// drag and `onEnded` never runs.
@@ -29,93 +29,95 @@ struct LandscapePlayer: View {
     static let maxWidth: CGFloat = 1100
 
     var body: some View {
-        let compact = size.height < NowPlayingLayout.landscapeCompactHeight
-        let gutter: CGFloat = compact ? 20 : NowPlayingLayout.gutter
-        ZStack(alignment: .top) {
-            PlayerArtworkBlurBackdrop(url: PlayerArtworkLoader.url(for: song), palettes: app.palettes)
+        WithPerceptionTracking {
+            let compact = size.height < NowPlayingLayout.landscapeCompactHeight
+            let gutter: CGFloat = compact ? 20 : NowPlayingLayout.gutter
+            ZStack(alignment: .top) {
+                PlayerArtworkBlurBackdrop(url: PlayerArtworkLoader.url(for: song), palettes: app.palettes)
+                    .dockFade()
+                HStack(spacing: 0) {
+                    VStack(spacing: 0) {
+                        GeometryReader { geo in
+                            let side = min(geo.size.width, geo.size.height)
+                            sleeve(side: side)
+                                .frame(width: geo.size.width, height: geo.size.height)
+                        }
+                        Spacer().frame(height: compact ? 10 : 22)
+                        PlayerActions(song: song, model: model)
+                    }
+                    .padding(.horizontal, gutter)
+                    .frame(maxWidth: .infinity)
+
+                    ZStack {
+                        switch model.panes.pane {
+                        case .main:
+                            mainPane(compact: compact)
+                                .padding(.horizontal, gutter)
+                                .transition(.opacity)
+                        case .lyrics:
+                            LyricsPanel()
+                                .padding(.horizontal, NowPlayingLayout.gutter)
+                                .transition(.opacity)
+                        case .queue:
+                            QueuePanel()
+                                .padding(.horizontal, NowPlayingLayout.gutter)
+                                .transition(.opacity)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+                    .animation(.easeInOut(duration: 0.22), value: model.panes.pane)
+                }
+                .frame(maxWidth: Self.maxWidth)
+                .padding(.top, 24)
+                .padding(.bottom, compact ? 8 : 20)
                 .dockFade()
-            HStack(spacing: 0) {
-                VStack(spacing: 0) {
-                    GeometryReader { geo in
-                        let side = min(geo.size.width, geo.size.height)
-                        sleeve(side: side)
-                            .frame(width: geo.size.width, height: geo.size.height)
-                    }
-                    Spacer().frame(height: compact ? 10 : 22)
-                    PlayerActions(song: song, model: model)
-                }
-                .padding(.horizontal, gutter)
-                .frame(maxWidth: .infinity)
 
-                ZStack {
-                    switch model.panes.pane {
-                    case .main:
-                        mainPane(compact: compact)
-                            .padding(.horizontal, gutter)
-                            .transition(.opacity)
-                    case .lyrics:
-                        LyricsPanel()
-                            .padding(.horizontal, NowPlayingLayout.gutter)
-                            .transition(.opacity)
-                    case .queue:
-                        QueuePanel()
-                            .padding(.horizontal, NowPlayingLayout.gutter)
-                            .transition(.opacity)
-                    }
+                Button {
+                    router.nowPlaying.close()
+                } label: {
+                    Capsule()
+                        .fill(Color.white.opacity(0.7))
+                        .frame(width: 38, height: 5)
+                        .frame(width: 88, height: 20)
+                        .contentShape(Rectangle())
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
-                .animation(.easeInOut(duration: 0.22), value: model.panes.pane)
+                .buttonStyle(.plain)
+                .padding(.top, 2)
+                .accessibilityLabel(L10n.close)
+                .accessibilityIdentifier("nowPlaying.close")
+                .dockFade()
+
+                DockEdgeShade()
+                    .ignoresSafeArea()
             }
-            .frame(maxWidth: Self.maxWidth)
-            .padding(.top, 24)
-            .padding(.bottom, compact ? 8 : 20)
-            .dockFade()
-
-            Button {
-                router.nowPlaying.close()
-            } label: {
-                Capsule()
-                    .fill(Color.white.opacity(0.7))
-                    .frame(width: 38, height: 5)
-                    .frame(width: 88, height: 20)
-                    .contentShape(Rectangle())
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlayPreferenceValue(ArtworkSlotKey.self) { slots in
+                artworkOverlay(slots)
             }
-            .buttonStyle(.plain)
-            .padding(.top, 2)
-            .accessibilityLabel(L10n.close)
-            .accessibilityIdentifier("nowPlaying.close")
-            .dockFade()
-
-            DockEdgeShade()
-                .ignoresSafeArea()
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlayPreferenceValue(ArtworkSlotKey.self) { slots in
-            artworkOverlay(slots)
-        }
-        .gesture(
-            DragGesture(minimumDistance: 20, coordinateSpace: .global)
-                .updating($dragging) { _, state, _ in state = true }
-                .onChanged { value in
-                    let down = value.translation.height > 0 && abs(value.translation.width) < value.translation.height
-                    let dock = router.nowPlaying
-                    let reach = PlayerDockMotion.reach(value.translation.height, from: value.startLocation.y, toward: dock.travel, travel: dock.travel)
-                    dock.hold(offset: down ? reach : 0)
-                }
-                .onEnded { value in
-                    if value.translation.height > 120, abs(value.translation.width) < value.translation.height {
-                        router.nowPlaying.close(velocity: value.velocity.height)
-                    } else {
-                        router.nowPlaying.open(velocity: value.velocity.height)
+            .gesture(
+                DragGesture(minimumDistance: 20, coordinateSpace: .global)
+                    .updating($dragging) { _, state, _ in state = true }
+                    .onChanged { value in
+                        let down = value.translation.height > 0 && abs(value.translation.width) < value.translation.height
+                        let dock = router.nowPlaying
+                        let reach = PlayerDockMotion.reach(value.translation.height, from: value.startLocation.y, toward: dock.travel, travel: dock.travel)
+                        dock.hold(offset: down ? reach : 0)
                     }
-                }
-        )
-        .onChange(of: dragging) { _, now in
-            if !now { router.nowPlaying.abandonHold(settlingOpen: true) }
-        }
-        .onChange(of: swiping) { _, now in
-            if !now { withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) { model.swipeTranslation = 0 } }
+                    .onEnded { value in
+                        if value.translation.height > 120, abs(value.translation.width) < value.translation.height {
+                            router.nowPlaying.close(velocity: value.velocity.height)
+                        } else {
+                            router.nowPlaying.open(velocity: value.velocity.height)
+                        }
+                    }
+            )
+            .compatOnChange(of: dragging) { _, now in
+                if !now { router.nowPlaying.abandonHold(settlingOpen: true) }
+            }
+            .compatOnChange(of: swiping) { _, now in
+                if !now { withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) { model.swipeTranslation = 0 } }
+            }
         }
     }
 
@@ -162,35 +164,37 @@ struct LandscapePlayer: View {
     /// scrubbing and playing are its three settled poses.
     private func artworkOverlay(_ slots: [ArtworkSlot]) -> some View {
         GeometryReader { proxy in
-            if let slot = slots.last(where: { $0.surface == .landscape }) {
-                let rect = proxy[slot.bounds]
-                let image = model.artwork.image ?? PlayerArtworkLoader.standIn(for: song)
-                let pose = ArtworkPose(
-                    scale: PlayerArtworkPose.landscapeScale(isPlaying: player.playWhenReady, scrubbing: model.scrub.scrubbing),
-                    offset: CGSize(width: PlayerSkipSwipe.artworkOffset(translation: model.swipeTranslation), height: 0)
-                )
-                ZStack {
-                    PlayerSleeve(
-                        image: image,
-                        canvas: model.canvas.canvas,
-                        isPlaying: player.isPlaying,
-                        pausedForTransition: router.nowPlaying.isMoving,
-                        onCanvasRendered: { model.canvas.rendered = $0 }
+            WithPerceptionTracking {
+                if let slot = slots.last(where: { $0.surface == .landscape }) {
+                    let rect = proxy[slot.bounds]
+                    let image = model.artwork.image ?? PlayerArtworkLoader.standIn(for: song)
+                    let pose = ArtworkPose(
+                        scale: PlayerArtworkPose.landscapeScale(isPlaying: player.playWhenReady, scrubbing: model.scrub.scrubbing),
+                        offset: CGSize(width: PlayerSkipSwipe.artworkOffset(translation: model.swipeTranslation), height: 0)
                     )
-                    .docked(open: rect, shape: ArtworkShape(corner: 10, castsShadow: image != nil), pose: pose)
-                    .animation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.5), value: player.playWhenReady)
-                    .animation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.5), value: model.scrub.scrubbing)
-                    if settings.showNerdStats && !model.panes.panelOpen {
-                        PlayerNerdStatsOverlay(
-                            statsLine: PlayerNerdStatsText.line(PlayerQuality.snapshot(player: player)),
-                            automixLine: PlayerNerdStatsText.automixLine(smartFadeEnabled: settings.smartFadeEnabled, inParty: model.party.inParty, song: song),
-                            lockArt: app.currentCanvas.diagnostic
+                    ZStack {
+                        PlayerSleeve(
+                            image: image,
+                            canvas: model.canvas.canvas,
+                            isPlaying: player.isPlaying,
+                            pausedForTransition: router.nowPlaying.isMoving,
+                            onCanvasRendered: { model.canvas.rendered = $0 }
                         )
-                        .frame(width: rect.width, height: rect.height, alignment: .bottom)
-                        .scaleEffect(pose.scale)
-                        .offset(pose.offset)
-                        .position(x: rect.midX, y: rect.midY)
-                        .dockStats()
+                        .docked(open: rect, shape: ArtworkShape(corner: 10, castsShadow: image != nil), pose: pose)
+                        .animation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.5), value: player.playWhenReady)
+                        .animation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.5), value: model.scrub.scrubbing)
+                        if settings.showNerdStats && !model.panes.panelOpen {
+                            PlayerNerdStatsOverlay(
+                                statsLine: PlayerNerdStatsText.line(PlayerQuality.snapshot(player: player)),
+                                automixLine: PlayerNerdStatsText.automixLine(smartFadeEnabled: settings.smartFadeEnabled, inParty: model.party.inParty, song: song),
+                                lockArt: app.currentCanvas.diagnostic
+                            )
+                            .frame(width: rect.width, height: rect.height, alignment: .bottom)
+                            .scaleEffect(pose.scale)
+                            .offset(pose.offset)
+                            .position(x: rect.midX, y: rect.midY)
+                            .dockStats()
+                        }
                     }
                 }
             }

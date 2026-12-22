@@ -127,7 +127,7 @@ final class PartyPersonalQueueStashTests: XCTestCase {
     }
 
     func testACorruptStashLoadsAsNothing() throws {
-        try Data("{not json".utf8).write(to: directory.appending(path: PartyPersonalQueueStash.fileName))
+        try Data("{not json".utf8).write(to: directory.appendingPath(PartyPersonalQueueStash.fileName))
         XCTAssertTrue(stash.hasStash())
         XCTAssertNil(stash.load())
     }

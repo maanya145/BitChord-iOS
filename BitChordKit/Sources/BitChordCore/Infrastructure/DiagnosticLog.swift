@@ -26,7 +26,7 @@ public final class DiagnosticLog: @unchecked Sendable {
 
     /// `Library/Application Support/Logs`.
     public static var standardDirectory: URL {
-        URL.applicationSupportDirectory.appending(path: "Logs", directoryHint: .isDirectory)
+        URL.compatApplicationSupportDirectory.appendingPath("Logs", directoryHint: .isDirectory)
     }
 
     /// Enough for a stack trace or a response's opening; the same cap ``TrackLog`` applies.
@@ -34,8 +34,8 @@ public final class DiagnosticLog: @unchecked Sendable {
     public let maxFileBytes: Int
     public let directory: URL
 
-    public var fileURL: URL { directory.appending(path: Self.fileName) }
-    public var rotatedFileURL: URL { directory.appending(path: Self.rotatedFileName) }
+    public var fileURL: URL { directory.appendingPath(Self.fileName) }
+    public var rotatedFileURL: URL { directory.appendingPath(Self.rotatedFileName) }
     /// The files that exist, newest first: what "Share diagnostic log" hands over.
     public var existingFileURLs: [URL] {
         [fileURL, rotatedFileURL].filter { FileManager.default.fileExists(atPath: $0.path) }

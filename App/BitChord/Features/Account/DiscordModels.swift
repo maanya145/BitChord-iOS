@@ -163,7 +163,7 @@ enum DiscordLogin {
     /// Twelve reads at half-second intervals cover a slow client boot without spinning forever on
     /// an account that never signed in.
     static let maxTokenAttempts = 12
-    static let tokenRetry: Duration = .milliseconds(500)
+    static let tokenRetry: TimeSpan = .milliseconds(500)
 
     static func isSignedIn(_ url: URL?) -> Bool {
         guard let text = url?.absoluteString else { return false }

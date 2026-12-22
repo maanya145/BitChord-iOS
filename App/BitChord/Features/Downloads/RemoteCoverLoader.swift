@@ -25,7 +25,7 @@ actor RemoteCoverLoader {
     /// `Library/Caches/remote_covers`: the covers fetched from servers, and the embedded ones under
     /// `embedded/`.
     static let sharedDirectory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        .appending(path: "remote_covers", directoryHint: .isDirectory)
+        .appendingPath("remote_covers", directoryHint: .isDirectory)
     static let shared = RemoteCoverLoader(directory: sharedDirectory)
 
     private let directory: URL
@@ -49,7 +49,7 @@ actor RemoteCoverLoader {
     init(directory: URL, session: URLSession = BitChordHTTP.session) {
         self.directory = directory
         self.session = session
-        embedded = RemoteArtworkStore(cacheDirectory: directory.appending(path: "embedded", directoryHint: .isDirectory))
+        embedded = RemoteArtworkStore(cacheDirectory: directory.appendingPath("embedded", directoryHint: .isDirectory))
     }
 
     /// A URL ``ArtworkImage`` can draw for `song`, or nil when it has no cover anywhere.
@@ -99,7 +99,7 @@ actor RemoteCoverLoader {
     /// credentials that must never reach the file system).
     private func cached(_ source: String, load: @Sendable () async throws -> Data) async -> Fetched {
         let name = SHA256.hash(data: Data(source.utf8)).map { String(format: "%02x", $0) }.joined()
-        let file = directory.appending(path: name)
+        let file = directory.appendingPath(name)
         if FileManager.default.fileExists(atPath: file.path) { return Fetched(url: file) }
         guard let data = try? await load(), !data.isEmpty else { return Fetched() }
         // Only a picture: a captive portal answers with its sign-in page, which, once written here,

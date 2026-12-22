@@ -211,7 +211,7 @@ public enum InnerTubeLocale {
     /// Settings through `Locale.preferredLanguages`.
     public static func currentLanguage() -> String {
         let identifier = Locale.preferredLanguages.first ?? Locale.current.identifier
-        let code = Locale(identifier: identifier).language.languageCode?.identifier ?? ""
+        let code = Locale(identifier: identifier).languageCode ?? ""
         return normalize(code.isEmpty ? "en" : code)
     }
 

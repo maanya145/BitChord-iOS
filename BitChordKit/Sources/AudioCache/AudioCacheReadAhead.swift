@@ -32,12 +32,12 @@ actor AudioCacheReadAhead {
     static let queueLookahead = 3
     /// URL warm-ups are a few small round trips, so they start almost at once; the next track's
     /// bytes wait out ``AudioStreamCache/Configuration/prefetchDelay``.
-    static let warmUpDelay: Duration = .milliseconds(500)
+    static let warmUpDelay: TimeSpan = .milliseconds(500)
     /// How long a finished warm-up stands. The URL it minted sits in the resolver's own cache for
     /// about as long (an add-on's stream is held five minutes), so asking again inside this time
     /// would run a whole race to learn nothing — and a pause, which clears the plan, then a play
     /// would do exactly that for every queued track.
-    static let warmUpFreshness: Duration = .seconds(5 * 60)
+    static let warmUpFreshness: TimeSpan = .seconds(5 * 60)
     /// How much of the next track to fetch first: about 50 seconds at 160 kbps, long enough that
     /// playback starts instantly and keeps going while the rest streams.
     static let preloadBytes: Int64 = 1_024 * 1_024
@@ -47,9 +47,9 @@ actor AudioCacheReadAhead {
     static let maxAttempts = 4
 
     private let store: AudioCacheStore
-    private let prefetchDelay: Duration
-    private let retryDelay: Duration
-    private let stagger: Duration
+    private let prefetchDelay: TimeSpan
+    private let retryDelay: TimeSpan
+    private let stagger: TimeSpan
 
     private struct PlanStep: Equatable {
         let key: AudioCacheKey
@@ -62,7 +62,7 @@ actor AudioCacheReadAhead {
     /// wasn't there before (a substitution pinned since) is a plan the old one never fetched for.
     private var pendingPlan: [PlanStep] = []
     private var job: Task<Void, Never>?
-    private var warmedAt: [AudioCacheKey: ContinuousClock.Instant] = [:]
+    private var warmedAt: [AudioCacheKey: MonotonicClock.Instant] = [:]
 
     init(store: AudioCacheStore, configuration: AudioStreamCache.Configuration) {
         self.store = store
@@ -91,14 +91,14 @@ actor AudioCacheReadAhead {
                 if let source = next.source {
                     group.addTask {
                         await TrackLog.about(next.key.trackID) {
-                            guard (try? await Task.sleep(for: delay)) != nil else { return }
+                            guard (try? await Task.sleep(span: delay)) != nil else { return }
                             await self.fetch(next.key, range: 0..<Self.preloadBytes, source: source)
                             await self.fetchWhole(next.key, source: source)
                         }
                     }
                 }
                 group.addTask {
-                    guard (try? await Task.sleep(for: min(delay, Self.warmUpDelay))) != nil else { return }
+                    guard (try? await Task.sleep(span: min(delay, Self.warmUpDelay))) != nil else { return }
                     for item in warm {
                         guard !Task.isCancelled else { return }
                         if let warmUp = item.warmUp, !(await self.isWarm(item.key)) {
@@ -110,7 +110,7 @@ actor AudioCacheReadAhead {
                                 TrackLog.d(AudioCacheStore.category, "queue warm-up skipped \(item.key): \(error)", about: item.key.trackID)
                             }
                         }
-                        guard (try? await Task.sleep(for: stagger)) != nil else { return }
+                        guard (try? await Task.sleep(span: stagger)) != nil else { return }
                     }
                 }
             }
@@ -147,7 +147,7 @@ actor AudioCacheReadAhead {
                 return
             }
             if await cacheWholeOnce(key, source: source, onlyWhileTarget: true) { return }
-            guard (try? await Task.sleep(for: retryDelay)) != nil else { return }
+            guard (try? await Task.sleep(span: retryDelay)) != nil else { return }
         }
         TrackLog.d(AudioCacheStore.category, "stopped short of caching \(key) in full", about: key.trackID)
     }
@@ -176,7 +176,7 @@ actor AudioCacheReadAhead {
     /// range rather than lingering on (see ``AudioCacheStore/fill(_:range:source:info:exact:)``).
     func fetch(_ key: AudioCacheKey, range: Range<Int64>, source: any AudioRangeDataSource, exact: Bool = false) async {
         guard !range.isEmpty else { return }
-        let started = ContinuousClock.now
+        let started = MonotonicClock.now
         // Read-ahead is the app's largest consumer of bandwidth and, unlogged, its most invisible.
         TrackLog.d(AudioCacheStore.category, "read-ahead fetching \(key) [\(range.lowerBound), \(range.upperBound))", about: key.trackID)
         do {
@@ -186,7 +186,7 @@ actor AudioCacheReadAhead {
             let clamped = range.lowerBound..<min(range.upperBound, info.contentLength)
             guard !clamped.isEmpty else { return }
             try await store.fill(key, range: clamped, source: source, info: info, exact: exact)
-            let elapsed = ContinuousClock.now - started
+            let elapsed = MonotonicClock.now - started
             TrackLog.d(AudioCacheStore.category, "read-ahead fetched \(key) [\(clamped.lowerBound), \(clamped.upperBound)) in \(elapsed.components.seconds * 1_000 + elapsed.components.attoseconds / 1_000_000_000_000_000)ms", about: key.trackID)
         } catch {
             TrackLog.d(AudioCacheStore.category, "read-ahead stopped for \(key): \(error)", about: key.trackID)

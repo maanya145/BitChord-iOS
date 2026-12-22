@@ -94,7 +94,7 @@ public enum PartyServerConfig {
 
         // Escapes stay escaped, so the normalized address parses back to itself (decoded, a
         // `%20` became a space the next parse rejects).
-        let segments = url.path(percentEncoded: true).split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        let segments = url.compatPath(percentEncoded: true).split(separator: "/", omittingEmptySubsequences: true).map(String.init)
         // Checked decoded and split again, so an escaped slash can't hide one (`..%2Fbar`).
         let decodedSegments = segments.flatMap { ($0.removingPercentEncoding ?? $0).split(separator: "/") }
         for segment in decodedSegments where segment == "." || segment == ".." {

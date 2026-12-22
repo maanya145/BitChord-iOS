@@ -18,9 +18,9 @@ public struct JSONFileStore: Sendable {
     /// A store in `Application Support/BitChord/<subdirectory>`, the app's default for data.
     /// Pass `excludedFromBackup: true` for re-fetchable caches.
     public static func applicationSupport(_ subdirectory: String, excludedFromBackup: Bool = false) -> JSONFileStore {
-        var url = URL.applicationSupportDirectory
-            .appending(path: "BitChord", directoryHint: .isDirectory)
-            .appending(path: subdirectory, directoryHint: .isDirectory)
+        var url = URL.compatApplicationSupportDirectory
+            .appendingPath("BitChord", directoryHint: .isDirectory)
+            .appendingPath(subdirectory, directoryHint: .isDirectory)
         if excludedFromBackup {
             try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
             var values = URLResourceValues()
@@ -33,11 +33,11 @@ public struct JSONFileStore: Sendable {
     /// The file a value named `name` is stored in. `name` may include an extension; `.json` is not
     /// added for you.
     public func url(for name: String) -> URL {
-        directory.appending(path: name, directoryHint: .notDirectory)
+        directory.appendingPath(name, directoryHint: .notDirectory)
     }
 
     public func exists(_ name: String) -> Bool {
-        FileManager.default.fileExists(atPath: url(for: name).path(percentEncoded: false))
+        FileManager.default.fileExists(atPath: url(for: name).compatPath(percentEncoded: false))
     }
 
     /// The decoded value, or nil when no file exists. Throws when the file exists but can't be read
@@ -71,8 +71,8 @@ public struct JSONFileStore: Sendable {
 
     /// Names of the files currently stored, sorted.
     public func fileNames() throws -> [String] {
-        guard FileManager.default.fileExists(atPath: directory.path(percentEncoded: false)) else { return [] }
-        return try FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))
+        guard FileManager.default.fileExists(atPath: directory.compatPath(percentEncoded: false)) else { return [] }
+        return try FileManager.default.contentsOfDirectory(atPath: directory.compatPath(percentEncoded: false))
             .filter { !$0.hasPrefix(".") }
             .sorted()
     }

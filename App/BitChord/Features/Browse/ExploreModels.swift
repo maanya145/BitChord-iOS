@@ -4,7 +4,7 @@ import Foundation
 /// Explore's categories (ports `loadExplore` / `fetchExplore` / `loadMoodGenreArtwork` from
 /// ui/MainViewModel.kt).
 @MainActor
-@Observable
+@Perceptible
 final class ExploreModel {
     private(set) var state: LoadState<[MoodGenreSection]> = .loading
     private(set) var hasLoaded = false
@@ -83,7 +83,7 @@ final class ExploreModel {
 
 /// One category's playlists (ports `openMoodGenre` from ui/MainViewModel.kt).
 @MainActor
-@Observable
+@Perceptible
 final class MoodGenreModel {
     private(set) var state: LoadState<[HomeShelf]> = .loading
     private(set) var hasLoaded = false

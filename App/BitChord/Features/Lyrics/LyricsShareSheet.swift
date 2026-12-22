@@ -1,5 +1,5 @@
 import BitChordCore
-import Observation
+import Perception
 import SwiftUI
 import UIKit
 
@@ -15,7 +15,7 @@ import UIKit
 /// The sheet's state: the picture, whether it is drawn as a story, and the two actions
 /// (Android's `image` / `failed` / `saved` and the drawing effect).
 @MainActor
-@Observable
+@Perceptible
 final class LyricsShareModel {
     private(set) var card: UIImage?
     private(set) var story = false
@@ -23,8 +23,8 @@ final class LyricsShareModel {
     private(set) var saved = false
     private(set) var saving = false
 
-    @ObservationIgnored private let draw: (Bool) async -> UIImage?
-    @ObservationIgnored private let saver: ReplayPhotoSaver
+    @PerceptionIgnored private let draw: (Bool) async -> UIImage?
+    @PerceptionIgnored private let saver: ReplayPhotoSaver
 
     init(story: Bool = false, draw: @escaping (Bool) async -> UIImage?, saver: @escaping ReplayPhotoSaver = ReplayPhotos.live) {
         self.story = story
@@ -84,70 +84,71 @@ struct LyricsShareSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(L10n.lyricsShareTitle)
-                .font(.title.weight(.heavy))
-                .accessibilityAddTraits(.isHeader)
-                .padding(.bottom, 4)
-            Text(L10n.lyricsShareDescription)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-
-            preview
-                .padding(.top, 16)
-
-            // Android's story toggle is the same `ShareAction` as Save and Share, full width: the
-            // three things you can do to the picture read as one set, and it is only live once
-            // there is a picture to reshape.
-            ShareActionButton(title: model.storyLabel,
-                              symbol: model.story ? "rectangle" : "rectangle.portrait",
-                              accent: false, enabled: model.canToggleStory) {
-                Haptics.shared.play(.tap)
-                Task { await model.toggleStory() }
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.top, 14)
-            .accessibilityIdentifier("lyricsShare.story")
-
-            if model.failed {
-                Text(L10n.couldntDrawPicture)
+        WithPerceptionTracking {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(L10n.lyricsShareTitle)
+                    .font(.title.weight(.heavy))
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.bottom, 4)
+                Text(L10n.lyricsShareDescription)
                     .font(.subheadline)
-                    .foregroundStyle(.red)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 12)
-            } else {
-                Color.clear.frame(height: 12)
-            }
+                    .foregroundStyle(.secondary)
 
-            HStack(spacing: 12) {
-                ShareActionButton(title: model.saveLabel,
-                                  symbol: model.saved ? "checkmark" : "square.and.arrow.down",
-                                  accent: false, enabled: model.canSave) {
+                preview
+                    .padding(.top, 16)
+
+                // Android's story toggle is the same `ShareAction` as Save and Share, full width: the
+                // three things you can do to the picture read as one set, and it is only live once
+                // there is a picture to reshape.
+                ShareActionButton(title: model.storyLabel,
+                                  symbol: model.story ? "rectangle" : "rectangle.portrait",
+                                  accent: false, enabled: model.canToggleStory) {
                     Haptics.shared.play(.tap)
-                    Task { await model.save() }
+                    Task { await model.toggleStory() }
                 }
-                .accessibilityIdentifier("lyricsShare.save")
-                if let card = model.card {
-                    ShareLink(item: Image(uiImage: card),
-                              preview: SharePreview(L10n.shareYourLyrics, image: Image(uiImage: card))) {
-                        ShareActionLabel(title: L10n.share, symbol: "square.and.arrow.up", accent: true, enabled: true)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("lyricsShare.share")
+                .frame(maxWidth: .infinity)
+                .padding(.top, 14)
+                .accessibilityIdentifier("lyricsShare.story")
+
+                if model.failed {
+                    Text(L10n.couldntDrawPicture)
+                        .font(.subheadline)
+                        .foregroundStyle(.red)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 12)
                 } else {
-                    ShareActionButton(title: L10n.share, symbol: "square.and.arrow.up", accent: true, enabled: false) {}
+                    Color.clear.frame(height: 12)
                 }
+
+                HStack(spacing: 12) {
+                    ShareActionButton(title: model.saveLabel,
+                                      symbol: model.saved ? "checkmark" : "square.and.arrow.down",
+                                      accent: false, enabled: model.canSave) {
+                        Haptics.shared.play(.tap)
+                        Task { await model.save() }
+                    }
+                    .accessibilityIdentifier("lyricsShare.save")
+                    if let card = model.card {
+                        CompatShareLink(item: card) {
+                            ShareActionLabel(title: L10n.share, symbol: "square.and.arrow.up", accent: true, enabled: true)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("lyricsShare.share")
+                    } else {
+                        ShareActionButton(title: L10n.share, symbol: "square.and.arrow.up", accent: true, enabled: false) {}
+                    }
+                }
+                .padding(.top, 22)
             }
-            .padding(.top, 22)
+            .padding(.horizontal, 20)
+            .padding(.top, 28)
+            .padding(.bottom, 20)
+            .task { await model.render() }
+            // Android's sheet wraps its column; a large detent left half the screen empty under the
+            // buttons.
+            .fittedSheet()
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 28)
-        .padding(.bottom, 20)
-        .task { await model.render() }
-        // Android's sheet wraps its column; a large detent left half the screen empty under the
-        // buttons.
-        .fittedSheet()
     }
 
     /// The card is only as tall as its lines, so the frame follows it: a strip comes out wide, a
@@ -158,7 +159,7 @@ struct LyricsShareSheet: View {
         let share = min(max(0.72 * ratio, 0.36), 0.92)
         return Color.clear
             .aspectRatio(ratio, contentMode: .fit)
-            .containerRelativeFrame(.horizontal) { length, _ in length * share }
+            .compatContainerRelativeWidth { length in length * share }
             .overlay { previewContent }
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .frame(maxWidth: .infinity)

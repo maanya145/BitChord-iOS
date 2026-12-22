@@ -178,7 +178,7 @@ final class CanvasRepositoryTests: XCTestCase {
         }
         let withoutAlbum = Song(videoId: "vid123", title: "Blinding Lights", artist: "The Weeknd")
         let blind = Task { await repository.canvasFor(withoutAlbum) }
-        try await Task.sleep(for: .milliseconds(100))
+        try await Task.sleep(span: .milliseconds(100))
 
         let aware = await repository.canvasFor(blindingLights)
         XCTAssertNotNil(aware)

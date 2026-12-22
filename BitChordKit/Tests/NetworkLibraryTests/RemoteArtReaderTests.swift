@@ -8,7 +8,7 @@ import XCTest
 /// an async timeout can't fire on a deadlocked pool.
 final class RemoteArtReaderTests: XCTestCase {
     @discardableResult
-    private func extractAll(count: Int, readDelay: Duration? = nil) -> FakeSmbShare {
+    private func extractAll(count: Int, readDelay: TimeSpan? = nil) -> FakeSmbShare {
         let (client, share, _) = makeSmbStack()
         share.readDelay = readDelay
         for index in 0..<count { share.files["\(index).mp3"] = Data(count: 64) }

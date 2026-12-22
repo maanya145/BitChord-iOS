@@ -63,6 +63,6 @@ struct NowPlayingSnapshot: Codable, Hashable {
     /// The saved cover, when there is one.
     var artworkFileURL: URL? {
         guard let artworkFileName, let root = Self.containerURL else { return nil }
-        return root.appending(path: artworkFileName)
+        return root.appendingPath(artworkFileName)
     }
 }

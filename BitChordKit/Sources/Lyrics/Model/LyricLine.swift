@@ -305,7 +305,7 @@ private final class LyricLineBox: Sendable {
 /// Memo for the two derived values the renderer asks for on every frame. Thread-safe so a
 /// line can be read from a render loop and a background task at once.
 private final class LyricLineCache: @unchecked Sendable {
-    private let lock = OSAllocatedUnfairLock()
+    private let lock = UnfairLock()
     private var spans: [Range<Int>]?
     private var growing: [GrowingWord]?
 

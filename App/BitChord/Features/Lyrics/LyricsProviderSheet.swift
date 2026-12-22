@@ -51,8 +51,8 @@ struct LyricsProviderRowState: Equatable {
 /// supplies the handle and the drag to dismiss.
 struct LyricsProviderSheet: View {
     @Environment(\.dismiss) private var dismiss
-    @Environment(AppSettings.self) private var settings
-    @Environment(LyricsSession.self) private var injectedSession: LyricsSession?
+    @EnvironmentModel(AppSettings.self) private var settings
+    @EnvironmentModelIfPresent(LyricsSession.self) private var injectedSession: LyricsSession?
     /// Only reached when nothing injected the player's session: every row then reads "not
     /// fetched" and taps are inert, since there is no track to look up.
     @State private var detachedSession = LyricsSession()
@@ -63,41 +63,45 @@ struct LyricsProviderSheet: View {
     private var session: LyricsSession { injectedSession ?? detachedSession }
 
     var body: some View {
-        VStack(spacing: 0) {
-            Text(L10n.chooseLyricsProvider)
-                .font(.system(size: titleSize, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 20)
-                .padding(.top, 22)
-                .padding(.bottom, 14)
-                .accessibilityAddTraits(.isHeader)
-            ScrollView {
-                VStack(spacing: 6) {
-                    ForEach(LyricsProviderRowState.orderedSources(settings.lyricsSourceOrder), id: \.self) { source in
-                        let row = LyricsProviderRowState(
-                            source: source,
-                            state: session.providerStates[source] ?? .notFetched,
-                            current: source == session.source
-                        )
-                        LyricsProviderRow(row: row) { select(row) }
+        WithPerceptionTracking {
+            VStack(spacing: 0) {
+                Text(L10n.chooseLyricsProvider)
+                    .font(.system(size: titleSize, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 22)
+                    .padding(.bottom, 14)
+                    .accessibilityAddTraits(.isHeader)
+                ScrollView {
+                    VStack(spacing: 6) {
+                        ForEach(LyricsProviderRowState.orderedSources(settings.lyricsSourceOrder), id: \.self) { source in
+                            WithPerceptionTracking {
+                                let row = LyricsProviderRowState(
+                                    source: source,
+                                    state: session.providerStates[source] ?? .notFetched,
+                                    current: source == session.source
+                                )
+                                LyricsProviderRow(row: row) { select(row) }
+                            }
+                        }
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 20)
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 20)
+                .compatScrollBounceBasedOnSize()
             }
-            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxWidth: 640)
+            .environment(\.colorScheme, .dark)
+            .compatPresentationDragIndicatorVisible()
+            .compatPresentationBackground { PlayerDrawerBackground() }
+            .compatOnChange(of: session.source) { _, source in
+                if let requested, source == requested { dismiss() }
+            }
+            // A container: without this the identifier lands on every child and hides theirs.
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("lyrics.providerSheet")
         }
-        .frame(maxWidth: 640)
-        .environment(\.colorScheme, .dark)
-        .presentationDragIndicator(.visible)
-        .presentationBackground { PlayerDrawerBackground() }
-        .onChange(of: session.source) { _, source in
-            if let requested, source == requested { dismiss() }
-        }
-        // A container: without this the identifier lands on every child and hides theirs.
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("lyrics.providerSheet")
     }
 
     private func select(_ row: LyricsProviderRowState) {
@@ -113,55 +117,57 @@ private struct LyricsProviderRow: View {
     let action: () -> Void
 
     var body: some View {
-        Button {
-            // Not `.disabled`: that would wash the row out on top of the row's own alphas.
-            guard row.enabled else { return }
-            Haptics.shared.play(.select)
-            action()
-        } label: {
-            HStack(spacing: 13) {
-                ZStack {
-                    Circle().fill(.white.opacity(row.current ? 0.16 : 0.08))
-                    switch row.mark {
-                    case .spinner:
-                        ProgressView().controlSize(.small).tint(.white.opacity(0.8))
-                    case .check:
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.white.opacity(row.current ? 1 : 0.75))
-                    case .cross:
-                        Image(systemName: "xmark")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.4))
-                    case .search:
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.7))
+        WithPerceptionTracking {
+            Button {
+                // Not `.disabled`: that would wash the row out on top of the row's own alphas.
+                guard row.enabled else { return }
+                Haptics.shared.play(.select)
+                action()
+            } label: {
+                HStack(spacing: 13) {
+                    ZStack {
+                        Circle().fill(.white.opacity(row.current ? 0.16 : 0.08))
+                        switch row.mark {
+                        case .spinner:
+                            ProgressView().controlSize(.small).tint(.white.opacity(0.8))
+                        case .check:
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(.white.opacity(row.current ? 1 : 0.75))
+                        case .cross:
+                            Image(systemName: "xmark")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.4))
+                        case .search:
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.7))
+                        }
                     }
+                    .frame(width: 40, height: 40)
+                    .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(row.source.label)
+                            .font(.body.weight(row.current ? .semibold : .regular))
+                            .foregroundStyle(.white.opacity(row.current ? 1 : 0.85))
+                            .lineLimit(1)
+                        Text(row.status)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.white.opacity(row.current ? 0.7 : 0.5))
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(width: 40, height: 40)
-                .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(row.source.label)
-                        .font(.body.weight(row.current ? .semibold : .regular))
-                        .foregroundStyle(.white.opacity(row.current ? 1 : 0.85))
-                        .lineLimit(1)
-                    Text(row.status)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.white.opacity(row.current ? 0.7 : 0.5))
-                        .lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .background(.white.opacity(row.current ? 0.10 : 0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .background(.white.opacity(row.current ? 0.10 : 0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityRemoveTraits(row.enabled ? [] : .isButton)
+            .accessibilityAddTraits(row.current ? .isSelected : [])
+            .accessibilityIdentifier("lyricsProvider.\(row.source.rawValue)")
         }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityRemoveTraits(row.enabled ? [] : .isButton)
-        .accessibilityAddTraits(row.current ? .isSelected : [])
-        .accessibilityIdentifier("lyricsProvider.\(row.source.rawValue)")
     }
 }

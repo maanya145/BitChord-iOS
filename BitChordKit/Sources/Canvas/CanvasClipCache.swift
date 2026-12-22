@@ -43,10 +43,10 @@ public final class CanvasClipCache: Sendable {
     /// The on-disk copy of `remoteURL`'s clip, or nil when it isn't cached yet.
     public func localFile(for remoteURL: URL) -> URL? {
         let file = fileURL(for: remoteURL)
-        guard FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) else { return nil }
+        guard FileManager.default.fileExists(atPath: file.compatPath(percentEncoded: false)) else { return nil }
         // A hit is a use: keep the clip being looped out of the next eviction.
         try? FileManager.default.setAttributes([.modificationDate: Date()],
-                                               ofItemAtPath: file.path(percentEncoded: false))
+                                               ofItemAtPath: file.compatPath(percentEncoded: false))
         return file
     }
 
@@ -131,7 +131,7 @@ public final class CanvasClipCache: Sendable {
     public func clear() {
         lock.withLock {
             for name in fileNames() {
-                try? FileManager.default.removeItem(at: directory.appending(path: name))
+                try? FileManager.default.removeItem(at: directory.appendingPath(name))
             }
         }
     }
@@ -147,16 +147,16 @@ public final class CanvasClipCache: Sendable {
         let digest = SHA256.hash(data: Data(remoteURL.absoluteString.utf8))
         let name = digest.map { String(format: "%02x", $0) }.joined()
         let suffix = remoteURL.pathExtension.lowercased() == "mp4" ? "mp4" : "clip"
-        return directory.appending(path: "\(name).\(suffix)")
+        return directory.appendingPath("\(name).\(suffix)")
     }
 
     private func fileNames() -> [String] {
-        (try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))) ?? []
+        (try? FileManager.default.contentsOfDirectory(atPath: directory.compatPath(percentEncoded: false))) ?? []
     }
 
     private func fileSize(_ url: URL) -> Int64 {
         guard let attributes = try? FileManager.default.attributesOfItem(
-            atPath: url.path(percentEncoded: false)),
+            atPath: url.compatPath(percentEncoded: false)),
             let size = attributes[.size] as? NSNumber
         else { return 0 }
         return size.int64Value
@@ -164,14 +164,14 @@ public final class CanvasClipCache: Sendable {
 
     private func totalBytes() -> Int64 {
         fileNames().reduce(0) { total, name in
-            total + fileSize(directory.appending(path: name))
+            total + fileSize(directory.appendingPath(name))
         }
     }
 
     private func evictIfNeeded() {
         lock.withLock {
             guard totalBytes() > limitBytes else { return }
-            let files = fileNames().map { directory.appending(path: $0) }
+            let files = fileNames().map { directory.appendingPath($0) }
             let byAge = files.sorted {
                 modificationDate($0) ?? .distantPast < modificationDate($1) ?? .distantPast
             }
@@ -186,7 +186,7 @@ public final class CanvasClipCache: Sendable {
 
     private func modificationDate(_ url: URL) -> Date? {
         guard let attributes = try? FileManager.default.attributesOfItem(
-            atPath: url.path(percentEncoded: false))
+            atPath: url.compatPath(percentEncoded: false))
         else { return nil }
         return attributes[.modificationDate] as? Date
     }

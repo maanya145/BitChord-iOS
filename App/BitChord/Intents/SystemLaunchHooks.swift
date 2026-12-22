@@ -138,24 +138,26 @@ struct SystemWidgetGallery: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                HStack(spacing: 18) {
-                    CompactWidgetView(snapshot: snapshot, art: art, canvas: .inline).frame(width: 158, height: 158)
-                    CompactWidgetView(snapshot: nil, art: nil, canvas: .inline).frame(width: 158, height: 158)
+        WithPerceptionTracking {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    HStack(spacing: 18) {
+                        CompactWidgetView(snapshot: snapshot, art: art, canvas: .inline).frame(width: 158, height: 158)
+                        CompactWidgetView(snapshot: nil, art: nil, canvas: .inline).frame(width: 158, height: 158)
+                    }
+                    WideWidgetView(snapshot: snapshot, art: art, canvas: .inline).frame(width: 338, height: 158)
+                    PillWidgetView(snapshot: snapshot, art: art, canvas: .inline).frame(width: 338, height: 158)
+                    WideWidgetView(snapshot: nil, art: nil, canvas: .inline).frame(width: 338, height: 158)
                 }
-                WideWidgetView(snapshot: snapshot, art: art, canvas: .inline).frame(width: 338, height: 158)
-                PillWidgetView(snapshot: snapshot, art: art, canvas: .inline).frame(width: 338, height: 158)
-                WideWidgetView(snapshot: nil, art: nil, canvas: .inline).frame(width: 338, height: 158)
+                .padding(.horizontal, 27)
+                .padding(.vertical, 60)
+                .frame(maxWidth: .infinity)
             }
-            .padding(.horizontal, 27)
-            .padding(.vertical, 60)
-            .frame(maxWidth: .infinity)
+            .background(
+                LinearGradient(colors: [Color(red: 0.16, green: 0.3, blue: 0.55), Color(red: 0.45, green: 0.2, blue: 0.5)], startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea()
+            )
         }
-        .background(
-            LinearGradient(colors: [Color(red: 0.16, green: 0.3, blue: 0.55), Color(red: 0.45, green: 0.2, blue: 0.5)], startPoint: .top, endPoint: .bottom)
-                .ignoresSafeArea()
-        )
     }
 }
 #endif

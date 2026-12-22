@@ -36,8 +36,8 @@ actor AudioCacheAnalysisHeads {
     static let maxRounds = 3
     /// Gap kept before a retry claims the track again, so a wait can't set off a second fetch
     /// alongside the one it was trying to join.
-    static let roundSettle: Duration = .milliseconds(500)
-    static let pollInterval: Duration = .milliseconds(40)
+    static let roundSettle: TimeSpan = .milliseconds(500)
+    static let pollInterval: TimeSpan = .milliseconds(40)
 
     private let store: AudioCacheStore
     /// Keys whose head has been asked for this session.
@@ -171,13 +171,13 @@ actor AudioCacheAnalysisHeads {
     /// handful of seconds caps how far two cuts may be slid against each other, and handing that
     /// over as a measurement is how a swap lands near the wrong second while looking like it
     /// worked. So the wait pulls again instead, up to ``maxRounds``.
-    func waitForHead(_ key: AudioCacheKey, source: any AudioRangeDataSource, fallback: (key: AudioCacheKey, source: any AudioRangeDataSource)?, timeout: Duration) async -> Bool {
+    func waitForHead(_ key: AudioCacheKey, source: any AudioRangeDataSource, fallback: (key: AudioCacheKey, source: any AudioRangeDataSource)?, timeout: TimeSpan) async -> Bool {
         if await headComplete(key) { return true }
         // A previous round that wrote nothing would otherwise block retries for the session.
         if !inFlight.contains(key) { claimed.remove(key) }
         request(key, source: source, fallback: fallback)
         var rounds = 1
-        let clock = ContinuousClock()
+        let clock = MonotonicClock.self
         var askedAt = clock.now
         let deadline = askedAt + timeout
         while clock.now < deadline {
@@ -196,7 +196,7 @@ actor AudioCacheAnalysisHeads {
                     askedAt = now
                 }
             }
-            guard (try? await Task.sleep(for: Self.pollInterval)) != nil else { break }
+            guard (try? await Task.sleep(span: Self.pollInterval)) != nil else { break }
         }
         return await headComplete(key)
     }

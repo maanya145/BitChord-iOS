@@ -97,7 +97,7 @@ public final class LoudnessNormalizer: FloatAudioProcessor, @unchecked Sendable 
         var generation: Int64 = 0
     }
 
-    private let settings = OSAllocatedUnfairLock(initialState: Settings())
+    private let settings = UnfairLock(initialState: Settings())
 
     /// Packed: bits 0...31 millibels, bit 32 active, bits 33... generation.
     private let published = AtomicWord(0)

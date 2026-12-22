@@ -45,13 +45,13 @@ struct PlayerMeshBackdrop: View {
             .overlay(PlayerScrimGradient(stops: ArtworkMeshBackdropStyle.scrimStops))
         }
         .accessibilityHidden(true)
-        .onChange(of: mesh, initial: true) { _, next in
+        .compatOnChange(of: mesh, initial: true) { _, next in
             fade.receive(next, at: Date.timeIntervalSinceReferenceDate, reduceMotion: reduceMotion)
         }
         .task(id: fade.incoming?.id) {
             // Collapses a finished fade to one layer, which also stops the timeline.
             guard fade.incoming != nil else { return }
-            try? await Task.sleep(for: .seconds(PlayerMeshFade.duration + 0.05))
+            try? await Task.sleep(span: .seconds(PlayerMeshFade.duration + 0.05))
             guard !Task.isCancelled else { return }
             fade.settle(at: Date.timeIntervalSinceReferenceDate)
         }
@@ -191,7 +191,7 @@ struct PlayerLegacyMeshBackdrop: View {
         .overlay(PlayerScrimGradient(stops: MeshGradientLayout.scrimStops))
         .animation(reduceMotion ? nil : .easeInOut(duration: MeshGradientMotion.colorFadeDuration), value: palette)
         .accessibilityHidden(true)
-        .onChange(of: trackKey, initial: true) {
+        .compatOnChange(of: trackKey, initial: true) {
             guard !reduceMotion else { return }
             withAnimation(.easeInOut(duration: MeshGradientMotion.defaultDriftDuration)) {
                 phase += MeshGradientMotion.driftRadians

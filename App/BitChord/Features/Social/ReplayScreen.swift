@@ -16,10 +16,12 @@ struct ReplayScreen: View {
     /// the top.
     var landingPage: ReplayStoryPage = .intro
 
-    @Environment(AppModel.self) private var app
+    @EnvironmentModel(AppModel.self) private var app
 
     var body: some View {
-        ReplayPage(source: source, landingPage: landingPage, genresAvailable: ReplayText.genresAvailable(settings: app.settings))
+        WithPerceptionTracking {
+            ReplayPage(source: source, landingPage: landingPage, genresAvailable: ReplayText.genresAvailable(settings: app.settings))
+        }
     }
 
     private var source: ReplayDataSource {
@@ -47,9 +49,9 @@ struct ReplayPage: View {
     let landingPage: ReplayStoryPage
     let genresAvailable: Bool
 
-    @Environment(AppModel.self) private var app
-    @Environment(PlayerController.self) private var player
-    @Environment(AppRouter.self) private var router
+    @EnvironmentModel(AppModel.self) private var app
+    @EnvironmentModel(PlayerController.self) private var player
+    @EnvironmentModel(AppRouter.self) private var router
     @Environment(\.colorScheme) private var colorScheme
 
     @State private var model: ReplayPageModel
@@ -68,40 +70,48 @@ struct ReplayPage: View {
     private var periodLabel: String { ReplayText.label(model.period) }
 
     var body: some View {
-        ScrollViewReader { reader in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    heading
-                    content
+        WithPerceptionTracking {
+            ScrollViewReader { reader in
+                WithPerceptionTracking {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            heading
+                            content
+                        }
+                        .padding(.bottom, 24)
+                    }
+                    .compatOnChange(of: model.shownSummary == nil) { scrollToLanding(reader) }
+                    .compatOnChange(of: model.period) { scrollToLanding(reader) }
+                    .onAppear { scrollToLanding(reader) }
                 }
-                .padding(.bottom, 24)
             }
-            .onChange(of: model.shownSummary == nil) { scrollToLanding(reader) }
-            .onChange(of: model.period) { scrollToLanding(reader) }
-            .onAppear { scrollToLanding(reader) }
-        }
-        .background { backdrop }
-        .navigationTitle(L10n.replay)
-        .navigationBarTitleDisplayMode(.large)
-        .toolbarBackground(.hidden, for: .navigationBar)
-        .task {
-            await model.load()
-            #if DEBUG
-            if let page = SocialDebugLaunch.storyPage { story = ReplayStoryLaunch(page: page) }
-            if let request = SocialDebugLaunch.sharePage { share = request }
-            #endif
-            await model.refreshWhileVisible()
-        }
-        .fullScreenCover(item: $story) { launch in
-            if let summary = model.shownSummary {
-                ReplayStories(summary: summary, periodLabel: periodLabel, start: launch.page,
-                              holder: holder, memberSince: model.memberSince) { story = nil }
+            .background { backdrop }
+            .navigationTitle(L10n.replay)
+            .navigationBarTitleDisplayMode(.large)
+            .compatNavigationBarBackground(visible: false)
+            .task {
+                await model.load()
+                #if DEBUG
+                if let page = SocialDebugLaunch.storyPage { story = ReplayStoryLaunch(page: page) }
+                if let request = SocialDebugLaunch.sharePage { share = request }
+                #endif
+                await model.refreshWhileVisible()
             }
-        }
-        .sheet(item: $share) { request in
-            if let summary = model.shownSummary {
-                ReplayShareSheet(summary: summary, periodLabel: periodLabel, holder: holder,
-                                 memberSince: model.memberSince, page: request.page)
+            .fullScreenCover(item: $story) { launch in
+                WithPerceptionTracking {
+                    if let summary = model.shownSummary {
+                        ReplayStories(summary: summary, periodLabel: periodLabel, start: launch.page,
+                                      holder: holder, memberSince: model.memberSince) { story = nil }
+                    }
+                }
+            }
+            .sheet(item: $share) { request in
+                WithPerceptionTracking {
+                    if let summary = model.shownSummary {
+                        ReplayShareSheet(summary: summary, periodLabel: periodLabel, holder: holder,
+                                         memberSince: model.memberSince, page: request.page)
+                    }
+                }
             }
         }
     }
@@ -164,16 +174,18 @@ struct ReplayPage: View {
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(spacing: 12) {
                 ForEach(ReplayText.heroCards(summary, periodLabel: periodLabel), id: \.label) { card in
-                    ReplayWalletCard(card: card, holder: holder, memberSince: model.memberSince) {
-                        story = ReplayStoryLaunch(page: card.page)
+                    WithPerceptionTracking {
+                        ReplayWalletCard(card: card, holder: holder, memberSince: model.memberSince) {
+                            story = ReplayStoryLaunch(page: card.page)
+                        }
+                        .frame(width: 300)
                     }
-                    .frame(width: 300)
                 }
             }
             .padding(.horizontal, ReplayMetrics.gutter)
             .padding(.vertical, 8)
         }
-        .scrollClipDisabled()
+        .compatScrollClipDisabled()
         .accessibilityIdentifier("replay.cards")
 
         ReplayActionRow(symbol: AppSymbol.play, title: L10n.playYourReplay, ink: ink) {
@@ -292,27 +304,29 @@ struct ReplayPeriodPicker: View {
     let onSelect: (ReplayPeriod) -> Void
 
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(ReplayPeriod.allCases, id: \.self) { period in
-                let active = period == selected
-                Button {
-                    onSelect(period)
-                } label: {
-                    Text(ReplayText.chip(period))
-                        .font(.footnote.weight(.bold))
-                        .foregroundStyle(active ? (dark ? Color.black : Color.white) : ink.opacity(0.75))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(active ? ink.opacity(0.92) : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        WithPerceptionTracking {
+            HStack(spacing: 2) {
+                ForEach(ReplayPeriod.allCases, id: \.self) { period in
+                    let active = period == selected
+                    Button {
+                        onSelect(period)
+                    } label: {
+                        Text(ReplayText.chip(period))
+                            .font(.footnote.weight(.bold))
+                            .foregroundStyle(active ? (dark ? Color.black : Color.white) : ink.opacity(0.75))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(active ? ink.opacity(0.92) : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(active ? [.isSelected] : [])
+                    .accessibilityIdentifier("replay.period.\(period.rawValue)")
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(active ? [.isSelected] : [])
-                .accessibilityIdentifier("replay.period.\(period.rawValue)")
             }
+            .padding(3)
+            .background(ink.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .animation(.easeInOut(duration: 0.16), value: selected)
         }
-        .padding(3)
-        .background(ink.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .animation(.easeInOut(duration: 0.16), value: selected)
     }
 }
 
@@ -324,28 +338,30 @@ struct ReplayActionRow: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: symbol)
-                    .font(.system(size: 16, weight: .semibold))
-                    .frame(width: 18)
-                Text(title)
-                    .font(.headline)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: AppSymbol.chevronRight)
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(ink.opacity(0.5))
-                    .flipsForRightToLeftLayoutDirection(true)
+        WithPerceptionTracking {
+            Button(action: action) {
+                HStack(spacing: 12) {
+                    Image(systemName: symbol)
+                        .font(.system(size: 16, weight: .semibold))
+                        .frame(width: 18)
+                    Text(title)
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Image(systemName: AppSymbol.chevronRight)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(ink.opacity(0.5))
+                        .flipsForRightToLeftLayoutDirection(true)
+                }
+                .foregroundStyle(ink)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .background(ink.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
-            .foregroundStyle(ink)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .background(ink.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .buttonStyle(.plain)
+            .padding(.horizontal, ReplayMetrics.gutter)
+            .padding(.vertical, 18)
         }
-        .buttonStyle(.plain)
-        .padding(.horizontal, ReplayMetrics.gutter)
-        .padding(.vertical, 18)
     }
 }
 
@@ -357,37 +373,39 @@ struct ReplayChartRow: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 0) {
-                ReplayRankBadge(rank: row.rank, quiet: ink.opacity(0.45))
-                cover
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(row.title)
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(ink)
-                        .lineLimit(1)
-                    Text([row.subtitle, ReplayText.listening(row.ms)].compactMap { $0 }.joined(separator: " · "))
-                        .font(.subheadline)
-                        .foregroundStyle(ink.opacity(0.55))
-                        .lineLimit(1)
+        WithPerceptionTracking {
+            Button(action: action) {
+                HStack(spacing: 0) {
+                    ReplayRankBadge(rank: row.rank, quiet: ink.opacity(0.45))
+                    cover
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(row.title)
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(ink)
+                            .lineLimit(1)
+                        Text([row.subtitle, ReplayText.listening(row.ms)].compactMap { $0 }.joined(separator: " · "))
+                            .font(.subheadline)
+                            .foregroundStyle(ink.opacity(0.55))
+                            .lineLimit(1)
+                    }
+                    .padding(.leading, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if row.plays > 0 {
+                        Text("\(row.plays)")
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(ink.opacity(0.45))
+                            .padding(.leading, 8)
+                    }
                 }
-                .padding(.leading, 12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if row.plays > 0 {
-                    Text("\(row.plays)")
-                        .font(.caption.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(ink.opacity(0.45))
-                        .padding(.leading, 8)
-                }
+                .padding(.horizontal, ReplayMetrics.gutter)
+                .padding(.vertical, 7)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, ReplayMetrics.gutter)
-            .padding(.vertical, 7)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("\(row.rank). \(row.title)")
+            .accessibilityIdentifier("replay.row")
         }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(row.rank). \(row.title)")
-        .accessibilityIdentifier("replay.row")
     }
 
     @ViewBuilder
@@ -406,27 +424,29 @@ private struct ReplayHabits: View {
     let ink: Color
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(L10n.listeningShape)
-                .font(.title.weight(.heavy))
-                .foregroundStyle(ink)
-                .padding(.top, 8)
-                .padding(.bottom, 14)
-                .accessibilityAddTraits(.isHeader)
-            HStack(spacing: 10) {
-                tile(L10n.songs, summary.distinctSongs)
-                tile(L10n.artists, summary.distinctArtists)
-                tile(L10n.albums, summary.distinctAlbums)
+        WithPerceptionTracking {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(L10n.listeningShape)
+                    .font(.title.weight(.heavy))
+                    .foregroundStyle(ink)
+                    .padding(.top, 8)
+                    .padding(.bottom, 14)
+                    .accessibilityAddTraits(.isHeader)
+                HStack(spacing: 10) {
+                    tile(L10n.songs, summary.distinctSongs)
+                    tile(L10n.artists, summary.distinctArtists)
+                    tile(L10n.albums, summary.distinctAlbums)
+                }
+                if let peak = summary.peakHour {
+                    note(L10n.listenMostAround(ReplayText.hour(peak))).padding(.top, 10)
+                }
+                if let day = summary.busiestDay {
+                    note(L10n.biggestDayNote(ReplayText.day(day), ReplayText.listening(summary.busiestDayMs))).padding(.top, 6)
+                }
             }
-            if let peak = summary.peakHour {
-                note(L10n.listenMostAround(ReplayText.hour(peak))).padding(.top, 10)
-            }
-            if let day = summary.busiestDay {
-                note(L10n.biggestDayNote(ReplayText.day(day), ReplayText.listening(summary.busiestDayMs))).padding(.top, 6)
-            }
+            .padding(.horizontal, ReplayMetrics.gutter)
+            .accessibilityIdentifier("replay.habits")
         }
-        .padding(.horizontal, ReplayMetrics.gutter)
-        .accessibilityIdentifier("replay.habits")
     }
 
     private func tile(_ label: String, _ value: Int) -> some View {
@@ -458,24 +478,26 @@ private struct ReplayEmptyState: View {
     let ink: Color
 
     var body: some View {
-        VStack(spacing: 0) {
-            Image(systemName: AppSymbol.clock)
-                .font(.system(size: 44))
-                .foregroundStyle(ink.opacity(0.4))
-            Text(L10n.notEnoughListening)
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(ink)
-                .padding(.top, 16)
-            Text(period == .thisMonth ? L10n.notEnoughThisMonth : L10n.replayEmptyDescription)
-                .font(.subheadline)
-                .foregroundStyle(ink.opacity(0.6))
-                .padding(.top, 8)
+        WithPerceptionTracking {
+            VStack(spacing: 0) {
+                Image(systemName: AppSymbol.clock)
+                    .font(.system(size: 44))
+                    .foregroundStyle(ink.opacity(0.4))
+                Text(L10n.notEnoughListening)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(ink)
+                    .padding(.top, 16)
+                Text(period == .thisMonth ? L10n.notEnoughThisMonth : L10n.replayEmptyDescription)
+                    .font(.subheadline)
+                    .foregroundStyle(ink.opacity(0.6))
+                    .padding(.top, 8)
+            }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 36)
+            .padding(.vertical, 48)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("replay.empty")
         }
-        .multilineTextAlignment(.center)
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, 36)
-        .padding(.vertical, 48)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("replay.empty")
     }
 }

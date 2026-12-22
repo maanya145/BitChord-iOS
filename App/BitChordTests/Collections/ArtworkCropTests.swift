@@ -19,6 +19,9 @@ final class ArtworkCropTests: XCTestCase {
     }
 
     /// The box stays exactly the size its caller fixed, whatever the picture's shape.
+    ///
+    /// `ImageRenderer` is iOS 16+.
+    @available(iOS 16.0, *)
     func testAWidescreenPictureStaysInsideTheFixedSquare() throws {
         let view = ArtworkImage(image: widePicture(), cornerRadius: 0)
             .frame(width: 52, height: 52)
@@ -30,6 +33,8 @@ final class ArtworkCropTests: XCTestCase {
 
     /// The picture fills the box edge to edge (cropped), instead of letterboxing onto the plate:
     /// the top-centre of a red 16:9 cover is red, not the placeholder's grey.
+    /// `ImageRenderer` is iOS 16+.
+    @available(iOS 16.0, *)
     func testAWidescreenPictureIsCroppedNotLetterboxed() throws {
         let view = ArtworkImage(image: widePicture(), cornerRadius: 0)
             .frame(width: 52, height: 52)
@@ -50,8 +55,10 @@ final class ArtworkCropTests: XCTestCase {
     /// A cover already in memory is on the row's first frame: no placeholder and no fade (Coil
     /// serves a memory hit synchronously too). ImageRenderer draws one frame and never runs the
     /// view's task, so only the body's own lookup can put the cover there.
+    /// `ImageRenderer` is iOS 16+.
+    @available(iOS 16.0, *)
     func testACoverInMemoryIsDrawnOnTheFirstFrame() async throws {
-        let file = makeTemporaryDirectory(self).appending(path: "cover.png")
+        let file = makeTemporaryDirectory(self).appendingPath("cover.png")
         try XCTUnwrap(widePicture().pngData()).write(to: file)
         let warmed = await ArtworkImageCache.shared.image(for: file, pixels: ArtworkSize.row)
         XCTAssertNotNil(warmed, "the cover loads into memory")

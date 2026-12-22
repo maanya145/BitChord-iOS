@@ -43,7 +43,7 @@ final class QualityUpgradeLifecycleTests: XCTestCase {
     func testNothingIsPendingWhenNoSourceOutranksYouTube() async {
         search.canSubstituteForYouTube = false
         let lookup = Task<ResolvedStream?, Never> {
-            try? await Task.sleep(for: .seconds(30))
+            try? await Task.sleep(span: .seconds(30))
             return nil
         }
 
@@ -154,7 +154,7 @@ final class QualityUpgradeLifecycleTests: XCTestCase {
         upgrade.settledForLess(id, target: target, playing: opus)
 
         let look = Task { await self.upgrade.lookAgain(id, playingDurationSec: 143) }
-        try? await Task.sleep(for: .milliseconds(100))
+        try? await Task.sleep(span: .milliseconds(100))
         look.cancel()
         let found = await look.value
 
@@ -167,14 +167,14 @@ final class QualityUpgradeLifecycleTests: XCTestCase {
     /// Waiting on the inherited lookup gives up with its caller, without cancelling the lookup.
     func testCancellingWhileWaitingOnTheLateLookupReturnsPromptly() async {
         let lookup = Task<ResolvedStream?, Never> {
-            try? await Task.sleep(for: .seconds(30))
+            try? await Task.sleep(span: .seconds(30))
             return nil
         }
         upgrade.settledForLess(id, target: target, inFlight: lookup, playing: opus)
 
         let started = Date()
         let look = Task { await self.upgrade.lookAgain(id, playingDurationSec: 143) }
-        try? await Task.sleep(for: .milliseconds(100))
+        try? await Task.sleep(span: .milliseconds(100))
         look.cancel()
         let found = await look.value
 

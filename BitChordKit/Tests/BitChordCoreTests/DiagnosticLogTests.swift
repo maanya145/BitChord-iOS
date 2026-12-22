@@ -9,7 +9,7 @@ final class DiagnosticLogTests: XCTestCase {
     private func makeLog(maxFileBytes: Int = 1_000_000) throws -> DiagnosticLog {
         let fixed = at
         return DiagnosticLog(
-            directory: try makeTemporaryDirectory().appending(path: "Logs"),
+            directory: try makeTemporaryDirectory().appendingPath("Logs"),
             maxFileBytes: maxFileBytes,
             timeZone: TimeZone(identifier: "UTC")!,
             now: { fixed }

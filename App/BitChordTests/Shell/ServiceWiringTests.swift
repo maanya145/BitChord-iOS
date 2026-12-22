@@ -82,10 +82,10 @@ final class NetworkSourceWiringTests: XCTestCase {
         try await server.start(for: self)
         let settings = makeTestSettings()
         let app = makeAppModel(self, settings: settings)
-        let row = WebDavConfig.songFor(fileUrl: server.baseURL.appending(path: "dav/Music/Song.flac").absoluteString, albumName: "Music")
+        let row = WebDavConfig.songFor(fileUrl: server.baseURL.appendingPath("dav/Music/Song.flac").absoluteString, albumName: "Music")
         XCTAssertNil(app.player.sources.networkSource(row), "no server saved yet")
 
-        settings.configureWebDAV(url: server.baseURL.appending(path: "dav").absoluteString, username: "nas-user", password: "nas-pass")
+        settings.configureWebDAV(url: server.baseURL.appendingPath("dav").absoluteString, username: "nas-user", password: "nas-pass")
         let source = try XCTUnwrap(app.player.sources.networkSource(row), "the row has no source to read")
 
         let info = try await source.contentInfo()

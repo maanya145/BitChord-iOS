@@ -1,6 +1,6 @@
 import Foundation
 import Network
-import Observation
+import Perception
 
 // Replaces AppSettings.watchConnection / meteredConnection (ConnectivityManager callbacks) with
 // NWPathMonitor (PORTING §4: "Network type").

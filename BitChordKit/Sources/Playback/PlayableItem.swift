@@ -145,7 +145,7 @@ extension PlayableItem.Source {
     func open() async throws -> OpenedAudio {
         switch self {
         case .file(let url):
-            guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else {
+            guard FileManager.default.fileExists(atPath: url.compatPath(percentEncoded: false)) else {
                 throw PlaybackSourceError.missingLocalFile(url)
             }
             return OpenedAudio(asset: AVURLAsset(url: url), loudnessDb: nil, declaredFormat: nil)

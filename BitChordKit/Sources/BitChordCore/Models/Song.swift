@@ -286,13 +286,17 @@ public enum Artwork {
     /// `url` with its size hint replaced by `w<px>-h<px>`, or unchanged when it has none.
     public static func resized(_ url: String?, to px: Int) -> String? {
         guard let url else { return nil }
-        return url.replacing(sizeHint, with: "w\(px)-h\(px)")
+        let range = NSRange(url.startIndex..., in: url)
+        return sizeHint.stringByReplacingMatches(in: url, range: range, withTemplate: "w\(px)-h\(px)")
     }
 
     /// Built once: every cover a list row draws comes through here on the main thread, and a regex
-    /// built per call is compiled again on its first match. Shared across threads, which a Regex
-    /// allows: it is immutable, and compiles its program once, atomically.
-    nonisolated(unsafe) private static let sizeHint = #/w\d+-h\d+/#
+    /// built per call is compiled again on its first match. Shared across threads, which
+    /// `NSRegularExpression` allows: it is immutable once compiled.
+    ///
+    /// Stands in for the iOS 16+ `Regex` literal `#/w\d+-h\d+/#`; `[0-9]` instead of `\d` is ASCII
+    /// only, which this hint always is.
+    nonisolated(unsafe) private static let sizeHint = try! NSRegularExpression(pattern: #"w[0-9]+-h[0-9]+"#)
 }
 
 /// The artwork size ladder, in pixels. One value per surface rather than per row height, so
@@ -358,13 +362,21 @@ public enum ArtistCredit {
     /// ListenBrainz). Splits on `,`, ` & ` and the full-width ` ＆ `; the original value is kept
     /// when there is no separator, so names such as "AC/DC" remain intact.
     public static func primary(of credit: String) -> String {
-        let separator = #/\s*,\s*|\s+&\s+|\s+＆\s+/#
-        guard let match = credit.firstMatch(of: separator) else {
+        let range = NSRange(credit.startIndex..., in: credit)
+        guard let result = separator.firstMatch(in: credit, range: range),
+              let matchRange = Range(result.range, in: credit) else {
             return blankFallback(credit.trimmingCharacters(in: .whitespaces), credit)
         }
-        let first = credit[..<match.range.lowerBound].trimmingCharacters(in: .whitespaces)
+        let first = credit[..<matchRange.lowerBound].trimmingCharacters(in: .whitespaces)
         return blankFallback(first, credit)
     }
+
+    /// Stands in for the iOS 16+ `Regex` literal `#/\s*,\s*|\s+&\s+|\s+＆\s+/#`, with ASCII-only
+    /// `[ \t\n\x0B\f\r]` in place of `\s` (ICU's `\s` is Unicode-aware; a joint-artist separator is
+    /// always plain ASCII whitespace).
+    nonisolated(unsafe) private static let separator = try! NSRegularExpression(
+        pattern: #"[ \t\n\x0B\f\r]*,[ \t\n\x0B\f\r]*|[ \t\n\x0B\f\r]+&[ \t\n\x0B\f\r]+|[ \t\n\x0B\f\r]+＆[ \t\n\x0B\f\r]+"#
+    )
 
     private static func blankFallback(_ value: String, _ original: String) -> String {
         value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? original : value

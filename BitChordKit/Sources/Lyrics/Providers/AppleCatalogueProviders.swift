@@ -78,7 +78,7 @@ public final class BiniLyricsProvider: LyricsProvider, LyricsRecordingIdentifier
     private let http: LyricsHTTP
     /// The last hits `identify` found, so the lyrics fetch that follows it in the same
     /// lookup does not search twice (Android handed the hit through the repository).
-    private let recentHits = OSAllocatedUnfairLock(initialState: [LyricsProviderRequest: Hit]())
+    private let recentHits = UnfairLock(initialState: [LyricsProviderRequest: Hit]())
 
     public init(session: URLSession = BitChordHTTP.session) {
         http = LyricsHTTP(session: session)
@@ -174,7 +174,7 @@ public final class LyricsPlusProvider: LyricsProvider, Sendable {
     ]
 
     private let http: LyricsHTTP
-    private let lastGood = OSAllocatedUnfairLock<String?>(initialState: nil)
+    private let lastGood = UnfairLock<String?>(initialState: nil)
 
     public init(session: URLSession = BitChordHTTP.session) {
         http = LyricsHTTP(session: session)

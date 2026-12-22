@@ -11,89 +11,91 @@ import SwiftUI
 /// Scrobbling — ListenBrainz and Last.fm, each with a switch, their sub-switches while connected,
 /// and Last.fm's timing sliders. The ListenBrainz token and Last.fm sign-in are frosted alerts.
 struct AccountScreen: View {
-    @Environment(AppModel.self) private var model
-    @Environment(AppSettings.self) private var settings
-    @Environment(AppRouter.self) private var router
+    @EnvironmentModel(AppModel.self) private var model
+    @EnvironmentModel(AppSettings.self) private var settings
+    @EnvironmentModel(AppRouter.self) private var router
     @State private var alert: AccountAlert?
 
     var body: some View {
-        let identity = AccountIdentity(model.accounts)
-        List {
-            Section {
-                AccountCard(signedIn: identity.signedIn, account: identity.account,
-                            onSignIn: {
-                                GoogleSignInModel.closeAccountPages(router)
-                                router.present(.googleSignIn)
-                            },
-                            onClick: switchChannel)
-                    .listRowInsets(EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14))
-            } header: {
-                // The page's own large title (Android's displayLarge heading above the card).
-                Text(L10n.accountIntegrations)
-                    .font(AppTheme.Typeface.display)
-                    // `Color(.label)`, not `.primary`: a List section header resolves `.primary` to its own dimmed level.
-                    .foregroundStyle(Color(.label))
-                    .textCase(nil)
-                    .accessibilityAddTraits(.isHeader)
-                    .listRowInsets(EdgeInsets(top: 8, leading: 4, bottom: 14, trailing: 4))
-            }
-
-            if identity.signedIn {
-                SettingsGroup(footer: L10n.accountProfilesHelp) {
-                    SettingsRow(symbol: "person.2.circle", title: L10n.listenAs,
-                                subtitle: identity.channelName ?? L10n.defaultYoutubeProfile,
-                                action: switchChannel)
+        WithPerceptionTracking {
+            let identity = AccountIdentity(model.accounts)
+            List {
+                Section {
+                    AccountCard(signedIn: identity.signedIn, account: identity.account,
+                                onSignIn: {
+                                    GoogleSignInModel.closeAccountPages(router)
+                                    router.present(.googleSignIn)
+                                },
+                                onClick: switchChannel)
+                        .listRowInsets(EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14))
+                } header: {
+                    // The page's own large title (Android's displayLarge heading above the card).
+                    Text(L10n.accountIntegrations)
+                        .font(AppTheme.Typeface.display)
+                        // `Color(.label)`, not `.primary`: a List section header resolves `.primary` to its own dimmed level.
+                        .foregroundStyle(Color(.label))
+                        .textCase(nil)
+                        .accessibilityAddTraits(.isHeader)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 4, bottom: 14, trailing: 4))
                 }
-                SettingsGroup {
-                    SettingsCenteredActionRow(label: L10n.signOut) {
-                        Task { await model.accounts.signOut() }
+
+                if identity.signedIn {
+                    SettingsGroup(footer: L10n.accountProfilesHelp) {
+                        SettingsRow(symbol: "person.2.circle", title: L10n.listenAs,
+                                    subtitle: identity.channelName ?? L10n.defaultYoutubeProfile,
+                                    action: switchChannel)
+                    }
+                    SettingsGroup {
+                        SettingsCenteredActionRow(label: L10n.signOut) {
+                            Task { await model.accounts.signOut() }
+                        }
+                    }
+                }
+
+                SettingsGroup(header: L10n.richPresence, footer: L10n.richPresenceFooter) {
+                    SettingsRow(symbol: AppSymbol.discord, title: L10n.discord,
+                                subtitle: AccountScrobbling.discordSubtitle(settings)) {
+                        router.open(.discord)
+                    }
+                }
+
+                if AppSettings.scrobblingAvailable {
+                    scrobblingGroups
+                } else {
+                    // Left in place rather than dropped (as on Android): a section that vanishes reads
+                    // as a feature that never existed, and this one is coming back.
+                    SettingsGroup(header: L10n.scrobbling, footer: L10n.scrobblingPausedFooter) {
+                        SettingsRow(symbol: "cloud.fill", title: "ListenBrainz", subtitle: L10n.backInFutureVersion, enabled: false)
+                        SettingsRow(symbol: AppSymbol.history, title: "Last.fm", subtitle: L10n.backInFutureVersion, enabled: false)
                     }
                 }
             }
-
-            SettingsGroup(header: L10n.richPresence, footer: L10n.richPresenceFooter) {
-                SettingsRow(symbol: AppSymbol.discord, title: L10n.discord,
-                            subtitle: AccountScrobbling.discordSubtitle(settings)) {
-                    router.open(.discord)
+            .settingsGroupList()
+            .compatContentMargins(.bottom, 24)
+            .navigationTitle(L10n.accountScrobbling)
+            .navigationBarTitleDisplayMode(.inline)
+            .accountAlert($alert) { which in
+                switch which {
+                case .lastfmLogin:
+                    LastfmLoginAlert(onDismiss: closeAlert,
+                                     signIn: AccountScrobbling.liveLastfmSignIn(settings: settings))
+                default:
+                    ListenBrainzTokenAlert(onDismiss: closeAlert)
                 }
             }
-
-            if AppSettings.scrobblingAvailable {
-                scrobblingGroups
-            } else {
-                // Left in place rather than dropped (as on Android): a section that vanishes reads
-                // as a feature that never existed, and this one is coming back.
-                SettingsGroup(header: L10n.scrobbling, footer: L10n.scrobblingPausedFooter) {
-                    SettingsRow(symbol: "cloud.fill", title: "ListenBrainz", subtitle: L10n.backInFutureVersion, enabled: false)
-                    SettingsRow(symbol: AppSymbol.history, title: "Last.fm", subtitle: L10n.backInFutureVersion, enabled: false)
+            #if DEBUG
+            .onAppear {
+                if let open = AccountDebugLaunch.takeAlert(.listenBrainzToken) ?? AccountDebugLaunch.takeAlert(.lastfmLogin) {
+                    present(open)
                 }
             }
+            #endif
         }
-        .settingsGroupList()
-        .contentMargins(.bottom, 24, for: .scrollContent)
-        .navigationTitle(L10n.accountScrobbling)
-        .navigationBarTitleDisplayMode(.inline)
-        .accountAlert($alert) { which in
-            switch which {
-            case .lastfmLogin:
-                LastfmLoginAlert(onDismiss: closeAlert,
-                                 signIn: AccountScrobbling.liveLastfmSignIn(settings: settings))
-            default:
-                ListenBrainzTokenAlert(onDismiss: closeAlert)
-            }
-        }
-        #if DEBUG
-        .onAppear {
-            if let open = AccountDebugLaunch.takeAlert(.listenBrainzToken) ?? AccountDebugLaunch.takeAlert(.lastfmLogin) {
-                present(open)
-            }
-        }
-        #endif
     }
 
     @ViewBuilder
     private var scrobblingGroups: some View {
-        @Bindable var settings = settings
+        @Perception.Bindable var settings = settings
         let lbConnected = AccountScrobbling.listenBrainzConnected(settings)
         let lastfmActive = AccountScrobbling.lastfmActive(settings)
         SettingsGroup(header: L10n.scrobbling, footer: L10n.scrobblingFooter) {
@@ -187,35 +189,37 @@ struct AccountCard: View {
     }
 
     var body: some View {
-        let content = HStack(spacing: 14) {
-            AccountAvatar(url: account?.thumbnailUrl, size: 52)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(account?.name ?? (signedIn ? L10n.signedIn : L10n.notSignedIn))
-                    .font(AppTheme.Typeface.titleLarge)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Text(Self.subtitle(signedIn: signedIn, account: account))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+        WithPerceptionTracking {
+            let content = HStack(spacing: 14) {
+                AccountAvatar(url: account?.thumbnailUrl, size: 52)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(account?.name ?? (signedIn ? L10n.signedIn : L10n.notSignedIn))
+                        .font(AppTheme.Typeface.titleLarge)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(Self.subtitle(signedIn: signedIn, account: account))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if !signedIn { SettingsChevron() }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if !signedIn { SettingsChevron() }
-        }
-        .contentShape(Rectangle())
+            .contentShape(Rectangle())
 
-        if !signedIn {
-            Button(action: onSignIn) { content }
-                .buttonStyle(SettingsRowButtonStyle())
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("account.card")
-        } else if let onClick {
-            Button(action: onClick) { content }
-                .buttonStyle(SettingsRowButtonStyle())
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("account.card")
-        } else {
-            content.accessibilityElement(children: .combine)
+            if !signedIn {
+                Button(action: onSignIn) { content }
+                    .buttonStyle(SettingsRowButtonStyle())
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("account.card")
+            } else if let onClick {
+                Button(action: onClick) { content }
+                    .buttonStyle(SettingsRowButtonStyle())
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("account.card")
+            } else {
+                content.accessibilityElement(children: .combine)
+            }
         }
     }
 }
@@ -228,22 +232,24 @@ struct AccountAvatar: View {
     var placeholderSymbol = "person.fill"
 
     var body: some View {
-        Group {
-            if let url, let parsed = URL(string: url) {
-                ArtworkImage(url: parsed, cornerRadius: 0, placeholderSymbol: placeholderSymbol)
-            } else {
-                ZStack {
-                    Color(.systemGray4)
-                    Image(systemName: placeholderSymbol)
-                        .font(.system(size: size * 0.42))
-                        .foregroundStyle(.secondary)
+        WithPerceptionTracking {
+            Group {
+                if let url, let parsed = URL(string: url) {
+                    ArtworkImage(url: parsed, cornerRadius: 0, placeholderSymbol: placeholderSymbol)
+                } else {
+                    ZStack {
+                        Color(.systemGray4)
+                        Image(systemName: placeholderSymbol)
+                            .font(.system(size: size * 0.42))
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
+            .frame(width: size, height: size)
+            .clipShape(Circle())
+            .overlay(Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
+            .accessibilityHidden(true)
         }
-        .frame(width: size, height: size)
-        .clipShape(Circle())
-        .overlay(Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
-        .accessibilityHidden(true)
     }
 }
 
@@ -258,24 +264,26 @@ struct AccountSwitchRow: View {
     let onTap: () -> Void
 
     var body: some View {
-        HStack(spacing: 0) {
-            Button(action: onTap) {
-                HStack(spacing: 0) {
-                    SettingsIcon(symbol: symbol)
-                    Spacer().frame(width: SettingsMetrics.iconGap)
-                    SettingsRowText(title: title, subtitle: subtitle)
+        WithPerceptionTracking {
+            HStack(spacing: 0) {
+                Button(action: onTap) {
+                    HStack(spacing: 0) {
+                        SettingsIcon(symbol: symbol)
+                        Spacer().frame(width: SettingsMetrics.iconGap)
+                        SettingsRowText(title: title, subtitle: subtitle)
+                    }
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
+                .buttonStyle(SettingsRowButtonStyle())
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isButton)
+                Spacer(minLength: 12)
+                Toggle(title, isOn: $isOn)
+                    .labelsHidden()
+                    .tint(Color.accentColor)
+                    .compatSelectionFeedback(trigger: isOn)
             }
-            .buttonStyle(SettingsRowButtonStyle())
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isButton)
-            Spacer(minLength: 12)
-            Toggle(title, isOn: $isOn)
-                .labelsHidden()
-                .tint(Color.accentColor)
-                .sensoryFeedback(.selection, trigger: isOn)
+            .frame(minHeight: 28)
         }
-        .frame(minHeight: 28)
     }
 }

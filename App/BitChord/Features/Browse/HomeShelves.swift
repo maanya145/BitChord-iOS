@@ -13,26 +13,28 @@ struct BrowseSectionHeader: View {
     var trailing: AnyView?
 
     var body: some View {
-        HStack(alignment: .center, spacing: 8) {
-            VStack(alignment: .leading, spacing: 0) {
-                Text(ShelfLocalization.title(title))
-                    .font(BrowseFont.headline)
-                    .foregroundStyle(.primary)
-                    .lineLimit(2)
-                    .accessibilityAddTraits(.isHeader)
-                let strapline = ShelfLocalization.subtitle(subtitle)
-                if !strapline.trimmingCharacters(in: .whitespaces).isEmpty {
-                    Text(strapline)
-                        .font(BrowseFont.title)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+        WithPerceptionTracking {
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(ShelfLocalization.title(title))
+                        .font(BrowseFont.headline)
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .accessibilityAddTraits(.isHeader)
+                    let strapline = ShelfLocalization.subtitle(subtitle)
+                    if !strapline.trimmingCharacters(in: .whitespaces).isEmpty {
+                        Text(strapline)
+                            .font(BrowseFont.title)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if let trailing { trailing }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if let trailing { trailing }
+            .padding(.horizontal, BrowseMetrics.gutter)
+            .padding(.vertical, 10)
         }
-        .padding(.horizontal, BrowseMetrics.gutter)
-        .padding(.vertical, 10)
     }
 }
 
@@ -44,21 +46,23 @@ struct HomeShelfRow: View {
     var onMenu: ((ShelfItem) -> Void)?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            BrowseSectionHeader(title: shelf.title, subtitle: shelf.subtitle)
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: BrowseMetrics.cardSpacing) {
-                    ForEach(Array(shelf.items.enumerated()), id: \.offset) { index, item in
-                        HomeShelfCard(item: item)
-                            .cardGestures(item: item, onOpen: onOpen, onMenu: onMenu)
-                            .prefetchingCovers(after: index, in: shelf.items, ahead: 6, pixels: ArtworkSize.card) { [$0.thumbnailUrl] }
+        WithPerceptionTracking {
+            VStack(alignment: .leading, spacing: 0) {
+                BrowseSectionHeader(title: shelf.title, subtitle: shelf.subtitle)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: BrowseMetrics.cardSpacing) {
+                        ForEach(Array(shelf.items.enumerated()), id: \.offset) { index, item in
+                            HomeShelfCard(item: item)
+                                .cardGestures(item: item, onOpen: onOpen, onMenu: onMenu)
+                                .prefetchingCovers(after: index, in: shelf.items, ahead: 6, pixels: ArtworkSize.card) { [$0.thumbnailUrl] }
+                        }
                     }
+                    .padding(.horizontal, BrowseMetrics.gutter)
                 }
-                .padding(.horizontal, BrowseMetrics.gutter)
+                .compatScrollClipDisabled()
             }
-            .scrollClipDisabled()
+            .padding(.bottom, BrowseMetrics.shelfBottom)
         }
-        .padding(.bottom, BrowseMetrics.shelfBottom)
     }
 }
 
@@ -77,22 +81,24 @@ struct HomeShelfCard: View {
     let item: ShelfItem
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            CroppedArtwork(raw: item.thumbnailUrl, pixels: ArtworkSize.card, width: BrowseMetrics.shelfCardWidth, cornerRadius: 12)
-            Text(item.title)
-                .font(BrowseFont.title)
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .padding(.top, 10)
-            Text(ShelfLocalization.cardSubtitle(item.subtitle))
-                .font(BrowseFont.body)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+        WithPerceptionTracking {
+            VStack(alignment: .leading, spacing: 0) {
+                CroppedArtwork(raw: item.thumbnailUrl, pixels: ArtworkSize.card, width: BrowseMetrics.shelfCardWidth, cornerRadius: 12)
+                Text(item.title)
+                    .font(BrowseFont.title)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .padding(.top, 10)
+                Text(ShelfLocalization.cardSubtitle(item.subtitle))
+                    .font(BrowseFont.body)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .frame(width: BrowseMetrics.shelfCardWidth, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("shelfCard")
         }
-        .frame(width: BrowseMetrics.shelfCardWidth, alignment: .leading)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityIdentifier("shelfCard")
     }
 }
 
@@ -104,11 +110,13 @@ struct HeroShelf: View {
     var onMenu: ((ShelfItem) -> Void)?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            BrowseSectionHeader(title: shelf.title, subtitle: shelf.subtitle)
-            HeroCardsRow(items: shelf.items, width: width, onOpen: onOpen, onMenu: onMenu)
+        WithPerceptionTracking {
+            VStack(alignment: .leading, spacing: 0) {
+                BrowseSectionHeader(title: shelf.title, subtitle: shelf.subtitle)
+                HeroCardsRow(items: shelf.items, width: width, onOpen: onOpen, onMenu: onMenu)
+            }
+            .padding(.bottom, BrowseMetrics.shelfBottom)
         }
-        .padding(.bottom, BrowseMetrics.shelfBottom)
     }
 }
 
@@ -119,18 +127,20 @@ private struct HeroCardsRow: View {
     var onMenu: ((ShelfItem) -> Void)?
 
     var body: some View {
-        let cardWidth = BrowseMetrics.heroCardWidth(width)
-        ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(spacing: BrowseMetrics.cardSpacing) {
-                ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                    HeroCard(item: item, width: cardWidth)
-                        .cardGestures(item: item, onOpen: onOpen, onMenu: onMenu)
-                        .prefetchingCovers(after: index, in: items, ahead: 2, pixels: ArtworkSize.header) { [$0.thumbnailUrl] }
+        WithPerceptionTracking {
+            let cardWidth = BrowseMetrics.heroCardWidth(width)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: BrowseMetrics.cardSpacing) {
+                    ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+                        HeroCard(item: item, width: cardWidth)
+                            .cardGestures(item: item, onOpen: onOpen, onMenu: onMenu)
+                            .prefetchingCovers(after: index, in: items, ahead: 2, pixels: ArtworkSize.header) { [$0.thumbnailUrl] }
+                    }
                 }
+                .padding(.horizontal, BrowseMetrics.gutter)
             }
-            .padding(.horizontal, BrowseMetrics.gutter)
+            .compatScrollClipDisabled()
         }
-        .scrollClipDisabled()
     }
 }
 
@@ -140,19 +150,21 @@ struct HeroCard: View {
     let width: CGFloat
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-        // The artwork is square and the card isn't: it fills the card's own frame and is cropped
-        // to it, rather than sizing the card.
-        Color.clear
-            .frame(width: width, height: width / BrowseMetrics.heroCardRatio)
-            .overlay { ArtworkImage(item.thumbnailUrl, pixels: ArtworkSize.header, cornerRadius: 0) }
-            .overlay(alignment: .bottomLeading) { caption }
-            .clipShape(shape)
-            .overlay(shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
-            .contentShape(shape)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityIdentifier("heroCard")
+        WithPerceptionTracking {
+            let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+            // The artwork is square and the card isn't: it fills the card's own frame and is cropped
+            // to it, rather than sizing the card.
+            Color.clear
+                .frame(width: width, height: width / BrowseMetrics.heroCardRatio)
+                .overlay { ArtworkImage(item.thumbnailUrl, pixels: ArtworkSize.header, cornerRadius: 0) }
+                .overlay(alignment: .bottomLeading) { caption }
+                .clipShape(shape)
+                .overlay(shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+                .contentShape(shape)
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityIdentifier("heroCard")
+        }
     }
 
     private var caption: some View {
@@ -185,35 +197,37 @@ struct RecentShelf: View {
     let onOpen: (ShelfItem) -> Void
     var onMenu: ((ShelfItem) -> Void)?
 
-    @Environment(AppSettings.self) private var settings
+    @EnvironmentModel(AppSettings.self) private var settings
     private static let tracksPerColumn = 4
 
     var body: some View {
-        let isList = settings.homeRecentsViewType == .list
-        VStack(alignment: .leading, spacing: 0) {
-            BrowseSectionHeader(title: shelf.title, subtitle: shelf.subtitle, trailing: AnyView(toggle(isList: isList)))
-            if isList {
-                let columnWidth = BrowseMetrics.trackColumnWidth(width)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(alignment: .top, spacing: 12) {
-                        ForEach(Array(columns.enumerated()), id: \.offset) { _, column in
-                            VStack(spacing: 0) {
-                                ForEach(Array(column.enumerated()), id: \.offset) { _, item in
-                                    RecentTrackRow(item: item, onOpen: onOpen, onMenu: onMenu)
+        WithPerceptionTracking {
+            let isList = settings.homeRecentsViewType == .list
+            VStack(alignment: .leading, spacing: 0) {
+                BrowseSectionHeader(title: shelf.title, subtitle: shelf.subtitle, trailing: AnyView(toggle(isList: isList)))
+                if isList {
+                    let columnWidth = BrowseMetrics.trackColumnWidth(width)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(alignment: .top, spacing: 12) {
+                            ForEach(Array(columns.enumerated()), id: \.offset) { _, column in
+                                VStack(spacing: 0) {
+                                    ForEach(Array(column.enumerated()), id: \.offset) { _, item in
+                                        RecentTrackRow(item: item, onOpen: onOpen, onMenu: onMenu)
+                                    }
                                 }
+                                .frame(width: columnWidth, alignment: .top)
                             }
-                            .frame(width: columnWidth, alignment: .top)
                         }
+                        .padding(.horizontal, BrowseMetrics.gutter)
                     }
-                    .padding(.horizontal, BrowseMetrics.gutter)
+                    // A free-scrolling row, as HomeScreen.kt's plain LazyRow (no snapping).
+                    .compatScrollClipDisabled()
+                } else {
+                    HeroCardsRow(items: shelf.items, width: width, onOpen: onOpen, onMenu: onMenu)
                 }
-                // A free-scrolling row, as HomeScreen.kt's plain LazyRow (no snapping).
-                .scrollClipDisabled()
-            } else {
-                HeroCardsRow(items: shelf.items, width: width, onOpen: onOpen, onMenu: onMenu)
             }
+            .padding(.bottom, BrowseMetrics.shelfBottom)
         }
-        .padding(.bottom, BrowseMetrics.shelfBottom)
     }
 
     private var columns: [[ShelfItem]] {
@@ -246,46 +260,44 @@ private struct RecentTrackRow: View {
     var onMenu: ((ShelfItem) -> Void)?
 
     var body: some View {
-        HStack(spacing: 12) {
-            CroppedArtwork(raw: item.thumbnailUrl, pixels: ArtworkSize.row, width: 48, cornerRadius: 7)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(item.title)
-                    .font(BrowseFont.title)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Text(item.subtitle)
-                    .font(BrowseFont.body)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if let onMenu {
-                Button {
-                    onMenu(item)
-                } label: {
-                    Image(systemName: AppSymbol.more)
-                        .font(.system(size: 16, weight: .semibold))
+        WithPerceptionTracking {
+            HStack(spacing: 12) {
+                CroppedArtwork(raw: item.thumbnailUrl, pixels: ArtworkSize.row, width: 48, cornerRadius: 7)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(item.title)
+                        .font(BrowseFont.title)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(item.subtitle)
+                        .font(BrowseFont.body)
                         .foregroundStyle(.secondary)
-                        .frame(width: 36, height: 36)
-                        .contentShape(Circle())
+                        .lineLimit(1)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L10n.more)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if let onMenu {
+                    Button {
+                        onMenu(item)
+                    } label: {
+                        Image(systemName: AppSymbol.more)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 36, height: 36)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L10n.more)
+                }
             }
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+            .onTapGesture { onOpen(item) }
+            .onLongPressGesture(minimumDuration: 0.4) { onMenu?(item) }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { onOpen(item) }
+            .compatAccessibilityAction(named: L10n.more, isEnabled: onMenu != nil && item.hasCardMenu) { onMenu?(item) }
+            .accessibilityIdentifier("recentTrack")
         }
-        .padding(.vertical, 4)
-        .contentShape(Rectangle())
-        .onTapGesture { onOpen(item) }
-        .onLongPressGesture(minimumDuration: 0.4) { onMenu?(item) }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { onOpen(item) }
-        .accessibilityActions {
-            if let onMenu, item.hasCardMenu {
-                Button(L10n.more) { onMenu(item) }
-            }
-        }
-        .accessibilityIdentifier("recentTrack")
     }
 }
 
@@ -297,13 +309,9 @@ extension View {
             .onTapGesture { onOpen(item) }
             .onLongPressGesture(minimumDuration: 0.4) { onMenu?(item) }
             .accessibilityAction { onOpen(item) }
-            .accessibilityActions {
-                // Only where holding the card opens something: not on a mood page's cards, and
-                // not on an artist (MainActivity's onBrowseLongPress skips artists).
-                if let onMenu, item.hasCardMenu {
-                    Button(L10n.more) { onMenu(item) }
-                }
-            }
+            // Only where holding the card opens something: not on a mood page's cards, and
+            // not on an artist (MainActivity's onBrowseLongPress skips artists).
+            .compatAccessibilityAction(named: L10n.more, isEnabled: onMenu != nil && item.hasCardMenu) { onMenu?(item) }
     }
 }
 

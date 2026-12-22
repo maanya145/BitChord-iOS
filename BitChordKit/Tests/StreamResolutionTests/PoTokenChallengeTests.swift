@@ -98,7 +98,7 @@ final class PoTokenChallengeTests: XCTestCase {
         for cancelBeforeItStarts in [false, true] {
             let hungCall = Latch()
             let backstop = Task { try? await Task.sleep(nanoseconds: 30_000_000_000); hungCall.open() }
-            let started = ContinuousClock.now
+            let started = MonotonicClock.now
             let waiter = Task { try await withStreamTimeout(30) { await hungCall.wait(); return 1 } }
             if !cancelBeforeItStarts { try? await Task.sleep(nanoseconds: 100_000_000) }
             waiter.cancel()

@@ -36,12 +36,12 @@ final class ScrobblingSettingsTests: XCTestCase {
         let singles = { stub.requests.filter { String(decoding: $0.body, as: UTF8.self).contains("\"single\"") } }
 
         observer.playback(didStart: next, durationMs: 180_000, isPlaying: true, previous: skipped, previousListened: false, previousPositionMs: 10_000)
-        try await Task.sleep(for: .milliseconds(500))
+        try await Task.sleep(span: .milliseconds(500))
         XCTAssertTrue(singles().isEmpty, "a skip ten seconds in is not a listen")
 
         observer.playback(didStart: next, durationMs: 180_000, isPlaying: true, previous: ended, previousListened: true, previousPositionMs: 180_000)
         let deadline = Date().addingTimeInterval(5)
-        while singles().isEmpty, Date() < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        while singles().isEmpty, Date() < deadline { try await Task.sleep(span: .milliseconds(50)) }
         XCTAssertEqual(singles().count, 1, "a track that played to its end is")
     }
 
@@ -109,14 +109,14 @@ final class ScrobblingSettingsTests: XCTestCase {
 
     func testTheAccountScreenRendersSignedOutAndWithEveryScrobblerOn() {
         let plain = makeAccountTestApp()
-        accountHostAndLayOut(NavigationStack { AccountScreen() }.accountTestEnvironment(plain))
+        accountHostAndLayOut(NBNavigationStack { AccountScreen() }.accountTestEnvironment(plain))
 
         let settings = makeAccountTestSettings()
         settings.listenBrainzToken = "lb"
         settings.listenBrainzEnabled = true
         AccountScrobbling.didSignInToLastfm(LastFMSessionInfo(username: "maya", sessionKey: "sk"), settings: settings)
         let busy = makeAccountTestApp(settings: settings)
-        accountHostAndLayOut(NavigationStack { AccountScreen() }.accountTestEnvironment(busy))
+        accountHostAndLayOut(NBNavigationStack { AccountScreen() }.accountTestEnvironment(busy))
     }
 
     func testTheScrobblingAlertsRender() {

@@ -1,6 +1,6 @@
 import CoreGraphics
 import Foundation
-import Observation
+import Perception
 
 /// The page tint for whichever artwork a page is showing — `rememberArtworkPalette`.
 ///
@@ -19,9 +19,9 @@ import Observation
 /// nothing to wait for and nothing to fade. Only a sleeve genuinely being seen for
 /// the first time starts from the theme's own colours and warms into its own.
 @MainActor
-@Observable
+@Perceptible
 public final class ArtworkTintModel {
-    @ObservationIgnored private let cache: ArtworkPaletteCache
+    @PerceptionIgnored private let cache: ArtworkPaletteCache
 
     /// The artwork the loaded state belongs to.
     public private(set) var artworkURL: URL?
@@ -85,15 +85,15 @@ public final class ArtworkTintModel {
 /// the video id) drops the carried mesh; the crossfade keeps the old one drawn
 /// until the new one arrives anyway.
 @MainActor
-@Observable
+@Perceptible
 public final class ArtworkMeshModel {
-    @ObservationIgnored private let cache: ArtworkPaletteCache
-    @ObservationIgnored private var trackID: String?
-    @ObservationIgnored private var artworkURL: URL?
+    @PerceptionIgnored private let cache: ArtworkPaletteCache
+    @PerceptionIgnored private var trackID: String?
+    @PerceptionIgnored private var artworkURL: URL?
     /// What the mesh on screen was actually read from: nil while it is a
     /// carry-over from the previous cover, so the carried mesh isn't mistaken for
     /// this cover's own answer.
-    @ObservationIgnored private var meshURL: URL?
+    @PerceptionIgnored private var meshURL: URL?
 
     public private(set) var mesh: ArtworkMesh?
 
@@ -162,11 +162,11 @@ public final class ArtworkMeshModel {
 /// the sleeve's own once read; drive a ``ThemingTransition`` of
 /// ``MeshGradientColors`` off ``palette`` for the 1.4 s crossfade.
 @MainActor
-@Observable
+@Perceptible
 public final class MeshPaletteModel {
-    @ObservationIgnored private let cache: ArtworkPaletteCache
-    @ObservationIgnored private var artworkURL: URL?
-    @ObservationIgnored private var loaded = false
+    @PerceptionIgnored private let cache: ArtworkPaletteCache
+    @PerceptionIgnored private var artworkURL: URL?
+    @PerceptionIgnored private var loaded = false
 
     public private(set) var palette: MeshPalette = .fallback
 

@@ -454,7 +454,7 @@ final class WidgetSnapshotObserver: PlaybackEventObserver {
             // Checked before the file is touched: after a quick skip an older cover can arrive
             // after the newer one, and must not overwrite the single shared file under it.
             guard let self, self.lastArtworkURL == raw, var snapshot = self.lastWritten else { return }
-            let file = container.appending(path: NowPlayingSnapshot.artworkFileName)
+            let file = container.appendingPath(NowPlayingSnapshot.artworkFileName)
             guard (try? data.write(to: file, options: .atomic)) != nil else { return }
             snapshot.artworkFileName = NowPlayingSnapshot.artworkFileName
             snapshot.save(to: self.defaults)

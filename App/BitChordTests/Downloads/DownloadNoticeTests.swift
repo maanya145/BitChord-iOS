@@ -2,7 +2,7 @@ import BitChordCore
 import Downloads
 import Foundation
 import InnerTube
-import Observation
+import Perception
 import SwiftUI
 import XCTest
 @testable import BitChord

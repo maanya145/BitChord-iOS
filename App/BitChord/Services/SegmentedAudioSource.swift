@@ -109,7 +109,7 @@ struct SegmentedAudioSource: AudioRangeDataSource {
     /// segment sat at 1.75 MB of 2.54 MB for five minutes while the next arrived in under a second),
     /// and it costs a round trip, so this is short: 10 s is a long gap for a player waiting
     /// on its first audio, and long enough for a slow first byte on a busy link.
-    static let stallWindow: Duration = .seconds(10)
+    static let stallWindow: TimeSpan = .seconds(10)
     /// What a window has to bring or the read is cut: 16 kB/s, 128 kbps. URLSession's limit is 30 s
     /// between bytes, which a trickle never reaches. Fixed rather than a share of the stream's
     /// bitrate: an add-on's segmented copies are lossless or Atmos, several times this, and a
@@ -120,7 +120,7 @@ struct SegmentedAudioSource: AudioRangeDataSource {
     /// nothing are the 30 s URLSession gave a dead read, so a dead link fails no later than before.
     /// The loader's retries then carry on from the byte reached (`serveBytes`).
     static let maxCuts = 2
-    static let waitOutStallWindow: StallTimer = { try await Task.sleep(for: SegmentedAudioSource.stallWindow) }
+    static let waitOutStallWindow: StallTimer = { try await Task.sleep(span: SegmentedAudioSource.stallWindow) }
 
     /// Whether `stream` is a playlist rather than one file.
     static func handles(_ stream: ResolvedStream) -> Bool {
@@ -253,7 +253,7 @@ struct SegmentedAudioSource: AudioRangeDataSource {
                         var renewedForRefusal = false
                         let slice = wanted.clamped(to: parts[index].offset..<(parts[index].offset + parts[index].length))
                         let progress = ReadProgress()
-                        let started = ContinuousClock.now
+                        let started = MonotonicClock.now
                         var cuts = 0
                         while progress.arrived < Int64(slice.count) {
                             try Task.checkCancellation()
@@ -448,32 +448,32 @@ final class SegmentedSources: @unchecked Sendable {
     /// must not outlive the links it was made from. Never past the expiry of the stream it was
     /// made from either, as for ``ReadAheadStreams``. Its age counts from when it started, not from
     /// when it landed: the links in it are no younger for having taken long to size.
-    private var building: [Layout: (task: Task<SegmentedAudioSource?, Never>, at: ContinuousClock.Instant, stream: ResolvedStream, token: UUID)] = [:]
+    private var building: [Layout: (task: Task<SegmentedAudioSource?, Never>, at: MonotonicClock.Instant, stream: ResolvedStream, token: UUID)] = [:]
     private struct Layout: Hashable {
         let url: URL
         let playlist: String?
     }
-    static let reuseFor: Duration = .seconds(ReadAheadStreams.freshness)
+    static let reuseFor: TimeSpan = .seconds(ReadAheadStreams.freshness)
     /// Longest a start waits for the layout before playing the stream the old way. Only the wait
     /// ends here: the layout goes on and is kept. On a saturated link one can take longer than this,
     /// and cancelled, it started again from nothing at each open and never landed.
-    static let layoutDeadline: Duration = .seconds(8)
+    static let layoutDeadline: TimeSpan = .seconds(8)
     /// How often a row nobody is listening to yet looks at whether somebody has started to.
-    private static let listeningPoll: Duration = .milliseconds(150)
+    private static let listeningPoll: TimeSpan = .milliseconds(150)
     private let playlistText: @Sendable (URL, [String: String]) async throws -> String
     private let fetch: SegmentedAudioSource.Fetch
     private let readSegment: SegmentedAudioSource.ReadSegment?
     private let stallTimer: SegmentedAudioSource.StallTimer
-    private let now: @Sendable () -> ContinuousClock.Instant
-    private let deadline: Duration
+    private let now: @Sendable () -> MonotonicClock.Instant
+    private let deadline: TimeSpan
 
     init(
         playlistText: @escaping @Sendable (URL, [String: String]) async throws -> String,
         fetch: @escaping SegmentedAudioSource.Fetch,
         readSegment: SegmentedAudioSource.ReadSegment? = nil,
         stallTimer: @escaping SegmentedAudioSource.StallTimer = SegmentedAudioSource.waitOutStallWindow,
-        now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
-        layoutDeadline: Duration = SegmentedSources.layoutDeadline
+        now: @escaping @Sendable () -> MonotonicClock.Instant = { .now },
+        layoutDeadline: TimeSpan = SegmentedSources.layoutDeadline
     ) {
         self.playlistText = playlistText
         self.fetch = fetch
@@ -594,7 +594,7 @@ final class SegmentedSources: @unchecked Sendable {
             let token = UUID()
             // Its own task, which no waiter's deadline or skip cancels.
             let task = Task<SegmentedAudioSource?, Never> {
-                let started = ContinuousClock.now
+                let started = MonotonicClock.now
                 do {
                     let source = try await SegmentedAudioSource.make(stream, playlistText: { url, headers in
                         if url == stream.url, let text { return text }
@@ -625,7 +625,7 @@ final class SegmentedSources: @unchecked Sendable {
         while !Task.isCancelled, await !listening() {
             if let answer = await withDeadline(Self.listeningPoll, landed) { return answer }
         }
-        let started = ContinuousClock.now
+        let started = MonotonicClock.now
         if let answer = await withDeadline(deadline, landed) { return answer }
         if !Task.isCancelled {
             TrackLog.d("AudioCache", "segmented stream plays uncached after \(TrackLog.ms(since: started))ms; its layout goes on for the next open")

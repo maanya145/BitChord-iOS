@@ -14,7 +14,7 @@ import SwiftUI
 struct PlaylistPickerSheet: View {
     let songs: [Song]
 
-    @Environment(AppModel.self) private var model
+    @EnvironmentModel(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var creating: Bool
     @State private var selection = PlaylistPickerSelection()
@@ -27,22 +27,24 @@ struct PlaylistPickerSheet: View {
     }
 
     var body: some View {
-        Group {
-            if creating {
-                NewPlaylistForm(onBack: songs.isEmpty ? nil : { creating = false }) { title, privacy in
-                    let seeds = songs
-                    close()
-                    Task { await store.createPlaylist(title: title, privacy: privacy, songs: seeds) }
+        WithPerceptionTracking {
+            Group {
+                if creating {
+                    NewPlaylistForm(onBack: songs.isEmpty ? nil : { creating = false }) { title, privacy in
+                        let seeds = songs
+                        close()
+                        Task { await store.createPlaylist(title: title, privacy: privacy, songs: seeds) }
+                    }
+                } else {
+                    picker
                 }
-            } else {
-                picker
             }
+            .compatPresentationDragIndicatorVisible()
+            .task { await store.loadPlaylists() }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("sheet.playlistPicker")
+            .inAppLayoutDirection()
         }
-        .presentationDragIndicator(.visible)
-        .task { await store.loadPlaylists() }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("sheet.playlistPicker")
-        .inAppLayoutDirection()
     }
 
     private var picker: some View {
@@ -91,7 +93,7 @@ struct PlaylistPickerSheet: View {
             .padding(.top, 12)
             .padding(.bottom, 24)
         }
-        .scrollBounceBehavior(.basedOnSize)
+        .compatScrollBounceBasedOnSize()
     }
 
     /// One line for the whole batch, saying the outcome that matters most (MainActivity's `onAdd`).
@@ -151,33 +153,35 @@ private struct PlaylistRow: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 16) {
-                ArtworkImage(playlist.thumbnailUrl, pixels: ArtworkSize.row, cornerRadius: 7)
-                    .artworkFrame(44, cornerRadius: 7)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(playlist.title)
-                        .font(CollectionsType.body)
-                        .lineLimit(1)
-                    if !playlist.subtitle.isEmpty {
-                        Text(playlist.subtitle)
-                            .font(CollectionsType.bodySmall)
-                            .foregroundStyle(.secondary)
+        WithPerceptionTracking {
+            Button(action: action) {
+                HStack(spacing: 16) {
+                    ArtworkImage(playlist.thumbnailUrl, pixels: ArtworkSize.row, cornerRadius: 7)
+                        .artworkFrame(44, cornerRadius: 7)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(playlist.title)
+                            .font(CollectionsType.body)
                             .lineLimit(1)
+                        if !playlist.subtitle.isEmpty {
+                            Text(playlist.subtitle)
+                                .font(CollectionsType.bodySmall)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 22, weight: .regular))
+                        .foregroundStyle(selected ? Color.accentColor : Color.secondary)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 22, weight: .regular))
-                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                .padding(.horizontal, 22)
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 22)
-            .padding(.vertical, 8)
-            .contentShape(Rectangle())
+            .buttonStyle(SheetRowButtonStyle())
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityIdentifier("picker.playlist")
         }
-        .buttonStyle(SheetRowButtonStyle())
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("picker.playlist")
     }
 }
 
@@ -193,39 +197,41 @@ struct NewPlaylistForm: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                SheetPanelHeader(title: L10n.newPlaylist, subtitle: L10n.savedToYoutubeMusicAccount, onBack: onBack)
-                SheetDivider()
-                PillNameField(placeholder: L10n.playlistName, text: $name, focused: $focused, onSubmit: submit)
-                SheetHeading(text: L10n.whoCanSeeIt.uppercased(with: LanguageBundle.locale))
-                HStack(spacing: 8) {
-                    ForEach(PlaylistPrivacy.allCases, id: \.self) { option in
-                        PrivacyPill(option: option, selected: option == privacy) { privacy = option }
+        WithPerceptionTracking {
+            ScrollView {
+                VStack(spacing: 0) {
+                    SheetPanelHeader(title: L10n.newPlaylist, subtitle: L10n.savedToYoutubeMusicAccount, onBack: onBack)
+                    SheetDivider()
+                    PillNameField(placeholder: L10n.playlistName, text: $name, focused: $focused, onSubmit: submit)
+                    SheetHeading(text: L10n.whoCanSeeIt.uppercased(with: LanguageBundle.locale))
+                    HStack(spacing: 8) {
+                        ForEach(PlaylistPrivacy.allCases, id: \.self) { option in
+                            PrivacyPill(option: option, selected: option == privacy) { privacy = option }
+                        }
+                        Spacer(minLength: 0)
                     }
-                    Spacer(minLength: 0)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 4)
+                    Button(action: submit) {
+                        Text(L10n.createPlaylist).font(CollectionsType.title).frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .buttonBorderShape(.capsule)
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .padding(.horizontal, 22)
+                    .padding(.top, 20)
+                    .accessibilityIdentifier("playlist.create")
                 }
-                .padding(.horizontal, 22)
-                .padding(.vertical, 4)
-                Button(action: submit) {
-                    Text(L10n.createPlaylist).font(CollectionsType.title).frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .buttonBorderShape(.capsule)
-                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .padding(.horizontal, 22)
-                .padding(.top, 20)
-                .accessibilityIdentifier("playlist.create")
+                .padding(.top, 12)
+                .padding(.bottom, 28)
             }
-            .padding(.top, 12)
-            .padding(.bottom, 28)
+            .compatScrollBounceBasedOnSize()
+            // Opened to be typed into: the keyboard comes up with it.
+            .onAppear { focused = true }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("sheet.newPlaylist")
         }
-        .scrollBounceBehavior(.basedOnSize)
-        // Opened to be typed into: the keyboard comes up with it.
-        .onAppear { focused = true }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("sheet.newPlaylist")
     }
 
     private func submit() {
@@ -250,23 +256,25 @@ private struct PrivacyPill: View {
     }
 
     var body: some View {
-        Button {
-            Haptics.shared.play(.select)
-            action()
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: symbol).font(.system(size: 13, weight: .semibold))
-                // Android labels these with the enum's own English words too (Models.kt).
-                Text(option.label).font(CollectionsType.title)
+        WithPerceptionTracking {
+            Button {
+                Haptics.shared.play(.select)
+                action()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: symbol).font(.system(size: 13, weight: .semibold))
+                    // Android labels these with the enum's own English words too (Models.kt).
+                    Text(option.label).font(CollectionsType.title)
+                }
+                .foregroundStyle(selected ? Color.white : Color.secondary)
+                .padding(.leading, 11)
+                .padding(.trailing, 14)
+                .padding(.vertical, 7)
+                .background(selected ? Color.accentColor : Color(.secondarySystemFill), in: Capsule())
             }
-            .foregroundStyle(selected ? Color.white : Color.secondary)
-            .padding(.leading, 11)
-            .padding(.trailing, 14)
-            .padding(.vertical, 7)
-            .background(selected ? Color.accentColor : Color(.secondarySystemFill), in: Capsule())
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityIdentifier("privacy.\(option.rawValue)")
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("privacy.\(option.rawValue)")
     }
 }

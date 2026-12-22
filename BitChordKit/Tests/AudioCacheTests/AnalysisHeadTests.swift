@@ -23,7 +23,7 @@ final class AnalysisHeadTests: XCTestCase {
         await eventually { await cache.isFullyCached(key) }
         let reads = source.reads.count
         await cache.requestAnalysisHead(for: key, source: source)
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(span: .milliseconds(50))
 
         XCTAssertEqual(source.reads.count, reads, "one round per track per session")
         let prefix = await cache.cachedPrefixBytes(of: key)
@@ -126,11 +126,11 @@ final class AnalysisHeadTests: XCTestCase {
         let source = MemoryAudioSource(patternData(count: 3_000_000))
         source.failing = true
 
-        let started = ContinuousClock.now
+        let started = MonotonicClock.now
         let ready = await cache.awaitAnalysisHead(for: key, source: source, timeout: .seconds(20))
 
         XCTAssertFalse(ready)
-        XCTAssertLessThan(ContinuousClock.now - started, .seconds(10), "stopped after its rounds, not at the deadline")
+        XCTAssertLessThan(MonotonicClock.now - started, .seconds(10), "stopped after its rounds, not at the deadline")
         XCTAssertLessThanOrEqual(source.infoCalls, AudioCacheAnalysisHeads.maxRounds)
     }
 

@@ -74,7 +74,7 @@ final class DownloadsDemoService: DownloadsService {
     }
 
     func importFiles(at urls: [URL]) async -> LocalImportResult {
-        let scratch = FileManager.default.temporaryDirectory.appending(path: "downloads-demo", directoryHint: .isDirectory)
+        let scratch = FileManager.default.temporaryDirectory.appendingPath("downloads-demo", directoryHint: .isDirectory)
         return await LocalMusicImporter(library: DownloadLibrary(store: DownloadStore(root: scratch))).importItems(at: urls)
     }
     func cancelDownload(_ videoId: String) { session.forget(videoId) }

@@ -6,7 +6,7 @@ extension AudioPlayerEngine {
     /// there while the playing copy carries on. Doubled each time the playhead gets there first.
     static let swapLead: TimeInterval = 2
     /// The longest a swap holds the standby deck before it falls back to a cut.
-    static let swapDeadline: Duration = .seconds(8)
+    static let swapDeadline: TimeSpan = .seconds(8)
     /// The crossover between the two copies once both are sounding: short enough to hide nothing,
     /// long enough not to click.
     static let swapFade: TimeInterval = 0.08
@@ -46,7 +46,7 @@ extension AudioPlayerEngine {
         let deck = standby
         swapTask = Task { [weak self] in
             guard let self else { return }
-            let started = ContinuousClock.now
+            let started = MonotonicClock.now
             let crossed = await self.crossOver(to: item, on: deck, replacing: replacing)
             guard !Task.isCancelled, self.swapGeneration == generation else { return }
             self.swapTask = nil
@@ -76,14 +76,14 @@ extension AudioPlayerEngine {
     /// starts it and hands the session over. False when it never got there, or the session left
     /// `replacing` (a skip, a stop) on the way.
     private func crossOver(to item: PlayableItem, on deck: PlaybackDeck, replacing: String) async -> Bool {
-        let deadline = ContinuousClock.now + Self.swapDeadline
+        let deadline = MonotonicClock.now + Self.swapDeadline
         deck.retire(rate: rate)
         deck.volume = 0
         // Precisely timed: the copy is cued mid-song, and the two have to meet on the same moment.
         guard let entry = try? await makeEntry(for: item, on: deck, preciselyTimed: true) else { return false }
         var lead = Self.swapLead
         var cue: TimeInterval?
-        while ContinuousClock.now < deadline {
+        while MonotonicClock.now < deadline {
             guard !Task.isCancelled, currentItem?.id == replacing, deck === standby else { return false }
             // Paused (nothing to hear: the cut is as good), or the copy failed to load: no point
             // waiting out the deadline.
@@ -117,7 +117,7 @@ extension AudioPlayerEngine {
                 if deck.current === entry { deck.seek(to: next) } else { deck.setCurrent(entry, at: next) }
                 deck.preroll()
             }
-            guard (try? await Task.sleep(for: .milliseconds(10))) != nil else { return false }
+            guard (try? await Task.sleep(span: .milliseconds(10))) != nil else { return false }
         }
         return false
     }
@@ -145,15 +145,15 @@ extension AudioPlayerEngine {
         if !inStep {
             // Timed off the measured latency, as before, not the scheduling lead the trigger allows.
             let measured = crossfade.startLatency * Double(rate)
-            let due = ContinuousClock.now + .seconds(1) + .seconds(max(cue - session.position, 0) / Double(rate))
+            let due = MonotonicClock.now + .seconds(1) + .seconds(max(cue - session.position, 0) / Double(rate))
             while session.position < cue - measured {
-                guard ContinuousClock.now < due, stillOn(), (try? await Task.sleep(for: .milliseconds(5))) != nil else { return false }
+                guard MonotonicClock.now < due, stillOn(), (try? await Task.sleep(span: .milliseconds(5))) != nil else { return false }
             }
             deck.play()
         }
-        let sounding = ContinuousClock.now + .seconds(1) + .seconds(max(cue - session.position, 0) / Double(rate))
+        let sounding = MonotonicClock.now + .seconds(1) + .seconds(max(cue - session.position, 0) / Double(rate))
         while !(deck.isPlaying && deck.position > cue) {
-            guard ContinuousClock.now < sounding, stillOn(), (try? await Task.sleep(for: .milliseconds(5))) != nil else {
+            guard MonotonicClock.now < sounding, stillOn(), (try? await Task.sleep(span: .milliseconds(5))) != nil else {
                 deck.pause()
                 return false
             }
@@ -172,7 +172,7 @@ extension AudioPlayerEngine {
             let progress = Double(step) / Double(steps)
             deck.volume = TransitionGainCurve.equalPowerRise.gain(at: progress)
             session.volume = TransitionGainCurve.equalPowerFall.gain(at: progress)
-            guard (try? await Task.sleep(for: .seconds(Self.swapFade / Double(steps)))) != nil, stillOn() else {
+            guard (try? await Task.sleep(span: .seconds(Self.swapFade / Double(steps)))) != nil, stillOn() else {
                 // Whoever interrupted (a skip, a stop, another swap) has the decks now; the copy
                 // goes quiet and the session deck, whatever it holds, back to full volume.
                 deck.pause()

@@ -10,7 +10,7 @@ final class QueueMigrationTests: XCTestCase {
 
     private func restore(_ json: String) throws -> LastPlayedSnapshot? {
         let directory = try makeTemporaryDirectory()
-        try Data(json.utf8).write(to: directory.appending(path: LastPlayedStore.queueFile))
+        try Data(json.utf8).write(to: directory.appendingPath(LastPlayedStore.queueFile))
         return LastPlayedStore(store: JSONFileStore(directory: directory)).load()
     }
 
@@ -57,8 +57,8 @@ final class QueueMigrationTests: XCTestCase {
     func testTheRecordedSnapshotShapeRestores() throws {
         let fixtures = FixtureLoader(bundle: .module)
         let directory = try makeTemporaryDirectory()
-        try fixtures.data("last_played_queue.json").write(to: directory.appending(path: LastPlayedStore.queueFile))
-        try fixtures.data("last_played_state.json").write(to: directory.appending(path: LastPlayedStore.stateFile))
+        try fixtures.data("last_played_queue.json").write(to: directory.appendingPath(LastPlayedStore.queueFile))
+        try fixtures.data("last_played_state.json").write(to: directory.appendingPath(LastPlayedStore.stateFile))
         let snapshot = try XCTUnwrap(LastPlayedStore(store: JSONFileStore(directory: directory)).load())
         XCTAssertEqual(snapshot.songs.map(\.videoId), ["kffacxfA7G4", "2Vv-BfVoq4g", "JGwWNGJdvx8"])
         XCTAssertEqual(snapshot.songs.map(\.queueTier), [.context, .userQueue, .autoplay])

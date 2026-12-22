@@ -97,7 +97,7 @@ final class DiscordPresenceScreenTests: XCTestCase {
         settings.discordToken = "t"
         settings.discordAdvancedMode = true
         let app = makeAccountTestApp(settings: settings)
-        let host = accountHostAndLayOut(NavigationStack { DiscordScreen { _ in self.user } }.accountTestEnvironment(app))
+        let host = accountHostAndLayOut(NBNavigationStack { DiscordScreen { _ in self.user } }.accountTestEnvironment(app))
         accountWait { settings.discordName == "Maya" }
         XCTAssertEqual(settings.discordName, "Maya")
         XCTAssertEqual(settings.discordAvatar, user.avatar)
@@ -106,7 +106,7 @@ final class DiscordPresenceScreenTests: XCTestCase {
 
     func testTheScreenAndItsAlertsRenderConnectedAndNot() {
         let app = makeAccountTestApp()
-        accountHostAndLayOut(NavigationStack { DiscordScreen { _ in nil } }.accountTestEnvironment(app))
+        accountHostAndLayOut(NBNavigationStack { DiscordScreen { _ in nil } }.accountTestEnvironment(app))
         accountHostAndLayOut(DiscordTokenAlert(onDismiss: {}, fetchUser: { _ in nil }).accountTestEnvironment(app))
         accountHostAndLayOut(ChoiceAlert(title: L10n.status, message: L10n.statusDialogMessage,
                                          options: DiscordPresenceStatus.allCases, selected: .idle,

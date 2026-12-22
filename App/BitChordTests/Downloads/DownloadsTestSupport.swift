@@ -86,7 +86,7 @@ final class FakeDownloadsService: DownloadsService {
 /// A library on a fresh store under the temporary directory.
 @MainActor
 func makeTestDownloadLibrary(_ test: XCTestCase) -> DownloadLibrary {
-    let root = makeTemporaryDirectory(test).appending(path: "Downloads", directoryHint: .isDirectory)
+    let root = makeTemporaryDirectory(test).appendingPath("Downloads", directoryHint: .isDirectory)
     let store = DownloadStore(root: root)
     try? store.prepare()
     return DownloadLibrary(store: store)

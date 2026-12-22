@@ -17,10 +17,10 @@ import UniformTypeIdentifiers
 /// Grouped settings with search. Opened from the account avatar (signed out) or the account
 /// selector's "Open settings" (`AppRoute.settings`).
 struct SettingsScreen: View {
-    @Environment(AppModel.self) private var app
-    @Environment(AppSettings.self) private var settings
-    @Environment(AppRouter.self) private var router
-    @Environment(PlayerController.self) private var player
+    @EnvironmentModel(AppModel.self) private var app
+    @EnvironmentModel(AppSettings.self) private var settings
+    @EnvironmentModel(AppRouter.self) private var router
+    @EnvironmentModel(PlayerController.self) private var player
 
     @State private var query = ""
     @State private var metered: Bool?
@@ -42,94 +42,98 @@ struct SettingsScreen: View {
     @State private var showImporter = false
 
     var body: some View {
-        let search = SettingsSearch(query)
-        let groups = SettingsCatalog.groups(visibility: visibility, search: search)
-        ScrollViewReader { proxy in
-            List {
-                ForEach(groups) { group in
-                    SettingsGroup(header: group.header) {
-                        ForEach(Array(group.rows.enumerated()), id: \.element.id) { index, spec in
-                            let nextIsSub = index + 1 < group.rows.count && group.rows[index + 1].isSubRow
-                            rowView(spec.id)
-                                .id(spec.id)
-                                .listRowSeparator(nextIsSub ? .hidden : .automatic, edges: .bottom)
-                                .listRowSeparator(spec.isSubRow && index > 0 ? .hidden : .automatic, edges: .top)
+        WithPerceptionTracking {
+            let search = SettingsSearch(query)
+            let groups = SettingsCatalog.groups(visibility: visibility, search: search)
+            ScrollViewReader { proxy in
+                List {
+                    ForEach(groups) { group in
+                        SettingsGroup(header: group.header) {
+                            ForEach(Array(group.rows.enumerated()), id: \.element.id) { index, spec in
+                                let nextIsSub = index + 1 < group.rows.count && group.rows[index + 1].isSubRow
+                                rowView(spec.id)
+                                    .id(spec.id)
+                                    .listRowSeparator(nextIsSub ? .hidden : .automatic, edges: .bottom)
+                                    .listRowSeparator(spec.isSubRow && index > 0 ? .hidden : .automatic, edges: .top)
+                            }
+                        }
+                        .id(group.id)
+                    }
+
+                    // Read after every group has had its turn at the query, which is what makes this
+                    // an accurate "nothing here" rather than a guess.
+                    if groups.isEmpty {
+                        Section {
+                            Text(L10n.settingsSearchEmpty(query))
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity)
+                                .multilineTextAlignment(.center)
+                                .padding(.vertical, 24)
+                                .listRowBackground(Color.clear)
                         }
                     }
-                    .id(group.id)
-                }
 
-                // Read after every group has had its turn at the query, which is what makes this
-                // an accurate "nothing here" rather than a guess.
-                if groups.isEmpty {
-                    Section {
-                        Text(L10n.settingsSearchEmpty(query))
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity)
-                            .multilineTextAlignment(.center)
-                            .padding(.vertical, 24)
-                            .listRowBackground(Color.clear)
+                    // The version line is the page's colophon, not a setting: it goes when the list is
+                    // narrowed to a few rows.
+                    if search.isBlank {
+                        Section {
+                            SettingsColophon()
+                                .listRowBackground(Color.clear)
+                        }
                     }
                 }
-
-                // The version line is the page's colophon, not a setting: it goes when the list is
-                // narrowed to a few rows.
-                if search.isBlank {
-                    Section {
-                        SettingsColophon()
-                            .listRowBackground(Color.clear)
+                .settingsGroupList()
+                // What is left after a keystroke is a different list, and the offset the last one was
+                // scrolled to means nothing in it.
+                .compatOnChange(of: query) { _, _ in
+                    if let first = groups.first { proxy.scrollTo(first.id, anchor: .top) }
+                }
+            }
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: L10n.settingsSearchHint)
+            .background { SearchFieldRedraw() }
+            .navigationTitle(L10n.settings)
+            .navigationBarTitleDisplayMode(.large)
+            .nbNavigationDestination(isPresented: $openingSpotifyCanvas) { SpotifyCanvasSetupScreen() }
+            .task {
+                for await status in app.network.statusUpdates() {
+                    metered = status.isMetered
+                }
+            }
+            .sheet(item: $picking) { target in qualitySheet(target) }
+            .sheet(isPresented: $pickingDownloadQuality) { downloadQualitySheet }
+            .sheet(isPresented: $pickingAutomixPerformance) { automixPerformanceSheet }
+            .sheet(isPresented: $pickingDirectSourceStream) { directSourceStreamSheet }
+            .sheet(isPresented: $pickingLanguage) {
+                WithPerceptionTracking {
+                    AppLanguagePicker(selected: AppLanguage.current()) { language in
+                        app.setLanguage(language.code)
                     }
                 }
             }
-            .settingsGroupList()
-            // What is left after a keystroke is a different list, and the offset the last one was
-            // scrolled to means nothing in it.
-            .onChange(of: query) { _, _ in
-                if let first = groups.first { proxy.scrollTo(first.id, anchor: .top) }
+            // Asked before the picker opens rather than after a file is chosen: what is being
+            // confirmed is that this device's own history is about to be replaced, whichever file.
+            .alert(L10n.importBackupTitle, isPresented: $confirmImport) {
+                Button(L10n.chooseFile) { showImporter = true }
+                Button(L10n.cancel, role: .cancel) {}
+            } message: {
+                Text(L10n.importBackupWarning)
             }
-        }
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: L10n.settingsSearchHint)
-        .background { SearchFieldRedraw() }
-        .navigationTitle(L10n.settings)
-        .navigationBarTitleDisplayMode(.large)
-        .navigationDestination(isPresented: $openingSpotifyCanvas) { SpotifyCanvasSetupScreen() }
-        .task {
-            for await status in app.network.statusUpdates() {
-                metered = status.isMetered
-            }
-        }
-        .sheet(item: $picking) { target in qualitySheet(target) }
-        .sheet(isPresented: $pickingDownloadQuality) { downloadQualitySheet }
-        .sheet(isPresented: $pickingAutomixPerformance) { automixPerformanceSheet }
-        .sheet(isPresented: $pickingDirectSourceStream) { directSourceStreamSheet }
-        .sheet(isPresented: $pickingLanguage) {
-            AppLanguagePicker(selected: AppLanguage.current()) { language in
-                app.setLanguage(language.code)
-            }
-        }
-        // Asked before the picker opens rather than after a file is chosen: what is being
-        // confirmed is that this device's own history is about to be replaced, whichever file.
-        .alert(L10n.importBackupTitle, isPresented: $confirmImport) {
-            Button(L10n.chooseFile) { showImporter = true }
-            Button(L10n.cancel, role: .cancel) {}
-        } message: {
-            Text(L10n.importBackupWarning)
-        }
-        .fileExporter(isPresented: $showExporter, document: exportDocument, contentType: .json,
-                      defaultFilename: ReplayBackup.suggestedName()) { result in
-            switch result {
-            case .success: exportStatus = SettingsBackup.exportStatus(.success(exportMonths))
-            case .failure(let error):
-                // Cancelling the picker is not a failed export.
-                if (error as NSError).code != NSUserCancelledError {
-                    exportStatus = SettingsBackup.exportStatus(.failure(error))
+            .fileExporter(isPresented: $showExporter, document: exportDocument, contentType: .json,
+                          defaultFilename: ReplayBackup.suggestedName()) { result in
+                switch result {
+                case .success: exportStatus = SettingsBackup.exportStatus(.success(exportMonths))
+                case .failure(let error):
+                    // Cancelling the picker is not a failed export.
+                    if (error as NSError).code != NSUserCancelledError {
+                        exportStatus = SettingsBackup.exportStatus(.failure(error))
+                    }
                 }
+                exportDocument = nil
             }
-            exportDocument = nil
-        }
-        .fileImporter(isPresented: $showImporter, allowedContentTypes: SettingsBackupDocument.readableContentTypes) { result in
-            guard case .success(let url) = result else { return }
-            importStatus = SettingsBackup.importStatus(Result { try backup.restore(from: Self.read(url)) })
+            .fileImporter(isPresented: $showImporter, allowedContentTypes: SettingsBackupDocument.readableContentTypes) { result in
+                guard case .success(let url) = result else { return }
+                importStatus = SettingsBackup.importStatus(Result { try backup.restore(from: Self.read(url)) })
+            }
         }
     }
 
@@ -157,7 +161,7 @@ struct SettingsScreen: View {
 
     @ViewBuilder
     private func rowView(_ id: SettingsRowID) -> some View {
-        @Bindable var settings = settings
+        @Perception.Bindable var settings = settings
         switch id {
         case .account:
             let account = app.accounts.account
@@ -258,7 +262,7 @@ struct SettingsScreen: View {
                     }
                 }
                 .pickerStyle(.segmented)
-                .sensoryFeedback(.selection, trigger: settings.themeMode)
+                .compatSelectionFeedback(trigger: settings.themeMode)
             }
             .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 14, trailing: 16))
         case .reduceAnimation:
@@ -389,7 +393,7 @@ struct SettingsScreen: View {
             // Both files once the log has rotated. Turning the log on writes its first line at
             // once, so the current file is there to share even when this row was drawn before it.
             let files = DiagnosticLog.shared.existingFileURLs
-            ShareLink(items: files.isEmpty ? [DiagnosticLog.shared.fileURL] : files) {
+            CompatShareLink(items: files.isEmpty ? [DiagnosticLog.shared.fileURL] : files) {
                 SettingsRow(symbol: "square.and.arrow.up", title: L10n.shareDiagnosticLog,
                             subtitle: L10n.shareDiagnosticLogSubtitle)
             }
@@ -555,12 +559,14 @@ extension AutomixPerformanceMode {
 /// last group (not localized on Android either: names and links).
 private struct SettingsColophon: View {
     var body: some View {
-        Text(Self.text)
-            .font(.caption2)
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity)
-            .tint(Color.accentColor)
+        WithPerceptionTracking {
+            Text(Self.text)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .tint(Color.accentColor)
+        }
     }
 
     private static var text: AttributedString {

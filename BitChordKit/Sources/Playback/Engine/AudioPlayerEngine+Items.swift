@@ -43,7 +43,7 @@ extension AudioPlayerEngine {
                 return
             }
             do {
-                let opening = ContinuousClock.now
+                let opening = MonotonicClock.now
                 let entry = try await self.makeEntry(for: item, on: deck, source: source, joined: joined, preciselyTimed: start > 0)
                 guard generation == self.loadGeneration, deck === self.active else { return }
                 let opened = TrackLog.ms(since: opening)
@@ -484,7 +484,7 @@ extension AudioPlayerEngine {
             let precise = (try? await asset.load(.providesPreciseDurationAndTiming)).map { $0 ? "on" : "off" } ?? "unknown"
             PlaybackLog.info(reading + ", precise timing \(precise)", about: track)
         }
-        clockWatch = deck.isPlaying ? (entry: entry, from: deck.position, since: ContinuousClock.now, after: moment) : nil
+        clockWatch = deck.isPlaying ? (entry: entry, from: deck.position, since: MonotonicClock.now, after: moment) : nil
     }
 
     func logClockStarted(on deck: PlaybackDeck) {

@@ -21,7 +21,7 @@ final class HLSClipAssemblerTests: XCTestCase {
         XCTAssertEqual(parts.count, 9, "the init map and 8 segments")
         let plan = HLSClipAssembler.coalesce(parts)
         XCTAssertEqual(plan, [HLSClipAssembler.Part(
-            url: picked.url.deletingLastPathComponent().appending(path: "P471842481_Anull_video_gr240_sdr_768x768-.mp4"),
+            url: picked.url.deletingLastPathComponent().appendingPath("P471842481_Anull_video_gr240_sdr_768x768-.mp4"),
             range: 0..<6_142_046)])
     }
 
@@ -91,8 +91,8 @@ final class HLSClipAssemblerTests: XCTestCase {
             #EXT-X-STREAM-INF:BANDWIDTH=1,CODECS="avc1.64001f",RESOLUTION=768x768
             v/media.m3u8
             """))
-            stub.register(host: "mvod.itunes.apple.com", path: master.deletingLastPathComponent().appending(path: "v/media.m3u8").path(), response: .text(media))
-            stub.register(host: "mvod.itunes.apple.com", path: master.deletingLastPathComponent().appending(path: "v/clip-.mp4").path()) { request in
+            stub.register(host: "mvod.itunes.apple.com", path: master.deletingLastPathComponent().appendingPath("v/media.m3u8").path(), response: .text(media))
+            stub.register(host: "mvod.itunes.apple.com", path: master.deletingLastPathComponent().appendingPath("v/clip-.mp4").path()) { request in
                 guard honoursRange else { return .data(file) }
                 XCTAssertEqual(request.value(forHTTPHeaderField: "Range"), "bytes=0-39", "one request for the joined ranges")
                 return .data(file.subdata(in: 0..<40), status: 206)

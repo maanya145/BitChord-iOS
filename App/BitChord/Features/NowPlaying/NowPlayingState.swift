@@ -1,6 +1,6 @@
 import BitChordCore
 import Foundation
-import Observation
+import Perception
 import Playback
 import PlaybackPolicy
 import PlaybackQueue
@@ -105,7 +105,7 @@ struct PlayerPaneState: Hashable {
 /// the agreement test alone was the only thing that ever cleared the override on Android, and a
 /// clamped or rejected seek left the bar frozen for the rest of the track.
 @MainActor
-@Observable
+@Perceptible
 final class PlayerScrub {
     /// Wide enough to swallow a coarse progress tick, tight enough that the handle doesn't hand
     /// over while it is still visibly wrong. Absolute rather than a share of the duration.
@@ -118,7 +118,7 @@ final class PlayerScrub {
     private(set) var value: Double = 0
     /// The fraction the handle was dropped at, until the position catches up.
     private(set) var pendingSeek: Double?
-    @ObservationIgnored private var pendingSince: Date?
+    @PerceptionIgnored private var pendingSince: Date?
 
     /// Where the handle is drawn, as a fraction of the track.
     func shown(position: TimeInterval, duration: TimeInterval) -> Double {

@@ -16,12 +16,12 @@ import SwiftUI
 /// ``LyricsTranslationController`` when the player provides one, so the status line and the strip
 /// agree with the panel; otherwise the panel keeps its own.
 struct LyricsPanel: View {
-    @Environment(AppModel.self) private var app: AppModel?
-    @Environment(PlayerController.self) private var player: PlayerController?
-    @Environment(AppSettings.self) private var settings
-    @Environment(LyricsSession.self) private var injectedSession: LyricsSession?
-    @Environment(LyricsTranslationController.self) private var injectedTranslation: LyricsTranslationController?
-    @Environment(LyricsShareController.self) private var share: LyricsShareController?
+    @EnvironmentModelIfPresent(AppModel.self) private var app: AppModel?
+    @EnvironmentModelIfPresent(PlayerController.self) private var player: PlayerController?
+    @EnvironmentModel(AppSettings.self) private var settings
+    @EnvironmentModelIfPresent(LyricsSession.self) private var injectedSession: LyricsSession?
+    @EnvironmentModelIfPresent(LyricsTranslationController.self) private var injectedTranslation: LyricsTranslationController?
+    @EnvironmentModelIfPresent(LyricsShareController.self) private var share: LyricsShareController?
     @Environment(\.lyricsPanelChrome) private var chrome
     @Environment(\.scenePhase) private var scenePhase
 
@@ -34,56 +34,58 @@ struct LyricsPanel: View {
     private var trackKey: String { player?.currentSong?.videoId ?? "" }
 
     var body: some View {
-        LyricsPanelContent(
-            lines: session?.lines ?? [],
-            subLines: translation.subLines,
-            looking: !(session?.isChecked ?? false),
-            trackKey: trackKey,
-            clock: clock,
-            isPlaying: player?.isPlaying ?? false,
-            translation: translation,
-            onSeek: seek
-        )
-        .background {
-            if let player {
-                LyricClockFeed(player: player, clock: clock, offsetMs: settings.lyricsOffsetMs, trackKey: trackKey)
-            }
-        }
-        .onAppear {
-            if injectedSession == nil, ownSession == nil {
-                ownSession = LyricsSession(repository: app?.lyrics ?? .shared)
-            }
-        }
-        .task(id: ownLookupKey) { loadOwnLookup() }
-        .onChange(of: translationKey, initial: true) {
-            translation.configure(
-                trackId: trackKey,
-                lines: session?.lines,
-                preferredLanguage: settings.translationLanguage,
-                appLanguageTag: LanguageBundle.override ?? LyricsTranslationTarget.appLanguageTag
+        WithPerceptionTracking {
+            LyricsPanelContent(
+                lines: session?.lines ?? [],
+                subLines: translation.subLines,
+                looking: !(session?.isChecked ?? false),
+                trackKey: trackKey,
+                clock: clock,
+                isPlaying: player?.isPlaying ?? false,
+                translation: translation,
+                onSeek: seek
             )
+            .background {
+                if let player {
+                    LyricClockFeed(player: player, clock: clock, offsetMs: settings.lyricsOffsetMs, trackKey: trackKey)
+                }
+            }
+            .onAppear {
+                if injectedSession == nil, ownSession == nil {
+                    ownSession = LyricsSession(repository: app?.lyrics ?? .shared)
+                }
+            }
+            .task(id: ownLookupKey) { loadOwnLookup() }
+            .compatOnChange(of: translationKey, initial: true) {
+                translation.configure(
+                    trackId: trackKey,
+                    lines: session?.lines,
+                    preferredLanguage: settings.translationLanguage,
+                    appLanguageTag: LanguageBundle.override ?? LyricsTranslationTarget.appLanguageTag
+                )
+            }
+            .compatOnChange(of: runnable, initial: true) { clock.isRunnable = runnable }
+            // The panel's own lines, and the player's sleeve, for the card: the pick indexes into these
+            // and the sheet draws them, so a new track or a re-fetched verse starts the pick over rather
+            // than leaving stale indices behind.
+            .compatOnChange(of: shareKey, initial: true) {
+                share?.configure(song: player?.currentSong, trackKey: trackKey, lines: session?.lines ?? [],
+                                 subLines: translation.subLines,
+                                 artworkUrl: player?.currentSong?.thumbnailUrl)
+            }
+            // `onDisappear` stops the display link; coming back with nothing else changed (a cover
+            // dismissed over the player) has to start it again rather than wait for the next report,
+            // and catch up with the engine first.
+            .onAppear {
+                clock.isRunnable = runnable
+                clock.resume()
+            }
+            .compatOnChange(of: translation.notice) { _, notice in
+                guard let notice else { return }
+                player?.notice = QueueNotice(message: LyricsStatus.message(for: notice.kind), symbol: nil)
+            }
+            .onDisappear { clock.stop() }
         }
-        .onChange(of: runnable, initial: true) { clock.isRunnable = runnable }
-        // The panel's own lines, and the player's sleeve, for the card: the pick indexes into these
-        // and the sheet draws them, so a new track or a re-fetched verse starts the pick over rather
-        // than leaving stale indices behind.
-        .onChange(of: shareKey, initial: true) {
-            share?.configure(song: player?.currentSong, trackKey: trackKey, lines: session?.lines ?? [],
-                             subLines: translation.subLines,
-                             artworkUrl: player?.currentSong?.thumbnailUrl)
-        }
-        // `onDisappear` stops the display link; coming back with nothing else changed (a cover
-        // dismissed over the player) has to start it again rather than wait for the next report,
-        // and catch up with the engine first.
-        .onAppear {
-            clock.isRunnable = runnable
-            clock.resume()
-        }
-        .onChange(of: translation.notice) { _, notice in
-            guard let notice else { return }
-            player?.notice = QueueNotice(message: LyricsStatus.message(for: notice.kind), symbol: nil)
-        }
-        .onDisappear { clock.stop() }
     }
 
     private var runnable: Bool {
@@ -158,21 +160,23 @@ struct LyricClockFeed: View {
     let trackKey: String
 
     var body: some View {
-        let position = LyricsOffset.adjustedPosition(positionMs: Int(player.position * 1_000), offsetMs: offsetMs)
-        let playing = player.isPlaying
-        Color.clear
-            .onChange(of: trackKey, initial: true) {
-                connect()
-                clock.reset(positionMs: position, isPlaying: playing)
-            }
-            .onChange(of: position) { clock.report(positionMs: position, isPlaying: playing) }
-            .onChange(of: playing) { clock.report(positionMs: position, isPlaying: playing) }
-            .onChange(of: offsetMs) {
-                connect()
-                clock.reset(positionMs: position, isPlaying: playing)
-            }
-            .onAppear { connect() }
-            .accessibilityHidden(true)
+        WithPerceptionTracking {
+            let position = LyricsOffset.adjustedPosition(positionMs: Int(player.position * 1_000), offsetMs: offsetMs)
+            let playing = player.isPlaying
+            Color.clear
+                .compatOnChange(of: trackKey, initial: true) {
+                    connect()
+                    clock.reset(positionMs: position, isPlaying: playing)
+                }
+                .compatOnChange(of: position) { clock.report(positionMs: position, isPlaying: playing) }
+                .compatOnChange(of: playing) { clock.report(positionMs: position, isPlaying: playing) }
+                .compatOnChange(of: offsetMs) {
+                    connect()
+                    clock.reset(positionMs: position, isPlaying: playing)
+                }
+                .onAppear { connect() }
+                .accessibilityHidden(true)
+        }
     }
 
     private func connect() {
@@ -198,61 +202,63 @@ struct LyricsPanelContent: View {
     let translation: LyricsTranslationController
     let onSeek: (Int) -> Void
 
-    @Environment(AppSettings.self) private var settings
+    @EnvironmentModel(AppSettings.self) private var settings
     @Environment(\.lyricsPanelChrome) private var chrome
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
-    @Environment(LyricsShareController.self) private var share: LyricsShareController?
-    @Environment(PlayerController.self) private var player: PlayerController?
+    @EnvironmentModelIfPresent(LyricsShareController.self) private var share: LyricsShareController?
+    @EnvironmentModelIfPresent(PlayerController.self) private var player: PlayerController?
     @State private var model = LyricsPanelModel()
 
     var body: some View {
-        let picking = share?.picking ?? false
-        ZStack(alignment: .bottom) {
-            if lines.isEmpty {
-                emptyState
-            } else {
-                LyricsList(
-                    model: model,
-                    subLines: subLines,
-                    trackKey: trackKey,
-                    clock: clock,
-                    playing: isPlaying && chrome.active,
-                    blurEnabled: settings.lyricsBlur && !settings.reduceDynamicBlur,
-                    glowing: !reduceMotion && !settings.reduceDynamicBlur && settings.lyricsBlur,
-                    rises: !systemReduceMotion,
-                    reduceMotion: reduceMotion,
-                    systemReduceMotion: systemReduceMotion,
-                    particleTrigger: reduceMotion ? 0 : translation.transition,
-                    picking: picking,
-                    picks: share?.picks ?? [],
-                    canPick: share != nil,
-                    onPick: { refused(share?.pick($0) ?? false) },
-                    onToggle: { refused(share?.toggle($0) ?? false) },
-                    onSeek: onSeek
-                )
+        WithPerceptionTracking {
+            let picking = share?.picking ?? false
+            ZStack(alignment: .bottom) {
+                if lines.isEmpty {
+                    emptyState
+                } else {
+                    LyricsList(
+                        model: model,
+                        subLines: subLines,
+                        trackKey: trackKey,
+                        clock: clock,
+                        playing: isPlaying && chrome.active,
+                        blurEnabled: settings.lyricsBlur && !settings.reduceDynamicBlur,
+                        glowing: !reduceMotion && !settings.reduceDynamicBlur && settings.lyricsBlur,
+                        rises: !systemReduceMotion,
+                        reduceMotion: reduceMotion,
+                        systemReduceMotion: systemReduceMotion,
+                        particleTrigger: reduceMotion ? 0 : translation.transition,
+                        picking: picking,
+                        picks: share?.picks ?? [],
+                        canPick: share != nil,
+                        onPick: { refused(share?.pick($0) ?? false) },
+                        onToggle: { refused(share?.toggle($0) ?? false) },
+                        onSeek: onSeek
+                    )
+                }
+                LyricsTranslationDiscs(translation: translation, hasLyrics: !lines.isEmpty,
+                                       shown: chrome.active && chrome.controlsOpen && !picking)
+                // The bar arrives and leaves without a transition of its own: it is an instruction over
+                // the words, and one that has to be legible the instant it is on.
+                if let share, share.picking {
+                    LyricsPickBar(shareEnabled: share.canShare,
+                                  onCancel: { share.cancel() },
+                                  onShare: { share.share() })
+                }
             }
-            LyricsTranslationDiscs(translation: translation, hasLyrics: !lines.isEmpty,
-                                   shown: chrome.active && chrome.controlsOpen && !picking)
-            // The bar arrives and leaves without a transition of its own: it is an instruction over
-            // the words, and one that has to be legible the instant it is on.
-            if let share, share.picking {
-                LyricsPickBar(shareEnabled: share.canShare,
-                              onCancel: { share.cancel() },
-                              onShare: { share.share() })
+            .compatOnChange(of: lines, initial: true) {
+                model.setLines(lines)
+                model.update(positionMs: clock.positionMs)
             }
+            .onAppear {
+                let panel = model
+                clock.onTick = { [weak panel] position in panel?.update(positionMs: position) }
+                model.update(positionMs: clock.positionMs)
+            }
+            // A container: without this the identifier lands on every child and hides theirs.
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("lyrics.panel")
         }
-        .onChange(of: lines, initial: true) {
-            model.setLines(lines)
-            model.update(positionMs: clock.positionMs)
-        }
-        .onAppear {
-            let panel = model
-            clock.onTick = { [weak panel] position in panel?.update(positionMs: position) }
-            model.update(positionMs: clock.positionMs)
-        }
-        // A container: without this the identifier lands on every child and hides theirs.
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("lyrics.panel")
     }
 
     /// Either setting turns off the glow, the particles and the sub-lyric reveal. Only iOS's own
@@ -343,72 +349,80 @@ private struct LyricsList: View {
     private static let space = "lyrics.list"
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.vertical, showsIndicators: false) {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(model.lines.enumerated()), id: \.offset) { index, line in
-                        row(index: index, line: line)
-                            .modifier(LyricFanOut(
-                                elapsedMs: fan.elapsedMs,
-                                delta: fan.delta,
-                                durationMs: fan.durationMs,
-                                delayMs: LyricHandover.delayMs(
-                                    behind: LyricHandover.behind(index: index, focus: model.focusLine, delta: fan.delta),
-                                    durationMs: fan.durationMs
-                                )
-                            ))
-                            .id(index)
-                            .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .named(Self.space)).minY }) { rowTops.tops[index] = $0 }
-                            .onAppear { visibleRows.insert(index) }
-                            .onDisappear {
-                                visibleRows.remove(index)
-                                rowTops.tops[index] = nil
+        WithPerceptionTracking {
+            ScrollViewReader { proxy in
+                WithPerceptionTracking {
+                    ScrollView(.vertical, showsIndicators: false) {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(model.lines.enumerated()), id: \.offset) { index, line in
+                                WithPerceptionTracking {
+                                    row(index: index, line: line)
+                                        .modifier(LyricFanOut(
+                                            elapsedMs: fan.elapsedMs,
+                                            delta: fan.delta,
+                                            durationMs: fan.durationMs,
+                                            delayMs: LyricHandover.delayMs(
+                                                behind: LyricHandover.behind(index: index, focus: model.focusLine, delta: fan.delta),
+                                                durationMs: fan.durationMs
+                                            )
+                                        ))
+                                        .id(index)
+                                        .compatOnGeometryChange(for: CGFloat.self, of: { $0.frame(in: .named(Self.space)).minY }) { rowTops.tops[index] = $0 }
+                                        .onAppear { visibleRows.insert(index) }
+                                        .onDisappear {
+                                            visibleRows.remove(index)
+                                            rowTops.tops[index] = nil
+                                        }
+                                }
                             }
+                        }
+                        .padding(.horizontal, max(chrome.bleed - LyricsPanelMetrics.glowRoom, 0))
+                        // Room to scroll the last line up to the top of the page.
+                        .padding(.bottom, viewportHeight * 0.8)
+                        .animation(reduceMotion ? nil : LyricMotion.easing(milliseconds: 460), value: subLines == nil)
+                    }
+                    .compatScrollBounceBasedOnSize()
+                    // The followed line rests at this margin, whatever its height: see followAnchor.
+                    .compatContentMargins(.top, LyricsPanelMetrics.followTop)
+                    .coordinateSpace(name: Self.space)
+                    // Masked before bleeding out: a mask applied after the negative padding is sized to the
+                    // panel's own column, which shaved the bloom and every start-aligned line's first
+                    // letters, and knocked the platform-drawn lines off their frames.
+                    .mask(fadingEdges)
+                    .padding(.horizontal, -chrome.bleed)
+                    .compatOnGeometryChange(for: CGFloat.self, of: { $0.size.height }) { viewportHeight = $0 }
+                    .modifier(ScrollInteractionTracking(model: model, onTravel: travel))
+                    .simultaneousGesture(DragGesture(minimumDistance: 0, coordinateSpace: .local).onEnded { value in
+                        // With the controls away, the lower half of the page is the way to bring them back;
+                        // a tap there reveals instead of seeking (LyricsControlsGesture.kt). A pick has the
+                        // whole panel to itself: the transport must not surface under somebody choosing
+                        // lines.
+                        // A drag that ends where it began is a tap (there is no SpatialTapGesture before iOS 16).
+                        guard hypot(value.translation.width, value.translation.height) < 10,
+                              !chrome.controlsOpen, !picking, !model.isScrolling, value.location.y >= viewportHeight / 2 else { return }
+                        tapRevealedAt = Date()
+                        chrome.onRevealControls()
+                    })
+                    .compatOnChange(of: followKey, initial: true) { follow(proxy) }
+                    .compatOnChange(of: model.isScrolling) { _, scrolling in chrome.onScrollingChange(scrolling) }
+                    .task(id: catchUpAt) {
+                        guard let wake = catchUpAt else { return }
+                        do { try await Task.sleep(span: .seconds(max(wake.timeIntervalSinceNow, 0))) } catch { return }
+                        catchUpAt = nil
+                        follow(proxy, catchingUp: true)
+                    }
+                    .task(id: BrowseTimer(browsing: model.browsing, activeOnScreen: activeOnScreen, scrolling: model.isScrolling, playing: playing)) {
+                        // Paused, there's no song to follow back to: a hand scroll stays where it was left.
+                        guard playing, model.browsing, activeOnScreen, !model.isScrolling else { return }
+                        try? await Task.sleep(span: .milliseconds(600))
+                        if !Task.isCancelled { model.browsing = false }
+                    }
+                    .task(id: BrowseTimer(browsing: model.browsing, activeOnScreen: false, scrolling: model.isScrolling, playing: playing)) {
+                        guard playing, model.browsing, !model.isScrolling else { return }
+                        try? await Task.sleep(span: .seconds(5))
+                        if !Task.isCancelled { model.browsing = false }
                     }
                 }
-                .padding(.horizontal, max(chrome.bleed - LyricsPanelMetrics.glowRoom, 0))
-                // Room to scroll the last line up to the top of the page.
-                .padding(.bottom, viewportHeight * 0.8)
-                .animation(reduceMotion ? nil : LyricMotion.easing(milliseconds: 460), value: subLines == nil)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            // The followed line rests at this margin, whatever its height: see followAnchor.
-            .contentMargins(.top, LyricsPanelMetrics.followTop, for: .scrollContent)
-            .coordinateSpace(name: Self.space)
-            // Masked before bleeding out: a mask applied after the negative padding is sized to the
-            // panel's own column, which shaved the bloom and every start-aligned line's first
-            // letters, and knocked the platform-drawn lines off their frames.
-            .mask(fadingEdges)
-            .padding(.horizontal, -chrome.bleed)
-            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { viewportHeight = $0 }
-            .modifier(ScrollInteractionTracking(model: model, onTravel: travel))
-            .simultaneousGesture(SpatialTapGesture(coordinateSpace: .local).onEnded { value in
-                // With the controls away, the lower half of the page is the way to bring them back;
-                // a tap there reveals instead of seeking (LyricsControlsGesture.kt). A pick has the
-                // whole panel to itself: the transport must not surface under somebody choosing
-                // lines.
-                guard !chrome.controlsOpen, !picking, !model.isScrolling, value.location.y >= viewportHeight / 2 else { return }
-                tapRevealedAt = Date()
-                chrome.onRevealControls()
-            })
-            .onChange(of: followKey, initial: true) { follow(proxy) }
-            .onChange(of: model.isScrolling) { _, scrolling in chrome.onScrollingChange(scrolling) }
-            .task(id: catchUpAt) {
-                guard let wake = catchUpAt else { return }
-                do { try await Task.sleep(for: .seconds(max(wake.timeIntervalSinceNow, 0))) } catch { return }
-                catchUpAt = nil
-                follow(proxy, catchingUp: true)
-            }
-            .task(id: BrowseTimer(browsing: model.browsing, activeOnScreen: activeOnScreen, scrolling: model.isScrolling, playing: playing)) {
-                // Paused, there's no song to follow back to: a hand scroll stays where it was left.
-                guard playing, model.browsing, activeOnScreen, !model.isScrolling else { return }
-                try? await Task.sleep(for: .milliseconds(600))
-                if !Task.isCancelled { model.browsing = false }
-            }
-            .task(id: BrowseTimer(browsing: model.browsing, activeOnScreen: false, scrolling: model.isScrolling, playing: playing)) {
-                guard playing, model.browsing, !model.isScrolling else { return }
-                try? await Task.sleep(for: .seconds(5))
-                if !Task.isCancelled { model.browsing = false }
             }
         }
     }
@@ -509,10 +523,8 @@ private struct LyricsList: View {
         let run = fan.run + 1
         let span = LyricHandover.spanMs(durationMs: durationMs)
         fan = LyricFan(run: run, delta: top - LyricsPanelMetrics.followTop, durationMs: durationMs, elapsedMs: 0)
-        withAnimation(.linear(duration: span / 1_000), completionCriteria: .logicallyComplete) {
+        compatWithAnimation(.linear(duration: span / 1_000), completion: { endFan(run: run) }) {
             fan.elapsedMs = span
-        } completion: {
-            endFan(run: run)
         }
     }
 
@@ -633,35 +645,37 @@ private struct ScrollInteractionTracking: ViewModifier {
     @State private var lastDrag: CGFloat?
 
     func body(content: Content) -> some View {
-        if #available(iOS 18.0, *) {
-            content
-                .onScrollPhaseChange { _, phase in
-                    interacting = phase == .interacting
-                    if phase == .interacting, !model.browsing { model.browsing = true }
-                    let scrolling = phase == .interacting || phase == .decelerating
-                    if scrolling != model.isScrolling { model.isScrolling = scrolling }
-                    if phase != .interacting { lastOffset = nil }
-                }
-                .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y }) { _, offset in
-                    guard interacting else { return }
-                    if let lastOffset { onTravel(offset - lastOffset) }
-                    lastOffset = offset
-                }
-        } else {
-            // iOS 17 has no scroll phases; a simultaneous drag sees the same finger.
-            content.simultaneousGesture(
-                DragGesture(minimumDistance: 10)
-                    .onChanged { value in
-                        if !model.browsing { model.browsing = true }
-                        if !model.isScrolling { model.isScrolling = true }
-                        if let lastDrag { onTravel(-(value.translation.height - lastDrag)) }
-                        lastDrag = value.translation.height
+        WithPerceptionTracking {
+            if #available(iOS 18.0, *) {
+                content
+                    .onScrollPhaseChange { _, phase in
+                        interacting = phase == .interacting
+                        if phase == .interacting, !model.browsing { model.browsing = true }
+                        let scrolling = phase == .interacting || phase == .decelerating
+                        if scrolling != model.isScrolling { model.isScrolling = scrolling }
+                        if phase != .interacting { lastOffset = nil }
                     }
-                    .onEnded { _ in
-                        lastDrag = nil
-                        model.isScrolling = false
+                    .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y }) { _, offset in
+                        guard interacting else { return }
+                        if let lastOffset { onTravel(offset - lastOffset) }
+                        lastOffset = offset
                     }
-            )
+            } else {
+                // iOS 17 has no scroll phases; a simultaneous drag sees the same finger.
+                content.simultaneousGesture(
+                    DragGesture(minimumDistance: 10)
+                        .onChanged { value in
+                            if !model.browsing { model.browsing = true }
+                            if !model.isScrolling { model.isScrolling = true }
+                            if let lastDrag { onTravel(-(value.translation.height - lastDrag)) }
+                            lastDrag = value.translation.height
+                        }
+                        .onEnded { _ in
+                            lastDrag = nil
+                            model.isScrolling = false
+                        }
+                )
+            }
         }
     }
 }
@@ -746,10 +760,12 @@ private struct LyricPickGesture: ViewModifier {
     let action: () -> Void
 
     func body(content: Content) -> some View {
-        content.highPriorityGesture(
-            LongPressGesture(minimumDuration: 0.5).onEnded { _ in action() },
-            including: enabled ? .all : .none
-        )
+        WithPerceptionTracking {
+            content.highPriorityGesture(
+                LongPressGesture(minimumDuration: 0.5).onEnded { _ in action() },
+                including: enabled ? .all : .none
+            )
+        }
     }
 }
 
@@ -785,66 +801,68 @@ private struct LyricRow: View {
     let onToggle: () -> Void
 
     var body: some View {
-        let room = LyricsPanelMetrics.glowRoom
-        let lead = synced ? LyricTypeface.synced : LyricTypeface.plain
-        Button {
-            if picking { onToggle() } else { onTap() }
-        } label: {
-            VStack(alignment: alignEnd ? .trailing : .leading, spacing: 0) {
-                voice(line, typeface: lead, room: room, glow: active && glowing && !browsing ? LyricRowStyle.glowAlpha : 0)
-                if let sub, sub.text.lyricDiffers(from: line.text) {
-                    voice(sub, typeface: .sub, room: 0, glow: 0, particles: particleTrigger)
-                        .padding(.horizontal, room)
-                        .padding(.bottom, room)
-                        .offset(y: -LyricsPanelMetrics.subTuck)
-                        .opacity(LyricRowStyle.subAlpha)
-                        .transition(subTransition)
-                }
-                if let backing = line.background {
-                    voice(backing.withoutBracketPunctuation(), typeface: .backing, room: 0, glow: 0)
-                        .padding(.horizontal, room)
-                        .padding(.bottom, room)
-                        .opacity(LyricRowStyle.backingAlpha)
-                    if let subBacking = sub?.background, subBacking.text.lyricDiffers(from: backing.text) {
-                        voice(subBacking.withoutBracketPunctuation(), typeface: .subBacking, room: 0, glow: 0)
+        WithPerceptionTracking {
+            let room = LyricsPanelMetrics.glowRoom
+            let lead = synced ? LyricTypeface.synced : LyricTypeface.plain
+            Button {
+                if picking { onToggle() } else { onTap() }
+            } label: {
+                VStack(alignment: alignEnd ? .trailing : .leading, spacing: 0) {
+                    voice(line, typeface: lead, room: room, glow: active && glowing && !browsing ? LyricRowStyle.glowAlpha : 0)
+                    if let sub, sub.text.lyricDiffers(from: line.text) {
+                        voice(sub, typeface: .sub, room: 0, glow: 0, particles: particleTrigger)
                             .padding(.horizontal, room)
                             .padding(.bottom, room)
                             .offset(y: -LyricsPanelMetrics.subTuck)
-                            .opacity(LyricRowStyle.backingAlpha * LyricRowStyle.subAlpha)
+                            .opacity(LyricRowStyle.subAlpha)
                             .transition(subTransition)
                     }
+                    if let backing = line.background {
+                        voice(backing.withoutBracketPunctuation(), typeface: .backing, room: 0, glow: 0)
+                            .padding(.horizontal, room)
+                            .padding(.bottom, room)
+                            .opacity(LyricRowStyle.backingAlpha)
+                        if let subBacking = sub?.background, subBacking.text.lyricDiffers(from: backing.text) {
+                            voice(subBacking.withoutBracketPunctuation(), typeface: .subBacking, room: 0, glow: 0)
+                                .padding(.horizontal, room)
+                                .padding(.bottom, room)
+                                .offset(y: -LyricsPanelMetrics.subTuck)
+                                .opacity(LyricRowStyle.backingAlpha * LyricRowStyle.subAlpha)
+                                .transition(subTransition)
+                        }
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: alignEnd ? .trailing : .leading)
+                .contentShape(RoundedRectangle(cornerRadius: 10))
             }
-            .frame(maxWidth: .infinity, alignment: alignEnd ? .trailing : .leading)
-            .contentShape(RoundedRectangle(cornerRadius: 10))
+            .buttonStyle(LyricRowButtonStyle(active: active, alignEnd: alignEnd, systemReduceMotion: systemReduceMotion))
+            // The chosen lines are marked on the row itself rather than with a mark beside it: a lane
+            // down the side would have to be reserved for every line whether or not anybody was picking,
+            // and this panel is words from edge to edge. Everything else dims a little instead, so what
+            // is picked is read against what isn't.
+            .background(rowFill, in: RoundedRectangle(cornerRadius: 10))
+            // Long-press is the way in: a list of words gives no sign that pressing one does anything
+            // beyond seeking. Where a card cannot be made there is nothing to pick, and a long press that
+            // did nothing would be the only sign of it — so the gesture is off there.
+            .disabled(!synced && !picking)
+            // Outside `.disabled`: plain (untimed) lyrics have no seek, but their lines are still picked.
+            .modifier(LyricPickGesture(enabled: canPick, action: onPick))
+            // The lane the other voice sings in, kept clear.
+            .padding(.leading, duet && alignEnd ? LyricsPanelMetrics.duetLane : 0)
+            .padding(.trailing, duet && !alignEnd ? LyricsPanelMetrics.duetLane : 0)
+            .opacity(alpha)
+            .blur(radius: blur)
+            .animation(LyricMotion.easing(milliseconds: 400, reduceMotion: systemReduceMotion), value: alpha)
+            .animation(LyricMotion.easing(milliseconds: 400, reduceMotion: systemReduceMotion), value: blur)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(accessibilityText)
+            .accessibilityIdentifier("lyrics.line")
+            .accessibilityAddTraits(synced ? .isButton : .isStaticText)
+            .accessibilityAddTraits(active ? .isSelected : [])
+            // A chosen line is announced as chosen. The trait is taken by the line being sung, so the
+            // pick says it in the value instead of sharing a word with playback.
+            .accessibilityValue(picked ? L10n.selected : "")
         }
-        .buttonStyle(LyricRowButtonStyle(active: active, alignEnd: alignEnd, systemReduceMotion: systemReduceMotion))
-        // The chosen lines are marked on the row itself rather than with a mark beside it: a lane
-        // down the side would have to be reserved for every line whether or not anybody was picking,
-        // and this panel is words from edge to edge. Everything else dims a little instead, so what
-        // is picked is read against what isn't.
-        .background(rowFill, in: RoundedRectangle(cornerRadius: 10))
-        // Long-press is the way in: a list of words gives no sign that pressing one does anything
-        // beyond seeking. Where a card cannot be made there is nothing to pick, and a long press that
-        // did nothing would be the only sign of it — so the gesture is off there.
-        .disabled(!synced && !picking)
-        // Outside `.disabled`: plain (untimed) lyrics have no seek, but their lines are still picked.
-        .modifier(LyricPickGesture(enabled: canPick, action: onPick))
-        // The lane the other voice sings in, kept clear.
-        .padding(.leading, duet && alignEnd ? LyricsPanelMetrics.duetLane : 0)
-        .padding(.trailing, duet && !alignEnd ? LyricsPanelMetrics.duetLane : 0)
-        .opacity(alpha)
-        .blur(radius: blur)
-        .animation(LyricMotion.easing(milliseconds: 400, reduceMotion: systemReduceMotion), value: alpha)
-        .animation(LyricMotion.easing(milliseconds: 400, reduceMotion: systemReduceMotion), value: blur)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityText)
-        .accessibilityIdentifier("lyrics.line")
-        .accessibilityAddTraits(synced ? .isButton : .isStaticText)
-        .accessibilityAddTraits(active ? .isSelected : [])
-        // A chosen line is announced as chosen. The trait is taken by the line being sung, so the
-        // pick says it in the value instead of sharing a word with playback.
-        .accessibilityValue(picked ? L10n.selected : "")
     }
 
     private var rowFill: Color {
@@ -927,40 +945,42 @@ private struct LyricGapRow: View {
     let onTap: () -> Void
 
     var body: some View {
-        let swell: CGFloat = open ? 1 : 0
-        let metrics = LyricsPanelMetrics.self
-        Button(action: onTap) {
-            TimelineView(.animation(paused: !active)) { _ in
-                let span = max(until - line.timeMs, 1)
-                let through = min(max(Double(clock.positionMs - line.timeMs) / Double(span), 0), 1)
-                HStack(spacing: metrics.gapDotGap) {
-                    ForEach(0..<3, id: \.self) { dot in
-                        let lit = min(max(through * 3 - Double(dot), 0), 1)
-                        Circle()
-                            .fill(.white.opacity(metrics.gapDotRest + (1 - metrics.gapDotRest) * lit))
-                            .frame(width: metrics.gapDotSize, height: metrics.gapDotSize)
+        WithPerceptionTracking {
+            let swell: CGFloat = open ? 1 : 0
+            let metrics = LyricsPanelMetrics.self
+            Button(action: onTap) {
+                TimelineView(.animation(paused: !active)) { _ in
+                    let span = max(until - line.timeMs, 1)
+                    let through = min(max(Double(clock.positionMs - line.timeMs) / Double(span), 0), 1)
+                    HStack(spacing: metrics.gapDotGap) {
+                        ForEach(0..<3, id: \.self) { dot in
+                            let lit = min(max(through * 3 - Double(dot), 0), 1)
+                            Circle()
+                                .fill(.white.opacity(metrics.gapDotRest + (1 - metrics.gapDotRest) * lit))
+                                .frame(width: metrics.gapDotSize, height: metrics.gapDotSize)
+                        }
                     }
                 }
+                .padding(metrics.glowRoom)
+                .contentShape(RoundedRectangle(cornerRadius: 10))
             }
-            .padding(metrics.glowRoom)
-            .contentShape(RoundedRectangle(cornerRadius: 10))
+            .buttonStyle(.plain)
+            .disabled(!canSeek || picking)
+            // Only the brightness rides the row's own clock. The size and fade of opening are
+            // `openGap`'s transaction's: a second curve on them fought it when `open` and `active`
+            // flipped together (first placement, a seek).
+            .animation(LyricMotion.easing(milliseconds: active ? 400 : 350, reduceMotion: systemReduceMotion)) { row in
+                row.opacity(alpha).blur(radius: blur)
+            }
+            .scaleEffect(metrics.gapRestScale + (1 - metrics.gapRestScale) * swell, anchor: .leading)
+            .opacity(swell)
+            .frame(height: (metrics.gapRowHeight + metrics.gapRowSpacing) * swell, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .clipped()
+            .accessibilityLabel(L10n.instrumental)
+            // Open, not active: the row is laid out a run-up before the break starts.
+            .accessibilityHidden(!open)
         }
-        .buttonStyle(.plain)
-        .disabled(!canSeek || picking)
-        // Only the brightness rides the row's own clock. The size and fade of opening are
-        // `openGap`'s transaction's: a second curve on them fought it when `open` and `active`
-        // flipped together (first placement, a seek).
-        .animation(LyricMotion.easing(milliseconds: active ? 400 : 350, reduceMotion: systemReduceMotion)) { row in
-            row.opacity(alpha).blur(radius: blur)
-        }
-        .scaleEffect(metrics.gapRestScale + (1 - metrics.gapRestScale) * swell, anchor: .leading)
-        .opacity(swell)
-        .frame(height: (metrics.gapRowHeight + metrics.gapRowSpacing) * swell, alignment: .leading)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .clipped()
-        .accessibilityLabel(L10n.instrumental)
-        // Open, not active: the row is laid out a run-up before the break starts.
-        .accessibilityHidden(!open)
     }
 }
 
@@ -970,18 +990,20 @@ private struct LyricSectionHeader: View {
     let first: Bool
 
     var body: some View {
-        let title = text.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).trimmingCharacters(in: .whitespaces)
-        Text(title.uppercased())
-            .font(.system(size: 11.5, weight: .bold))
-            .tracking(1.3)
-            .foregroundStyle(.white.opacity(0.9))
-            .padding(.horizontal, 11)
-            .padding(.vertical, 4)
-            .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
-            .padding(.horizontal, LyricsPanelMetrics.glowRoom)
-            .padding(.top, first ? 6 : 24)
-            .padding(.bottom, 8)
-            .accessibilityAddTraits(.isHeader)
+        WithPerceptionTracking {
+            let title = text.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).trimmingCharacters(in: .whitespaces)
+            Text(title.uppercased())
+                .font(.system(size: 11.5, weight: .bold))
+                .tracking(1.3)
+                .foregroundStyle(.white.opacity(0.9))
+                .padding(.horizontal, 11)
+                .padding(.vertical, 4)
+                .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
+                .padding(.horizontal, LyricsPanelMetrics.glowRoom)
+                .padding(.top, first ? 6 : 24)
+                .padding(.bottom, 8)
+                .accessibilityAddTraits(.isHeader)
+        }
     }
 }
 
@@ -999,31 +1021,33 @@ private struct LyricsSkeleton: View {
     private static let period: TimeInterval = 1.4
 
     var body: some View {
-        GeometryReader { geometry in
-            let column = geometry.size.width
-            TimelineView(.animation) { timeline in
-                let sweep = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: Self.period) / Self.period
-                VStack(alignment: .leading, spacing: 35) {
-                    ForEach(Self.blocks.indices, id: \.self) { block in
-                        VStack(alignment: .leading, spacing: 15) {
-                            ForEach(Self.blocks[block].indices, id: \.self) { row in
-                                bar(width: column * Self.blocks[block][row], column: column, sweep: sweep)
+        WithPerceptionTracking {
+            GeometryReader { geometry in
+                let column = geometry.size.width
+                TimelineView(.animation) { timeline in
+                    let sweep = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: Self.period) / Self.period
+                    VStack(alignment: .leading, spacing: 35) {
+                        ForEach(Self.blocks.indices, id: \.self) { block in
+                            VStack(alignment: .leading, spacing: 15) {
+                                ForEach(Self.blocks[block].indices, id: \.self) { row in
+                                    bar(width: column * Self.blocks[block][row], column: column, sweep: sweep)
+                                }
                             }
                         }
                     }
                 }
             }
-        }
-        .padding(.top, LyricsPanelMetrics.topPadding)
-        // The page has more bars than a short panel has room for. They stay inside the panel,
-        // fading out at its foot the way the lines do, rather than running on over the
-        // scrubber, the transport and the volume row below it.
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .mask {
-            VStack(spacing: 0) {
-                Color.black
-                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                    .frame(height: LyricsPanelMetrics.edgeFade)
+            .padding(.top, LyricsPanelMetrics.topPadding)
+            // The page has more bars than a short panel has room for. They stay inside the panel,
+            // fading out at its foot the way the lines do, rather than running on over the
+            // scrubber, the transport and the volume row below it.
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .mask {
+                VStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                        .frame(height: LyricsPanelMetrics.edgeFade)
+                }
             }
         }
     }
@@ -1055,26 +1079,28 @@ private struct LyricsTranslationDiscs: View {
     let shown: Bool
 
     var body: some View {
-        HStack {
-            LyricsTranslationDisc(
-                kind: .romanize,
-                state: translation.romanizationState,
-                showing: translation.showingRomanization,
-                enabled: shown && hasLyrics
-            ) { toggle(translation.romanizationState) { translation.toggleRomanization() } }
-            Spacer()
-            LyricsTranslationDisc(
-                kind: .translate,
-                state: translation.translationState,
-                showing: translation.showingTranslation,
-                enabled: shown && hasLyrics
-            ) { toggle(translation.translationState) { translation.toggleTranslation() } }
-        }
-        .opacity(shown ? 1 : 0)
-        .animation(.easeOut(duration: shown ? 0.22 : 0.16), value: shown)
-        .allowsHitTesting(shown)
-        .onChange(of: readyCount) { old, new in
-            if new > old { Haptics.shared.play(.toggleOn) }
+        WithPerceptionTracking {
+            HStack {
+                LyricsTranslationDisc(
+                    kind: .romanize,
+                    state: translation.romanizationState,
+                    showing: translation.showingRomanization,
+                    enabled: shown && hasLyrics
+                ) { toggle(translation.romanizationState) { translation.toggleRomanization() } }
+                Spacer()
+                LyricsTranslationDisc(
+                    kind: .translate,
+                    state: translation.translationState,
+                    showing: translation.showingTranslation,
+                    enabled: shown && hasLyrics
+                ) { toggle(translation.translationState) { translation.toggleTranslation() } }
+            }
+            .opacity(shown ? 1 : 0)
+            .animation(.easeOut(duration: shown ? 0.22 : 0.16), value: shown)
+            .allowsHitTesting(shown)
+            .compatOnChange(of: readyCount) { old, new in
+                if new > old { Haptics.shared.play(.toggleOn) }
+            }
         }
     }
 
@@ -1109,31 +1135,33 @@ struct LyricsTranslationDisc: View {
     let action: () -> Void
 
     var body: some View {
-        let loading = state == .loading
-        let active = showing || loading
-        let tint: Double = (!enabled || state == .sameLanguage) ? 0.42 : (active ? 1 : 0.78)
-        Button(action: action) {
-            ZStack {
-                Circle().fill(.white.opacity(active ? 0.34 : 0.18))
-                if loading {
-                    ProgressView()
-                        .controlSize(.small)
-                        .tint(.white.opacity(tint))
-                } else {
-                    Image(systemName: kind.symbol)
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white.opacity(tint))
+        WithPerceptionTracking {
+            let loading = state == .loading
+            let active = showing || loading
+            let tint: Double = (!enabled || state == .sameLanguage) ? 0.42 : (active ? 1 : 0.78)
+            Button(action: action) {
+                ZStack {
+                    Circle().fill(.white.opacity(active ? 0.34 : 0.18))
+                    if loading {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(.white.opacity(tint))
+                    } else {
+                        Image(systemName: kind.symbol)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.white.opacity(tint))
+                    }
                 }
+                .frame(width: 34, height: 34)
+                .animation(.easeOut(duration: 0.2), value: active)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
             }
-            .frame(width: 34, height: 34)
-            .animation(.easeOut(duration: 0.2), value: active)
-            .frame(width: 44, height: 44)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .disabled(!enabled)
+            .accessibilityLabel(label)
+            .accessibilityIdentifier(kind == .translate ? "lyrics.translate" : "lyrics.romanize")
         }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
-        .accessibilityLabel(label)
-        .accessibilityIdentifier(kind == .translate ? "lyrics.translate" : "lyrics.romanize")
     }
 
     private var label: String {

@@ -70,10 +70,10 @@ enum LyricsDemo {
     /// A provider that answers after `delay` with `lines`, or with nothing.
     struct Provider: LyricsProvider {
         var lines: [LyricLine]?
-        var delay: Duration = .zero
+        var delay: TimeSpan = .zero
 
         func lyrics(for request: LyricsProviderRequest) async throws -> LyricsProviderAnswer? {
-            if delay > .zero { try await Task.sleep(for: delay) }
+            if delay > .zero { try await Task.sleep(span: delay) }
             return lines.map { LyricsProviderAnswer(lines: $0) }
         }
     }
@@ -100,14 +100,16 @@ struct LyricsDebugScreens: ViewModifier {
     private let screen = UserDefaults.standard.string(forKey: "lyricsDebugScreen")
 
     func body(content: Content) -> some View {
-        if let screen {
-            // An overlay, not a full-screen cover: the shell presents its own covers and sheets at
-            // launch, and a `.constant(true)` cover loses that race and never shows.
-            content.overlay {
-                LyricsDebugHost(screen: screen)
+        WithPerceptionTracking {
+            if let screen {
+                // An overlay, not a full-screen cover: the shell presents its own covers and sheets at
+                // launch, and a `.constant(true)` cover loses that race and never shows.
+                content.overlay {
+                    LyricsDebugHost(screen: screen)
+                }
+            } else {
+                content
             }
-        } else {
-            content
         }
     }
 }
@@ -129,32 +131,34 @@ private struct LyricsDebugHost: View {
         || UserDefaults.standard.bool(forKey: "lyricsDebugPlaying")
 
     var body: some View {
-        ZStack {
-            LinearGradient(colors: [Color(red: 0.16, green: 0.20, blue: 0.34), Color(red: 0.05, green: 0.06, blue: 0.10)], startPoint: .top, endPoint: .bottom)
-                .ignoresSafeArea()
-            switch screen {
-            case "panel", "translated", "plain", "loading", "empty":
-                panel
-                    .padding(.horizontal, LyricsPanelMetrics.gutter)
-                    .padding(.top, 20)
-                    // The player is dark whatever the app theme; the settings sheets are not.
-                    .environment(\.colorScheme, .dark)
-            default:
-                Color.clear
+        WithPerceptionTracking {
+            ZStack {
+                LinearGradient(colors: [Color(red: 0.16, green: 0.20, blue: 0.34), Color(red: 0.05, green: 0.06, blue: 0.10)], startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea()
+                switch screen {
+                case "panel", "translated", "plain", "loading", "empty":
+                    panel
+                        .padding(.horizontal, LyricsPanelMetrics.gutter)
+                        .padding(.top, 20)
+                        // The player is dark whatever the app theme; the settings sheets are not.
+                        .environment(\.colorScheme, .dark)
+                default:
+                    Color.clear
+                }
             }
-        }
-        .sheet(isPresented: sheetBinding) {
-            sheet
-        }
-        .task {
-            clock.reset(positionMs: position, isPlaying: playing)
-            clock.isRunnable = true
-            session.load(LyricsDemo.track, preferences: .default)
-            guard playing else { return }
-            startedAt = Date()
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(250))
-                clock.report(positionMs: position + Int(Date().timeIntervalSince(startedAt) * 1_000), isPlaying: true)
+            .sheet(isPresented: sheetBinding) {
+                sheet
+            }
+            .task {
+                clock.reset(positionMs: position, isPlaying: playing)
+                clock.isRunnable = true
+                session.load(LyricsDemo.track, preferences: .default)
+                guard playing else { return }
+                startedAt = Date()
+                while !Task.isCancelled {
+                    try? await Task.sleep(span: .milliseconds(250))
+                    clock.report(positionMs: position + Int(Date().timeIntervalSince(startedAt) * 1_000), isPlaying: true)
+                }
             }
         }
     }
@@ -168,10 +172,10 @@ private struct LyricsDebugHost: View {
         switch screen {
         case "provider":
             LyricsProviderSheet()
-                .environment(session)
-                .presentationDetents([.medium, .large])
+                .environmentModel(session)
+                .compatPresentationDetents([.medium, .large])
         case "offset":
-            LyricsOffsetSheet().presentationDetents([.medium])
+            LyricsOffsetSheet().compatPresentationDetents([.medium])
         case "sources":
             LyricsSourcesSheet()
         default:

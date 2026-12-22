@@ -10,7 +10,7 @@ import XCTest
 @MainActor
 @discardableResult
 func renderLyricsView<V: View>(_ view: V, settings: AppSettings, size: CGSize = CGSize(width: 393, height: 852)) -> UIHostingController<some View> {
-    let host = UIHostingController(rootView: view.environment(settings).environment(\.colorScheme, .dark))
+    let host = UIHostingController(rootView: view.environmentModel(settings).environment(\.colorScheme, .dark))
     // A window from the shared scene (the runner may not have one at all): attached to a scene,
     // Core Animation actually renders the layer tree, so presentation layers sample right.
     let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first

@@ -99,7 +99,7 @@ final class LyricStripTests: XCTestCase {
 }
 
 @MainActor
-@Observable
+@Perceptible
 private final class StripHarnessState {
     var index = 0
 }
@@ -111,26 +111,28 @@ private struct StripHarness: View {
     let state: StripHarnessState
 
     var body: some View {
-        let item = LyricStripItem(lines: lines, index: state.index)
-        LyricStripRow(instrumental: item.instrumental, onOpen: {}) {
-            LyricStripSlot(current: item.key) {
-                Group {
-                    if let swept = item.swept {
-                        LyricVoice(
-                            line: swept,
-                            style: LyricVoiceStyle(typeface: .strip, room: 0, rises: false, feather: true, maxLines: 1, hugs: true),
-                            dimAlpha: 0.55, glowAlpha: 0, clock: clock
-                        )
-                    } else {
-                        Text(item.text)
+        WithPerceptionTracking {
+            let item = LyricStripItem(lines: lines, index: state.index)
+            LyricStripRow(instrumental: item.instrumental, onOpen: {}) {
+                LyricStripSlot(current: item.key) {
+                    Group {
+                        if let swept = item.swept {
+                            LyricVoice(
+                                line: swept,
+                                style: LyricVoiceStyle(typeface: .strip, room: 0, rises: false, feather: true, maxLines: 1, hugs: true),
+                                dimAlpha: 0.55, glowAlpha: 0, clock: clock
+                            )
+                        } else {
+                            Text(item.text)
+                        }
                     }
+                    .layoutValue(key: LyricStripSlot.ItemKey.self, value: item.key)
+                    .id(item.key)
+                    .transition(LyricStripSlot.handover)
                 }
-                .layoutValue(key: LyricStripSlot.ItemKey.self, value: item.key)
-                .id(item.key)
-                .transition(LyricStripSlot.handover)
             }
+            .animation(LyricStripMetrics.handover(reduceMotion: false), value: item.key)
+            .frame(height: 26)
         }
-        .animation(LyricStripMetrics.handover(reduceMotion: false), value: item.key)
-        .frame(height: 26)
     }
 }

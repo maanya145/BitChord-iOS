@@ -8,7 +8,7 @@ import XCTest
 @MainActor
 final class SettingsBackupTests: XCTestCase {
     private func makeStats() -> ReplayListeningStats {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "settings-replay-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let directory = FileManager.default.temporaryDirectory.appendingPath("settings-replay-\(UUID().uuidString)", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
         return ReplayListeningStats(store: JSONFileStore(directory: directory))
@@ -108,7 +108,7 @@ final class AppLanguageTests: XCTestCase {
             .environment(\.layoutDirection, .rightToLeft))
         let app = makeSettingsTestApp(settings: makeSettingsTestSettings())
         LanguageBundle.override = "he"
-        settingsHostAndLayOut(NavigationStack { SettingsScreen() }
+        settingsHostAndLayOut(NBNavigationStack { SettingsScreen() }
             .settingsTestEnvironment(app)
             .environment(\.layoutDirection, .rightToLeft))
     }

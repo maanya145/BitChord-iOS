@@ -74,6 +74,8 @@ final class VoicePlayTests: XCTestCase {
         XCTAssertEqual(RecordingIntentHandler.requests, ["Get Lucky Daft Punk"])
     }
 
+    /// `PlayMusicIntent`/`BitChordShortcuts` are iOS 17+ (``PlayMusicIntents``'s `AudioPlaybackIntent`).
+    @available(iOS 17.0, *)
     func testTheAppShortcutsAskForMusic() async throws {
         RecordingIntentHandler.requests = []
         RecordingIntentHandler.outcome = .resumed
@@ -85,6 +87,8 @@ final class VoicePlayTests: XCTestCase {
         XCTAssertEqual(BitChordShortcuts.appShortcuts.count, 2)
     }
 
+    /// `PlayMusicIntent` is iOS 17+ (``PlayMusicIntents``'s `AudioPlaybackIntent`).
+    @available(iOS 17.0, *)
     func testTheAppShortcutsFailWhenNothingPlays() async {
         SystemIntentBridge.handlerOverride = RecordingIntentHandler.self
         defer { SystemIntentBridge.handlerOverride = nil }

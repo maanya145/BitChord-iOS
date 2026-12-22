@@ -1,6 +1,6 @@
 import BitChordCore
 import Foundation
-import Observation
+import Perception
 
 /// The lyrics for whatever is playing, and the per-track provider picker behind them
 /// (Android: the lyrics half of `MainViewModel`).
@@ -10,7 +10,7 @@ import Observation
 /// reads `lines`, `source` and `isChecked`; the provider sheet reads `providerStates` and
 /// calls `selectProvider(_:)`.
 @MainActor
-@Observable
+@Perceptible
 public final class LyricsSession {
     /// Synced lyrics for the current track; nil while unknown or absent.
     public private(set) var lines: [LyricLine]?

@@ -442,13 +442,13 @@ struct Downloader: Sendable {
             } catch let error as URLError where error.networkUnavailableReason != nil {
                 // Refused a metered network under Wi-Fi only: wait for one that's allowed. The pause
                 // keeps this from spinning if the system and the monitor briefly disagree.
-                try await Task.sleep(for: .seconds(1))
+                try await Task.sleep(span: .seconds(1))
                 try await hooks.waitForNetwork()
             } catch let error as URLError where Self.isTransient(error) && attempt < retryDelays.count {
                 let delay = retryDelays[attempt]
                 attempt += 1
                 DebugLog.d("Downloads", "retrying \(key) in \(delay)s after \(error.code.rawValue)")
-                try await Task.sleep(for: .seconds(delay))
+                try await Task.sleep(span: .seconds(delay))
                 try await hooks.waitForNetwork()
             }
         }

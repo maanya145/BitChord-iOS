@@ -15,10 +15,12 @@ import UIKit
 
 /// One party, one code, up to ten signed-in devices.
 struct ListenTogetherScreen: View {
-    @Environment(AppModel.self) private var app
+    @EnvironmentModel(AppModel.self) private var app
 
     var body: some View {
-        ListenTogetherPage(service: service)
+        WithPerceptionTracking {
+            ListenTogetherPage(service: service)
+        }
     }
 
     private var service: ListenTogetherService {
@@ -31,8 +33,8 @@ struct ListenTogetherScreen: View {
 
 /// The page over any ``ListenTogetherService`` (the live one, or a fake in tests).
 struct ListenTogetherPage: View {
-    @Environment(AppRouter.self) private var router
-    @Environment(PlayerController.self) private var player
+    @EnvironmentModel(AppRouter.self) private var router
+    @EnvironmentModel(PlayerController.self) private var player
 
     @State private var model: ListenTogetherModel
     @State private var editingServer = false
@@ -45,106 +47,112 @@ struct ListenTogetherPage: View {
     }
 
     var body: some View {
-        @Bindable var model = model
-        List {
-            if !model.signedIn {
-                Section {
-                    PartyRow(symbol: "person.crop.circle.badge.plus", title: L10n.signIn, subtitle: L10n.notSignedIn) {
-                        router.present(.googleSignIn)
+        WithPerceptionTracking {
+            @Perception.Bindable var model = model
+            List {
+                if !model.signedIn {
+                    Section {
+                        PartyRow(symbol: "person.crop.circle.badge.plus", title: L10n.signIn, subtitle: L10n.notSignedIn) {
+                            router.present(.googleSignIn)
+                        }
+                        .accessibilityIdentifier("party.signIn")
+                    } footer: {
+                        Text(L10n.listenTogetherSignInFooter)
                     }
-                    .accessibilityIdentifier("party.signIn")
+                }
+
+                if !model.inParty {
+                    Section {
+                        PartyLanding(avatarUrl: model.myAvatarUrl, enabled: model.canStart && !model.busy,
+                                     onCreate: model.openCreate, onJoin: model.openJoin)
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                    }
+                } else {
+                    InAPartySections(model: model, onCopy: copyCode(toast: false))
+                    if !model.activity.isEmpty {
+                        PartyActivitySection(entries: model.activity)
+                    }
+                }
+
+                if let message = model.pageError {
+                    Section {
+                        Text(message)
+                            .font(.subheadline)
+                            .foregroundStyle(.red)
+                            .listRowBackground(Color.clear)
+                            .accessibilityIdentifier("party.error")
+                    }
+                }
+
+                // Last, and empty by default: nobody setting up a party needs to think about an
+                // address, so this is where somebody running their own server comes looking.
+                Section {
+                    customServerRow
+                } header: {
+                    Text(L10n.listenTogetherCustomServer)
                 } footer: {
-                    Text(L10n.listenTogetherSignInFooter)
+                    Text(L10n.listenTogetherCustomServerFooter)
                 }
             }
-
-            if !model.inParty {
-                Section {
-                    PartyLanding(avatarUrl: model.myAvatarUrl, enabled: model.canStart && !model.busy,
-                                 onCreate: model.openCreate, onJoin: model.openJoin)
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
-                }
-            } else {
-                InAPartySections(model: model, onCopy: copyCode(toast: false))
-                if !model.activity.isEmpty {
-                    PartyActivitySection(entries: model.activity)
+            .listStyle(.insetGrouped)
+            .navigationTitle(L10n.listenTogether)
+            .navigationBarTitleDisplayMode(.large)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    ServerPing(connection: model.connection)
                 }
             }
-
-            if let message = model.pageError {
-                Section {
-                    Text(message)
-                        .font(.subheadline)
-                        .foregroundStyle(.red)
-                        .listRowBackground(Color.clear)
-                        .accessibilityIdentifier("party.error")
+            .sheet(item: $model.sheet, onDismiss: sheetClosed) { sheet in
+                sheetContent(sheet)
+                    .fittedSheet()
+            }
+            .alert(serverSwitchTitle, isPresented: serverSwitchPresented, presenting: model.pendingServerSwitch) { pending in
+                Button(L10n.listenTogetherCustomServerSwitchAndJoin) {
+                    Task { await model.acceptServerSwitch() }
+                }
+                .keyboardShortcut(.defaultAction)
+                Button(L10n.cancel, role: .cancel) { model.declineServerSwitch() }
+            } message: { pending in
+                Text(pending.isSwitchToOfficial
+                     ? L10n.listenTogetherOfficialServerDialogMessage(pending.code)
+                     : L10n.listenTogetherCustomServerDialogMessage(pending.server, pending.code))
+            }
+            .fullScreenCover(isPresented: $editingServer) {
+                WithPerceptionTracking {
+                    PartyServerEditor(service: model.service) { toast in
+                        setEditingServer(false)
+                        if let toast { player.notice = QueueNotice(message: toast, symbol: nil) }
+                        Task { await model.refreshServer() }
+                    }
+                    .compatPresentationBackground(.clear)
                 }
             }
-
-            // Last, and empty by default: nobody setting up a party needs to think about an
-            // address, so this is where somebody running their own server comes looking.
-            Section {
-                customServerRow
-            } header: {
-                Text(L10n.listenTogetherCustomServer)
-            } footer: {
-                Text(L10n.listenTogetherCustomServerFooter)
+            .task {
+                await model.appeared()
+                #if DEBUG
+                await openDebugTarget()
+                #endif
             }
-        }
-        .listStyle(.insetGrouped)
-        .navigationTitle(L10n.listenTogether)
-        .navigationBarTitleDisplayMode(.large)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                ServerPing(connection: model.connection)
-            }
-        }
-        .sheet(item: $model.sheet, onDismiss: sheetClosed) { sheet in
-            sheetContent(sheet)
-                .fittedSheet()
-        }
-        .alert(serverSwitchTitle, isPresented: serverSwitchPresented, presenting: model.pendingServerSwitch) { pending in
-            Button(L10n.listenTogetherCustomServerSwitchAndJoin) {
-                Task { await model.acceptServerSwitch() }
-            }
-            .keyboardShortcut(.defaultAction)
-            Button(L10n.cancel, role: .cancel) { model.declineServerSwitch() }
-        } message: { pending in
-            Text(pending.isSwitchToOfficial
-                 ? L10n.listenTogetherOfficialServerDialogMessage(pending.code)
-                 : L10n.listenTogetherCustomServerDialogMessage(pending.server, pending.code))
-        }
-        .fullScreenCover(isPresented: $editingServer) {
-            PartyServerEditor(service: model.service) { toast in
-                setEditingServer(false)
-                if let toast { player.notice = QueueNotice(message: toast, symbol: nil) }
-                Task { await model.refreshServer() }
-            }
-            .presentationBackground(.clear)
-        }
-        .task {
-            await model.appeared()
             #if DEBUG
-            await openDebugTarget()
-            #endif
-        }
-        #if DEBUG
-        .background {
-            Color.clear.sheet(isPresented: $debugMembers) {
-                PartyMembersDrawer(session: model.state) {}
+            .background {
+                Color.clear.sheet(isPresented: $debugMembers) {
+                    WithPerceptionTracking {
+                        PartyMembersDrawer(session: model.state) {}
+                    }
+                }
             }
-        }
-        #endif
-        // Runs on appearing too, so this is also where an invite that opened the page is taken.
-        .task(id: model.signedIn) { await takeInvite() }
-        .onChange(of: router.pendingPartyInvite) { Task { await takeInvite() } }
-        .task {
-            // The top bar's ping line stays current while the page is looked at: every 10 s, the
-            // interval Android's health monitor uses while this screen is active.
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(10))
-                await model.refreshServer()
+            #endif
+            // Runs on appearing too, so this is also where an invite that opened the page is taken.
+            .task(id: model.signedIn) { await takeInvite() }
+            .compatOnChange(of: router.pendingPartyInvite) { Task { await takeInvite() } }
+            .task {
+                // The top bar's ping line stays current while the page is looked at: every 10 s, the
+                // interval Android's health monitor uses while this screen is active.
+                while !Task.isCancelled {
+                    try? await Task.sleep(span: .seconds(10))
+                    await model.refreshServer()
+                }
             }
         }
     }
@@ -268,76 +276,80 @@ struct ListenTogetherPage: View {
 
 /// The code, what is playing, who is in, and the way out.
 private struct InAPartySections: View {
-    @Bindable var model: ListenTogetherModel
+    @Perception.Bindable var model: ListenTogetherModel
     let onCopy: () -> Void
 
     var body: some View {
-        let state = model.state
-        Section {
-            // Wide tracking: a string read out loud and typed by somebody else, not a word.
-            Text(state.code ?? "")
-                .font(.system(size: 36, weight: .regular, design: .default))
-                .tracking(8)
-                .frame(maxWidth: .infinity)
-                .padding(.top, 10)
-                .padding(.bottom, 6)
-                .accessibilityLabel(L10n.listenTogetherCode)
-                .accessibilityValue((state.code ?? "").map(String.init).joined(separator: " "))
-                .accessibilityIdentifier("party.code")
-            PartyRow(symbol: "doc.on.doc", title: L10n.copyCode, action: onCopy)
-            PartyRow(symbol: AppSymbol.share, title: L10n.share) { model.openInvite() }
-                .accessibilityIdentifier("party.share")
-        } header: {
-            Text(L10n.listenTogetherCode)
-        } footer: {
-            Text(L10n.listenTogetherCodeFooter)
-        }
+        WithPerceptionTracking {
+            let state = model.state
+            Section {
+                // Wide tracking: a string read out loud and typed by somebody else, not a word.
+                Text(state.code ?? "")
+                    .font(.system(size: 36, weight: .regular, design: .default))
+                    .tracking(8)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 10)
+                    .padding(.bottom, 6)
+                    .accessibilityLabel(L10n.listenTogetherCode)
+                    .accessibilityValue((state.code ?? "").map(String.init).joined(separator: " "))
+                    .accessibilityIdentifier("party.code")
+                PartyRow(symbol: "doc.on.doc", title: L10n.copyCode, action: onCopy)
+                PartyRow(symbol: AppSymbol.share, title: L10n.share) { model.openInvite() }
+                    .accessibilityIdentifier("party.share")
+            } header: {
+                Text(L10n.listenTogetherCode)
+            } footer: {
+                Text(L10n.listenTogetherCodeFooter)
+            }
 
-        PartyNowPlayingSection(model: model)
+            PartyNowPlayingSection(model: model)
 
-        Section {
-            if model.isHost {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L10n.listenTogetherPartySize)
-                        Text(L10n.listenTogetherHostControls)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 8)
-                    PartySizeStepper(value: state.maxMembers, canDecrease: model.canShrinkParty,
-                                     canIncrease: model.canGrowParty, onChange: model.setPartySize)
-                }
-                .accessibilityIdentifier("party.size")
-                Toggle(isOn: Binding(get: { state.hostOnlyControl }, set: model.setHostOnlyControl)) {
-                    HStack(spacing: 14) {
-                        PartyRowIcon(symbol: "lock.fill")
+            Section {
+                if model.isHost {
+                    HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(L10n.listenTogetherHostOnly)
-                            Text(L10n.listenTogetherHostOnlySubtitle)
+                            Text(L10n.listenTogetherPartySize)
+                            Text(L10n.listenTogetherHostControls)
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                         }
+                        Spacer(minLength: 8)
+                        PartySizeStepper(value: state.maxMembers, canDecrease: model.canShrinkParty,
+                                         canIncrease: model.canGrowParty, onChange: model.setPartySize)
+                    }
+                    .accessibilityIdentifier("party.size")
+                    Toggle(isOn: Binding(get: { state.hostOnlyControl }, set: model.setHostOnlyControl)) {
+                        HStack(spacing: 14) {
+                            PartyRowIcon(symbol: "lock.fill")
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(L10n.listenTogetherHostOnly)
+                                Text(L10n.listenTogetherHostOnlySubtitle)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .accessibilityIdentifier("party.hostOnly")
+                }
+                ForEach(state.members, id: \.memberId) { member in
+                    WithPerceptionTracking {
+                        PartyMemberRow(member: member, isYou: member.memberId == state.you?.memberId,
+                                       canKick: model.isHost && !member.isHost) { model.kick(member) }
                     }
                 }
-                .accessibilityIdentifier("party.hostOnly")
+            } header: {
+                Text(L10n.listenTogetherListening(state.members.count, state.maxMembers))
+            } footer: {
+                Text(L10n.listenTogetherMembersFooter(state.maxMembers))
             }
-            ForEach(state.members, id: \.memberId) { member in
-                PartyMemberRow(member: member, isYou: member.memberId == state.you?.memberId,
-                               canKick: model.isHost && !member.isHost) { model.kick(member) }
-            }
-        } header: {
-            Text(L10n.listenTogetherListening(state.members.count, state.maxMembers))
-        } footer: {
-            Text(L10n.listenTogetherMembersFooter(state.maxMembers))
-        }
 
-        Section {
-            PartyRow(symbol: "rectangle.portrait.and.arrow.right", title: L10n.listenTogetherLeave,
-                     subtitle: L10n.listenTogetherLeaveSubtitle) {
-                Task { await model.leave() }
+            Section {
+                PartyRow(symbol: "rectangle.portrait.and.arrow.right", title: L10n.listenTogetherLeave,
+                         subtitle: L10n.listenTogetherLeaveSubtitle) {
+                    Task { await model.leave() }
+                }
+                .accessibilityIdentifier("party.leave")
             }
-            .accessibilityIdentifier("party.leave")
         }
     }
 }
@@ -349,26 +361,28 @@ private struct PartyNowPlayingSection: View {
     @State private var positionMs: Int64 = 0
 
     var body: some View {
-        let state = model.state
-        let track = state.playback.track
-        Section(L10n.listenTogetherNowPlaying) {
-            HStack(spacing: 14) {
-                PartyRowIcon(symbol: AppSymbol.musicNote)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(track?.title.isEmpty == false ? track!.title : L10n.listenTogetherNothingPlaying)
-                        .lineLimit(1)
-                    Text(PartyText.nowPlayingSubtitle(state, positionMs: positionMs))
-                        .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(.secondary)
+        WithPerceptionTracking {
+            let state = model.state
+            let track = state.playback.track
+            Section(L10n.listenTogetherNowPlaying) {
+                HStack(spacing: 14) {
+                    PartyRowIcon(symbol: AppSymbol.musicNote)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(track?.title.isEmpty == false ? track!.title : L10n.listenTogetherNothingPlaying)
+                            .lineLimit(1)
+                        Text(PartyText.nowPlayingSubtitle(state, positionMs: positionMs))
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
                 }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("party.nowPlaying")
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("party.nowPlaying")
-        }
-        .task(id: "\(state.playback.seq)-\(state.playback.isPlaying)") {
-            while !Task.isCancelled {
-                positionMs = await model.service.partyPositionMs() ?? 0
-                try? await Task.sleep(for: .milliseconds(250))
+            .task(id: "\(state.playback.seq)-\(state.playback.isPlaying)") {
+                while !Task.isCancelled {
+                    positionMs = await model.service.partyPositionMs() ?? 0
+                    try? await Task.sleep(span: .milliseconds(250))
+                }
             }
         }
     }
@@ -383,42 +397,44 @@ private struct PartyMemberRow: View {
     let onKick: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
-            // The member is one VoiceOver element; Remove stays a separate one. Combined into the
-            // row, Remove became the row's default action, so double-tapping a name to hear it
-            // read would have removed that person from the party.
-            HStack(spacing: 14) {
-                PartyFace(url: member.avatarUrl, name: member.displayName, size: 32)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 8) {
-                        Text(member.displayName)
-                            .lineLimit(1)
-                        if isYou { PartyBadge(text: L10n.listenTogetherYou) }
+        WithPerceptionTracking {
+            HStack(spacing: 8) {
+                // The member is one VoiceOver element; Remove stays a separate one. Combined into the
+                // row, Remove became the row's default action, so double-tapping a name to hear it
+                // read would have removed that person from the party.
+                HStack(spacing: 14) {
+                    PartyFace(url: member.avatarUrl, name: member.displayName, size: 32)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 8) {
+                            Text(member.displayName)
+                                .lineLimit(1)
+                            if isYou { PartyBadge(text: L10n.listenTogetherYou) }
+                        }
+                        // "Away" rather than "offline": the server holds the slot through a grace period.
+                        if !member.connected {
+                            Text(L10n.listenTogetherAway)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
                     }
-                    // "Away" rather than "offline": the server holds the slot through a grace period.
-                    if !member.connected {
-                        Text(L10n.listenTogetherAway)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    if member.isHost {
+                        PartyBadge(text: L10n.listenTogetherHost)
                     }
                 }
-                Spacer(minLength: 0)
-                if member.isHost {
-                    PartyBadge(text: L10n.listenTogetherHost)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("party.member")
+                if !member.isHost, canKick {
+                    Button(L10n.listenTogetherRemove, action: onKick)
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel(L10n.listenTogetherRemove)
+                        .accessibilityValue(member.displayName)
+                        .accessibilityIdentifier("party.kick")
                 }
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("party.member")
-            if !member.isHost, canKick {
-                Button(L10n.listenTogetherRemove, action: onKick)
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel(L10n.listenTogetherRemove)
-                    .accessibilityValue(member.displayName)
-                    .accessibilityIdentifier("party.kick")
-            }
+            .frame(minHeight: 36)
         }
-        .frame(minHeight: 36)
     }
 }
 
@@ -427,12 +443,14 @@ struct PartyBadge: View {
     let text: String
 
     var body: some View {
-        Text(text)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 2)
-            .background(Color(.tertiarySystemFill), in: Capsule())
+        WithPerceptionTracking {
+            Text(text)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 2)
+                .background(Color(.tertiarySystemFill), in: Capsule())
+        }
     }
 }
 
@@ -441,25 +459,27 @@ private struct PartyActivitySection: View {
     let entries: [PartyActivity]
 
     var body: some View {
-        Section {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
-                        Text(PartyText.activityLine(entry))
-                            .font(.caption.monospacedDigit())
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+        WithPerceptionTracking {
+            Section {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
+                            Text(PartyText.activityLine(entry))
+                                .font(.caption.monospacedDigit())
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                     }
+                    .padding(.vertical, 8)
                 }
-                .padding(.vertical, 8)
+                .frame(height: 156)
+                .accessibilityIdentifier("party.activity")
+            } header: {
+                Text(L10n.listenTogetherActivity)
+            } footer: {
+                Text(L10n.listenTogetherActivityFooter)
             }
-            .frame(height: 156)
-            .accessibilityIdentifier("party.activity")
-        } header: {
-            Text(L10n.listenTogetherActivity)
-        } footer: {
-            Text(L10n.listenTogetherActivityFooter)
         }
     }
 }
@@ -474,22 +494,24 @@ struct PartyRow: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 14) {
-                PartyRowIcon(symbol: symbol)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).foregroundStyle(.primary)
-                    if let subtitle {
-                        Text(subtitle)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+        WithPerceptionTracking {
+            Button(action: action) {
+                HStack(spacing: 14) {
+                    PartyRowIcon(symbol: symbol)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title).foregroundStyle(.primary)
+                        if let subtitle {
+                            Text(subtitle)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
                     }
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
+                .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
     }
 }
 
@@ -497,11 +519,13 @@ struct PartyRowIcon: View {
     let symbol: String
 
     var body: some View {
-        Image(systemName: symbol)
-            .font(.body)
-            .foregroundStyle(Color.accentColor)
-            .frame(width: 26)
-            .accessibilityHidden(true)
+        WithPerceptionTracking {
+            Image(systemName: symbol)
+                .font(.body)
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 26)
+                .accessibilityHidden(true)
+        }
     }
 }
 
@@ -511,17 +535,19 @@ private struct ServerConnectionLine: View {
     let connection: PartyServerConnectionState
 
     var body: some View {
-        switch connection {
-        case .checking:
-            line(nil, L10n.listenTogetherServerChecking, .secondary, spinner: true)
-        case .customOnline(let ms):
-            line("checkmark.icloud", L10n.listenTogetherStatusCustomOnline(Int(ms)), .accentColor)
-        case .customFallback(let ms):
-            line("icloud.slash", L10n.listenTogetherStatusCustomFallback(Int(ms)), .red)
-        case .offline:
-            line("icloud.slash", L10n.listenTogetherStatusAllOffline, .red)
-        case .defaultOnline:
-            EmptyView()
+        WithPerceptionTracking {
+            switch connection {
+            case .checking:
+                line(nil, L10n.listenTogetherServerChecking, .secondary, spinner: true)
+            case .customOnline(let ms):
+                line("checkmark.icloud", L10n.listenTogetherStatusCustomOnline(Int(ms)), .accentColor)
+            case .customFallback(let ms):
+                line("icloud.slash", L10n.listenTogetherStatusCustomFallback(Int(ms)), .red)
+            case .offline:
+                line("icloud.slash", L10n.listenTogetherStatusAllOffline, .red)
+            case .defaultOnline:
+                EmptyView()
+            }
         }
     }
 
@@ -545,25 +571,27 @@ struct ServerPing: View {
     let connection: PartyServerConnectionState
 
     var body: some View {
-        Group {
-            switch connection {
-            case .customFallback(let ms):
-                HStack(spacing: 4) {
-                    Image(systemName: "icloud.slash")
+        WithPerceptionTracking {
+            Group {
+                switch connection {
+                case .customFallback(let ms):
+                    HStack(spacing: 4) {
+                        Image(systemName: "icloud.slash")
+                        Text(L10n.listenTogetherPing(Int(ms)))
+                    }
+                    .foregroundStyle(.red)
+                    .accessibilityLabel(L10n.listenTogetherTopBarFallback(L10n.listenTogetherPing(Int(ms))))
+                case .customOnline(let ms), .defaultOnline(let ms):
                     Text(L10n.listenTogetherPing(Int(ms)))
+                case .checking:
+                    Text(L10n.listenTogetherServerChecking).foregroundStyle(.secondary)
+                case .offline:
+                    Text(L10n.listenTogetherServerOfflineDash).foregroundStyle(.red)
                 }
-                .foregroundStyle(.red)
-                .accessibilityLabel(L10n.listenTogetherTopBarFallback(L10n.listenTogetherPing(Int(ms))))
-            case .customOnline(let ms), .defaultOnline(let ms):
-                Text(L10n.listenTogetherPing(Int(ms)))
-            case .checking:
-                Text(L10n.listenTogetherServerChecking).foregroundStyle(.secondary)
-            case .offline:
-                Text(L10n.listenTogetherServerOfflineDash).foregroundStyle(.red)
             }
+            .font(.footnote.weight(.medium).monospacedDigit())
+            .lineLimit(1)
+            .accessibilityIdentifier("party.ping")
         }
-        .font(.footnote.weight(.medium).monospacedDigit())
-        .lineLimit(1)
-        .accessibilityIdentifier("party.ping")
     }
 }

@@ -25,21 +25,23 @@ struct ReplayMeshBackground: View {
     private var url: URL? { artwork.flatMap(URL.init(string:)) }
 
     var body: some View {
-        let palette = model.currentPalette(for: url).rotated(degrees: Float(hue))
-        GeometryReader { proxy in
-            ReplayBlobLayer(colors: MeshGradientColors(palette: palette))
-                .blur(radius: blurRadius, opaque: true)
-                .scaleEffect(MeshGradientLayout.overscale)
-                .frame(width: proxy.size.width, height: proxy.size.height)
-                .clipped()
+        WithPerceptionTracking {
+            let palette = model.currentPalette(for: url).rotated(degrees: Float(hue))
+            GeometryReader { proxy in
+                ReplayBlobLayer(colors: MeshGradientColors(palette: palette))
+                    .blur(radius: blurRadius, opaque: true)
+                    .scaleEffect(MeshGradientLayout.overscale)
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+                    .clipped()
+            }
+            .overlay(
+                LinearGradient(stops: MeshGradientLayout.scrimStops.map { .init(color: $0.color.color, location: $0.location) },
+                               startPoint: .top, endPoint: .bottom)
+            )
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
+            .task(id: url) { await model.load(url, artPixels: artPixels) }
         }
-        .overlay(
-            LinearGradient(stops: MeshGradientLayout.scrimStops.map { .init(color: $0.color.color, location: $0.location) },
-                           startPoint: .top, endPoint: .bottom)
-        )
-        .accessibilityHidden(true)
-        .allowsHitTesting(false)
-        .task(id: url) { await model.load(url, artPixels: artPixels) }
     }
 }
 
@@ -48,17 +50,19 @@ private struct ReplayBlobLayer: View {
     let colors: MeshGradientColors
 
     var body: some View {
-        Canvas { context, size in
-            for blob in MeshGradientLayout.blobs(colors: colors, phase: 0, in: size) {
-                let rect = CGRect(x: blob.center.x - blob.radius, y: blob.center.y - blob.radius,
-                                  width: blob.radius * 2, height: blob.radius * 2)
-                context.fill(Path(ellipseIn: rect), with: .radialGradient(
-                    Gradient(colors: [blob.color.color, blob.color.withAlpha(0).color]),
-                    center: blob.center, startRadius: 0, endRadius: blob.radius
-                ))
+        WithPerceptionTracking {
+            Canvas { context, size in
+                for blob in MeshGradientLayout.blobs(colors: colors, phase: 0, in: size) {
+                    let rect = CGRect(x: blob.center.x - blob.radius, y: blob.center.y - blob.radius,
+                                      width: blob.radius * 2, height: blob.radius * 2)
+                    context.fill(Path(ellipseIn: rect), with: .radialGradient(
+                        Gradient(colors: [blob.color.color, blob.color.withAlpha(0).color]),
+                        center: blob.center, startRadius: 0, endRadius: blob.radius
+                    ))
+                }
             }
+            .background(colors.base.color)
         }
-        .background(colors.base.color)
     }
 }
 
@@ -74,28 +78,30 @@ struct ReplayWalletCard: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            ZStack {
-                ReplayMeshBackground(artwork: card.artworkUrl, blurRadius: 34)
-                // Deepened towards the foot, where the pale embossed lines are.
-                LinearGradient(stops: [
-                    .init(color: .black.opacity(0.18), location: 0),
-                    .init(color: .black.opacity(0.30), location: 0.55),
-                    .init(color: .black.opacity(0.55), location: 1),
-                ], startPoint: .top, endPoint: .bottom)
-                face
+        WithPerceptionTracking {
+            Button(action: action) {
+                ZStack {
+                    ReplayMeshBackground(artwork: card.artworkUrl, blurRadius: 34)
+                    // Deepened towards the foot, where the pale embossed lines are.
+                    LinearGradient(stops: [
+                        .init(color: .black.opacity(0.18), location: 0),
+                        .init(color: .black.opacity(0.30), location: 0.55),
+                        .init(color: .black.opacity(0.55), location: 1),
+                    ], startPoint: .top, endPoint: .bottom)
+                    face
+                }
+                .aspectRatio(1.586, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .shadow(color: .black.opacity(0.3), radius: 12, y: 6)
+                .environment(\.colorScheme, .dark)
             }
-            .aspectRatio(1.586, contentMode: .fit)
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .shadow(color: .black.opacity(0.3), radius: 12, y: 6)
-            .environment(\.colorScheme, .dark)
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(card.label), \(card.value)")
+            .accessibilityValue(card.detail ?? "")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("replayCard")
         }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(card.label), \(card.value)")
-        .accessibilityValue(card.detail ?? "")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityIdentifier("replayCard")
     }
 
     private var face: some View {
@@ -153,11 +159,13 @@ struct ReplayLogo: View {
     var height: CGFloat
 
     var body: some View {
-        Image(systemName: ReplayLogo.symbol)
-            .font(.system(size: height * 0.9, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(height: height)
-            .accessibilityHidden(true)
+        WithPerceptionTracking {
+            Image(systemName: ReplayLogo.symbol)
+                .font(.system(size: height * 0.9, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(height: height)
+                .accessibilityHidden(true)
+        }
     }
 
     nonisolated static let symbol = "waveform.circle.fill"
@@ -179,12 +187,14 @@ struct ReplayEmbossed: View {
     let size: CGFloat
 
     var body: some View {
-        Text(text)
-            .font(.system(size: size, weight: .semibold, design: .monospaced))
-            .tracking(1.6)
-            .foregroundStyle(ReplayInk.polished)
-            .shadow(color: .black.opacity(0.6), radius: 2, y: 1.2)
-            .lineLimit(1)
+        WithPerceptionTracking {
+            Text(text)
+                .font(.system(size: size, weight: .semibold, design: .monospaced))
+                .tracking(1.6)
+                .foregroundStyle(ReplayInk.polished)
+                .shadow(color: .black.opacity(0.6), radius: 2, y: 1.2)
+                .lineLimit(1)
+        }
     }
 }
 
@@ -198,11 +208,13 @@ struct ReplayRankBadge: View {
     var quiet: Color = .white.opacity(0.45)
 
     var body: some View {
-        Text("\(rank)")
-            .font(rank == 1 ? .title3.weight(.heavy) : .headline.weight(.heavy))
-            .foregroundStyle(rank == 1 ? AppTheme.accentRed : quiet)
-            .frame(width: 28, alignment: .leading)
-            .accessibilityHidden(true)
+        WithPerceptionTracking {
+            Text("\(rank)")
+                .font(rank == 1 ? .title3.weight(.heavy) : .headline.weight(.heavy))
+                .foregroundStyle(rank == 1 ? AppTheme.accentRed : quiet)
+                .frame(width: 28, alignment: .leading)
+                .accessibilityHidden(true)
+        }
     }
 }
 
@@ -214,16 +226,18 @@ struct ReplayInitialTile<S: Shape>: View {
     let shape: S
 
     var body: some View {
-        let color = Color(replayHue: replayInitialTileHue(for: text) / 360, saturation: 0.55, lightness: 0.45)
-        ZStack {
-            LinearGradient(colors: [color, color.opacity(0.55)], startPoint: .topLeading, endPoint: .bottomTrailing)
-            Text(text.prefix(1).uppercased())
-                .font(.system(size: size * 0.42, weight: .heavy))
-                .foregroundStyle(.white)
+        WithPerceptionTracking {
+            let color = Color(replayHue: replayInitialTileHue(for: text) / 360, saturation: 0.55, lightness: 0.45)
+            ZStack {
+                LinearGradient(colors: [color, color.opacity(0.55)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                Text(text.prefix(1).uppercased())
+                    .font(.system(size: size * 0.42, weight: .heavy))
+                    .foregroundStyle(.white)
+            }
+            .frame(width: size, height: size)
+            .clipShape(shape)
+            .accessibilityHidden(true)
         }
-        .frame(width: size, height: size)
-        .clipShape(shape)
-        .accessibilityHidden(true)
     }
 }
 
@@ -237,19 +251,21 @@ struct ReplayCover<S: Shape>: View {
     var elevated = false
 
     var body: some View {
-        Group {
-            if let url {
-                ArtworkImage(url, pixels: pixels, cornerRadius: 0)
-                    .frame(width: size, height: size)
-                    .clipShape(shape)
-            } else if !fallbackText.isEmpty {
-                ReplayInitialTile(text: fallbackText, size: size, shape: shape)
-            } else {
-                shape.fill(Color.white.opacity(0.10)).frame(width: size, height: size)
+        WithPerceptionTracking {
+            Group {
+                if let url {
+                    ArtworkImage(url, pixels: pixels, cornerRadius: 0)
+                        .frame(width: size, height: size)
+                        .clipShape(shape)
+                } else if !fallbackText.isEmpty {
+                    ReplayInitialTile(text: fallbackText, size: size, shape: shape)
+                } else {
+                    shape.fill(Color.white.opacity(0.10)).frame(width: size, height: size)
+                }
             }
+            .shadow(color: .black.opacity(elevated ? 0.35 : 0), radius: elevated ? 12 : 0, y: elevated ? 6 : 0)
+            .accessibilityHidden(true)
         }
-        .shadow(color: .black.opacity(elevated ? 0.35 : 0), radius: elevated ? 12 : 0, y: elevated ? 6 : 0)
-        .accessibilityHidden(true)
     }
 }
 

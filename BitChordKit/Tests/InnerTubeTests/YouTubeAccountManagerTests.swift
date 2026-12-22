@@ -44,7 +44,7 @@ final class YouTubeAccountManagerTests: XCTestCase {
     }
 
     private func waitUntil(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async {
-        for _ in 0..<300 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0..<300 where !condition() { try? await Task.sleep(span: .milliseconds(10)) }
         XCTAssertTrue(condition(), "timed out", file: file, line: line)
     }
 

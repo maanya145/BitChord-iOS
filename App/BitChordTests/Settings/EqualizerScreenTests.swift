@@ -66,7 +66,7 @@ final class EqualizerScreenTests: XCTestCase {
                 settings.equalizerMode = mode
                 settings.equalizerEnabled = enabled
                 let app = makeSettingsTestApp(settings: settings)
-                settingsHostAndLayOut(NavigationStack { EqualizerScreen() }.settingsTestEnvironment(app))
+                settingsHostAndLayOut(NBNavigationStack { EqualizerScreen() }.settingsTestEnvironment(app))
             }
         }
     }

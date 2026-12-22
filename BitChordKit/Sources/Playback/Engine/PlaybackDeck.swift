@@ -267,7 +267,7 @@ final class PlaybackDeck: TransitionDeck {
     /// wait is ``startIfBuffered()``, not AVPlayer's guess at the link.
     private func startPlayer() {
         player.automaticallyWaitsToMinimizeStalling = true
-        player.playImmediately(atRate: player.defaultRate > 0 ? player.defaultRate : 1)
+        player.playImmediately(atRate: player.compatDefaultRate > 0 ? player.compatDefaultRate : 1)
     }
 
     /// Audio in hand before a stream that is waiting on its bytes is started anyway, and after a
@@ -306,7 +306,7 @@ final class PlaybackDeck: TransitionDeck {
         startedOnBufferEnd = end
         PlaybackLog.debug("\(entry.item.id): starting on \(String(format: "%.1f", ahead))s buffered rather than waiting "
             + "for the stream to look fast enough" + (rebuffering ? " (after a stall)" : ""), about: entry.item.trackID)
-        player.playImmediately(atRate: player.rate > 0 ? player.rate : (player.defaultRate > 0 ? player.defaultRate : 1))
+        player.playImmediately(atRate: player.rate > 0 ? player.rate : (player.compatDefaultRate > 0 ? player.compatDefaultRate : 1))
     }
 
     /// A new entry, or a seek: nothing about the last one's stalls and starts carries over.
@@ -430,7 +430,7 @@ final class PlaybackDeck: TransitionDeck {
         guard wantsPreroll, !prerolling, !prerolled, !wantsToPlay, pendingSeek == nil,
               let entry = current, entry.playerItem.status == .readyToPlay, player.status == .readyToPlay else { return }
         prerolling = true
-        let rate = player.defaultRate > 0 ? player.defaultRate : 1
+        let rate = player.compatDefaultRate > 0 ? player.compatDefaultRate : 1
         player.preroll(atRate: rate) { [weak self] _ in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
@@ -487,9 +487,9 @@ final class PlaybackDeck: TransitionDeck {
     }
 
     var rate: Float {
-        get { player.defaultRate }
+        get { player.compatDefaultRate }
         set {
-            player.defaultRate = newValue
+            player.compatDefaultRate = newValue
             if player.rate != 0 { player.rate = newValue }
         }
     }
@@ -525,12 +525,12 @@ final class PlaybackDeck: TransitionDeck {
         let rate = CMTimebaseGetRate(timebase)
         let hostNow = CMClockGetTime(CMClockGetHostTimeClock())
         let wait = (otherTime - CMTimebaseGetTime(timebase).seconds) / rate
-        guard rate > 0, player.defaultRate > 0, wait >= margin else { return false }
+        guard rate > 0, player.compatDefaultRate > 0, wait >= margin else { return false }
         wantsToPlay = true
         prerolling = false
         // Required for a synchronized start (AVPlayer raises otherwise); back on with the next play().
         player.automaticallyWaitsToMinimizeStalling = false
-        player.setRate(player.defaultRate, time: .invalid, atHostTime: CMTimeAdd(hostNow, CMTime(seconds: wait, preferredTimescale: 1_000_000_000)))
+        player.setRate(player.compatDefaultRate, time: .invalid, atHostTime: CMTimeAdd(hostNow, CMTime(seconds: wait, preferredTimescale: 1_000_000_000)))
         return true
     }
 
@@ -579,7 +579,7 @@ final class PlaybackDeck: TransitionDeck {
     /// has a whole fragment past the playhead, and few enough stops on a link that can't keep up.
     static let fetchAhead: TimeInterval = 10
     /// How long a hold waits on a link that brings nothing before it counts as a failure.
-    static let stallLimit: Duration = .seconds(90)
+    static let stallLimit: TimeSpan = .seconds(90)
 
     /// Stops the player at the end of what it has until more arrives.
     ///
@@ -605,7 +605,7 @@ final class PlaybackDeck: TransitionDeck {
             do {
                 try await AudioStreamCache.fetchAhead(of: entry.asset, at: at, of: length, ahead: Self.fetchAhead, stallLimit: Self.stallLimit)
                 // A player that did read on says so now (`resumeIfBytesArrived`), with no reopen.
-                try await Task.sleep(for: .milliseconds(500))
+                try await Task.sleep(span: .milliseconds(500))
             } catch {
                 guard !Task.isCancelled, let self, self.current === entry, self.isHeldForBytes else { return }
                 PlaybackLog.warning("\(entry.item.id): stopped at \(String(format: "%.1f", at))s and the rest isn't coming", about: entry.item.trackID, error: error)

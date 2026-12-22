@@ -41,7 +41,7 @@ final class LastPlayedStoreTests: XCTestCase {
         let (store, directory) = try makeStore()
         store.saveQueue([testSong("a"), testSong("b")], index: 0)
         store.flush()
-        let queueFile = directory.appending(path: LastPlayedStore.queueFile)
+        let queueFile = directory.appendingPath(LastPlayedStore.queueFile)
         let before = try Data(contentsOf: queueFile)
         let modified = try FileManager.default.attributesOfItem(atPath: queueFile.path)[.modificationDate] as? Date
         for tick in 0..<20 { store.savePlaybackState(index: 1, positionMs: Int64(tick) * 500) }
@@ -63,7 +63,7 @@ final class LastPlayedStoreTests: XCTestCase {
         let (store, directory) = try makeStore()
         store.savePlaybackState(index: 4, positionMs: 1_000)
         store.flush()
-        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appending(path: LastPlayedStore.stateFile).path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPath(LastPlayedStore.stateFile).path))
     }
 
     func testClearingAndSavingAnEmptyQueueRemoveTheSnapshot() throws {
@@ -93,7 +93,7 @@ final class LastPlayedStoreTests: XCTestCase {
         let song = Song(videoId: "v", title: "T", artist: "A", queueTier: .autoplay, queueEntryId: "e", radioName: "R")
         store.saveQueueImmediately([song], index: 0, positionMs: 0)
         struct Envelope: Decodable { var tracks: [Song] }
-        let data = try Data(contentsOf: directory.appending(path: LastPlayedStore.queueFile))
+        let data = try Data(contentsOf: directory.appendingPath(LastPlayedStore.queueFile))
         XCTAssertEqual(try JSONDecoder().decode(Envelope.self, from: data).tracks, [song])
     }
 }
@@ -248,11 +248,11 @@ final class QueueRestartTests: XCTestCase {
         controller.flushPersistence(positionMs: 42_000, isPlaying: false)
 
         struct State: Decodable { var index: Int; var positionMs: Int64? }
-        let raw = try Data(contentsOf: directory.appending(path: LastPlayedStore.stateFile))
+        let raw = try Data(contentsOf: directory.appendingPath(LastPlayedStore.stateFile))
         let state = try JSONDecoder().decode(State.self, from: raw)
         XCTAssertEqual(state.index, 1)
         XCTAssertEqual(state.positionMs, 42_000)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: directory.appending(path: LastPlayedStore.queueFile).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: directory.appendingPath(LastPlayedStore.queueFile).path))
     }
 
     func testRestoringWithNothingSavedDoesNothing() throws {

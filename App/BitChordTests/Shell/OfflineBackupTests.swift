@@ -198,7 +198,7 @@ final class OfflineBackupTests: XCTestCase {
     func testTheListOfTracksOutlivesTheProcess() async throws {
         let directory = makeTemporaryDirectory(self)
         let cache = try makeTestCache(in: directory)
-        let file = directory.appending(path: "offline-backup.json")
+        let file = directory.appendingPath("offline-backup.json")
         let first = OfflineBackup(cache: cache, file: file)
         first.note([song("relaunch001")])
         await first.flush()

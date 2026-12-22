@@ -11,7 +11,7 @@ import WebKit
 /// scope that lets a third party set a user's presence, so the account's own token is the only
 /// credential that can; it goes to the Keychain and is only ever sent to Discord.
 struct DiscordLoginScreen: View {
-    @Environment(AppSettings.self) private var settings
+    @EnvironmentModel(AppSettings.self) private var settings
     @Environment(\.dismiss) private var dismiss
     @State private var controller: DiscordLoginWebController
     private let startsLoading: Bool
@@ -25,63 +25,65 @@ struct DiscordLoginScreen: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 4) {
-                Button {
-                    dismiss()
-                } label: {
-                    Image(systemName: AppSymbol.close)
-                        .font(.body.weight(.semibold))
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+        WithPerceptionTracking {
+            VStack(spacing: 0) {
+                HStack(spacing: 4) {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: AppSymbol.close)
+                            .font(.body.weight(.semibold))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .foregroundStyle(.primary)
+                    .accessibilityLabel(L10n.close)
+                    Text(L10n.signInDiscord)
+                        .font(AppTheme.Typeface.title)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
                 }
-                .foregroundStyle(.primary)
-                .accessibilityLabel(L10n.close)
-                Text(L10n.signInDiscord)
-                    .font(AppTheme.Typeface.title)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(.bar)
+                DiscordLoginWebView(controller: controller)
+                    .ignoresSafeArea(edges: .bottom)
+                    // Hidden once the token is in hand, so the Discord client we're sitting on doesn't
+                    // flash up as the sheet goes away.
+                    .opacity(controller.captured ? 0 : 1)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(.bar)
-            DiscordLoginWebView(controller: controller)
-                .ignoresSafeArea(edges: .bottom)
-                // Hidden once the token is in hand, so the Discord client we're sitting on doesn't
-                // flash up as the sheet goes away.
-                .opacity(controller.captured ? 0 : 1)
-        }
-        .background(Color(.systemBackground))
-        .onAppear {
-            controller.resume()
-            controller.onTokenCaptured = { token in
-                settings.discordToken = token
-                dismiss()
+            .background(Color(.systemBackground))
+            .onAppear {
+                controller.resume()
+                controller.onTokenCaptured = { token in
+                    settings.discordToken = token
+                    dismiss()
+                }
+                if startsLoading { controller.start() }
             }
-            if startsLoading { controller.start() }
+            .onDisappear { controller.tearDown() }
         }
-        .onDisappear { controller.tearDown() }
     }
 }
 
 /// Drives the Discord login page and harvests the token when it leaves the sign-in flow.
 @MainActor
-@Observable
+@Perceptible
 final class DiscordLoginWebController: NSObject, WKNavigationDelegate {
     let webView: WKWebView
     private(set) var captured = false
     /// True between ``tearDown()`` and ``resume()``: the page is not loading and its media is suspended.
     private(set) var isTornDown = false
-    @ObservationIgnored var onTokenCaptured: ((String) -> Void)?
-    @ObservationIgnored private var attempts = 0
-    @ObservationIgnored private var reading = false
-    @ObservationIgnored private var started = false
-    @ObservationIgnored private var loadWasInterrupted = false
+    @PerceptionIgnored var onTokenCaptured: ((String) -> Void)?
+    @PerceptionIgnored private var attempts = 0
+    @PerceptionIgnored private var reading = false
+    @PerceptionIgnored private var started = false
+    @PerceptionIgnored private var loadWasInterrupted = false
     /// Where the interrupted load was heading (or the route the SPA had pushed), so ``resume()`` can open it.
-    @ObservationIgnored private var interruptedURL: URL?
+    @PerceptionIgnored private var interruptedURL: URL?
     /// The top-level GET navigation in flight, or nil when none is.
-    @ObservationIgnored private var inFlightURL: URL?
-    @ObservationIgnored private var urlObservation: NSKeyValueObservation?
+    @PerceptionIgnored private var inFlightURL: URL?
+    @PerceptionIgnored private var urlObservation: NSKeyValueObservation?
 
     override init() {
         let configuration = WKWebViewConfiguration()
@@ -130,7 +132,7 @@ final class DiscordLoginWebController: NSObject, WKNavigationDelegate {
         guard !captured else { return }
         guard let token = DiscordLogin.token(fromScriptResult: result) else {
             Task {
-                try? await Task.sleep(for: DiscordLogin.tokenRetry)
+                try? await Task.sleep(span: DiscordLogin.tokenRetry)
                 harvestToken()
             }
             return

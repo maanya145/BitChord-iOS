@@ -1,7 +1,7 @@
 import BitChordCore
 import Downloads
 import Foundation
-import Observation
+import Perception
 
 // The state LocalMusicScreen.kt kept in `remember` blocks — which tab is up, the filter, the
 // Downloads folder's long-press selection and the artist/album drill-down — with the rules its
@@ -21,7 +21,7 @@ enum DownloadsText {
 
 /// What one LocalMusicScreen page is showing and what is selected on it.
 @MainActor
-@Observable
+@Perceptible
 final class LocalMusicState {
     /// LOCAL_TAB_SONGS / _ARTISTS / _ALBUMS.
     enum Tab: Int, CaseIterable, Identifiable {

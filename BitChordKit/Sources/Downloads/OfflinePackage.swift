@@ -39,7 +39,7 @@ enum OfflineDash {
     /// Whether `url` is a manifest this can save, judged the way the app judges every other one — on
     /// the extension.
     static func handles(_ url: URL) -> Bool {
-        url.path(percentEncoded: false).lowercased().hasSuffix(".mpd")
+        url.compatPath(percentEncoded: false).lowercased().hasSuffix(".mpd")
     }
 
     static func handles(_ url: String) -> Bool {

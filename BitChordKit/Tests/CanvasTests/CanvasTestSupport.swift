@@ -24,18 +24,18 @@ func requireLiveCanvasTests() throws {
 /// A `CanvasSpotifyTokenHarvester` that answers from a fixed token.
 final class StubCanvasHarvester: CanvasSpotifyTokenHarvester, @unchecked Sendable {
     var harvested: CanvasHarvestedToken?
-    private let delay: Duration?
+    private let delay: TimeSpan?
     private let lock = NSLock()
     private var value = 0
 
-    init(harvested: CanvasHarvestedToken? = nil, delay: Duration? = nil) {
+    init(harvested: CanvasHarvestedToken? = nil, delay: TimeSpan? = nil) {
         self.harvested = harvested
         self.delay = delay
     }
 
     func harvest(spDcCookie: String) async -> CanvasHarvestedToken? {
         lock.withLock { value += 1 }
-        if let delay { try? await Task.sleep(for: delay) }
+        if let delay { try? await Task.sleep(span: delay) }
         return harvested
     }
 

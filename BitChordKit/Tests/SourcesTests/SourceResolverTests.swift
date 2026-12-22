@@ -463,7 +463,7 @@ final class SourceResolverTests: XCTestCase {
         let addon = FakeSource("addon", after: 60_000, format: StreamFormat(codec: "flac"), kind: .addon)
         let (resolver, registry) = resolver([addon], youTube: FakeYouTubeResolver(delay: 5), substituteTimeout: 0.5)
         seed(registry, [addon])
-        let started = ContinuousClock.now
+        let started = MonotonicClock.now
         _ = try await resolver.resolveStream(for: song(raceTitle, raceArtist, "2:00", id: "yt123"), request: .playback(.lossless))
 
         let lookup = try XCTUnwrap(resolver.takeStillLooking("yt123"))
@@ -499,7 +499,7 @@ final class SourceResolverTests: XCTestCase {
         let addon = FakeSource("addon", after: 50, format: nil, kind: .addon)
         let (resolver, registry) = resolver([addon], youTube: FakeYouTubeResolver(delay: 0), directSourceWait: 30)
         seed(registry, [addon])
-        let started = ContinuousClock.now
+        let started = MonotonicClock.now
         let stream = try await resolver.resolveStream(for: song(raceTitle, raceArtist, "2:00", id: "yt123"), request: waiting)
         XCTAssertEqual(stream.origin, .youtube)
         XCTAssertFalse(stream.belowRequest)
@@ -512,7 +512,7 @@ final class SourceResolverTests: XCTestCase {
         let addon = FakeSource("addon", after: 30_000, format: StreamFormat(codec: "flac"), kind: .addon)
         let (resolver, registry) = resolver([addon], youTube: FakeYouTubeResolver(delay: 0), directSourceWait: 0.2)
         seed(registry, [addon])
-        let started = ContinuousClock.now
+        let started = MonotonicClock.now
         let stream = try await resolver.resolveStream(for: song(raceTitle, raceArtist, "2:00", id: "yt123"), request: waiting)
         XCTAssertEqual(stream.origin, .youtube)
         XCTAssertTrue(stream.belowRequest)

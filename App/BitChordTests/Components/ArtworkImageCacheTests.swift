@@ -35,11 +35,11 @@ final class ArtworkImageCacheTests: XCTestCase {
     /// A cache seeded over its disk budget is trimmed back under it once the cache is created,
     /// with no network load to trigger one, and the eviction runs least-recently-used first.
     func testAnOverBudgetDiskCacheIsTrimmedWhenTheCacheIsCreated() async throws {
-        let directory = makeTemporaryDirectory(self).appending(path: "Artwork", directoryHint: .isDirectory)
+        let directory = makeTemporaryDirectory(self).appendingPath("Artwork", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let now = Date()
         for (index, name) in ["oldest", "middle", "newest"].enumerated() {
-            let file = directory.appending(path: name)
+            let file = directory.appendingPath(name)
             XCTAssertTrue(FileManager.default.createFile(atPath: file.path, contents: Data()))
             // Sparse: the trim counts file sizes, so the seed costs no disk writes.
             let handle = try FileHandle(forWritingTo: file)
@@ -56,9 +56,9 @@ final class ArtworkImageCacheTests: XCTestCase {
         }
         XCTAssertLessThanOrEqual(cache.diskUsage(), ArtworkImageCache.diskLimitBytes)
         XCTAssertEqual(cache.diskUsage(), 80 * 1024 * 1024, "one 40 MB file goes; the budget is 100 MB")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appending(path: "oldest").path),
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPath("oldest").path),
                        "the least recently used file is the one evicted")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: directory.appending(path: "newest").path),
+        XCTAssertTrue(FileManager.default.fileExists(atPath: directory.appendingPath("newest").path),
                       "recent files survive the trim")
     }
 

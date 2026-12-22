@@ -2,7 +2,7 @@ import BitChordCore
 import Foundation
 import InnerTube
 import ListenTogether
-import Observation
+import Perception
 
 // Ports the state ListenTogetherScreen.kt keeps in `remember { … }` — the code being typed, the
 // open sheet, the last failure, the nickname, the size a new party is made at, the invite waiting
@@ -16,7 +16,7 @@ import Observation
 /// tests hand in a fake so the screen's decisions can be checked offline.
 @MainActor
 protocol ListenTogetherService: AnyObject {
-    /// The party as the client last reported it. Read through an `@Observable`, so a view reading
+    /// The party as the client last reported it. Read through an `@Perceptible`, so a view reading
     /// it redraws when it changes.
     var state: PartySessionState { get }
     /// The party's recent events, newest first.
@@ -93,9 +93,9 @@ struct PendingServerSwitch: Hashable, Identifiable {
 }
 
 @MainActor
-@Observable
+@Perceptible
 final class ListenTogetherModel {
-    @ObservationIgnored let service: ListenTogetherService
+    @PerceptionIgnored let service: ListenTogetherService
 
     /// Six characters at most, letters and digits, upper-cased as typed.
     var codeInput = ""
@@ -114,17 +114,17 @@ final class ListenTogetherModel {
     private(set) var hasServer = true
     /// The server the running party lives on, for the invite link.
     private(set) var activeServer: String?
-    @ObservationIgnored private var handlingInvite = false
+    @PerceptionIgnored private var handlingInvite = false
     /// An invite that arrived while a lookup or join of the user's own was running: taken when
     /// that finishes, instead of waiting for the page to be reopened.
-    @ObservationIgnored private var heldInvite: (code: String, server: String?)?
+    @PerceptionIgnored private var heldInvite: (code: String, server: String?)?
 
     /// How long the newly made party sits on screen before the invite rises over it: long enough
     /// to be a page that was arrived at, short enough that nobody has started reading it yet.
-    @ObservationIgnored var inviteDelay: Duration = .seconds(1)
+    @PerceptionIgnored var inviteDelay: TimeSpan = .seconds(1)
     /// How long a sheet takes to go down, so the invite is a fresh sheet sliding up rather than a
     /// swap of contents under a drawer that never moved.
-    @ObservationIgnored var sheetDismissDelay: Duration = .milliseconds(350)
+    @PerceptionIgnored var sheetDismissDelay: TimeSpan = .milliseconds(350)
 
     init(service: ListenTogetherService) {
         self.service = service
@@ -255,7 +255,7 @@ final class ListenTogetherModel {
     /// since a drawer nobody asked for is worse than not being offered the link.
     func showInviteAfterCreate() async {
         sheet = nil
-        try? await Task.sleep(for: sheetDismissDelay + inviteDelay)
+        try? await Task.sleep(span: sheetDismissDelay + inviteDelay)
         if sheet == nil, inParty { sheet = .invite }
     }
 
@@ -536,13 +536,13 @@ enum PartyHealthProbe {
         guard !base.isEmpty, let url = URL(string: "\(base)/healthz") else { return PartyProbeResult(isOnline: false) }
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = "GET"
-        let start = ContinuousClock.now
+        let start = MonotonicClock.now
         do {
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
                   String(decoding: data, as: UTF8.self).contains("\"ok\":true")
             else { return PartyProbeResult(isOnline: false) }
-            let elapsed = ContinuousClock.now - start
+            let elapsed = MonotonicClock.now - start
             let ms = elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000
             return PartyProbeResult(isOnline: true, latencyMs: max(0, ms))
         } catch {

@@ -30,7 +30,7 @@ final class ExploreTests: XCTestCase {
         let counter = ConcurrencyCounter()
         catalog.artworkAnswer = { params in
             await counter.enter()
-            try await Task.sleep(for: .milliseconds(20))
+            try await Task.sleep(span: .milliseconds(20))
             await counter.leave()
             return "https://lh3.googleusercontent.com/\(params)"
         }

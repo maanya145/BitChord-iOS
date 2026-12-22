@@ -188,7 +188,7 @@ struct SettingsToggleRow: View {
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.45)
         .frame(minHeight: 28)
-        .sensoryFeedback(.selection, trigger: isOn)
+        .compatSelectionFeedback(trigger: isOn)
     }
 }
 
@@ -206,7 +206,7 @@ struct SettingsSubToggleRow: View {
         }
         .tint(Color.accentColor)
         .padding(.leading, SettingsMetrics.textInset)
-        .sensoryFeedback(.selection, trigger: isOn)
+        .compatSelectionFeedback(trigger: isOn)
         // Pulled up against its parent: no top padding, 10 below (Android SettingsSubRow).
         .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 10, trailing: 16))
     }
@@ -242,7 +242,7 @@ struct SettingsSliderRow: View {
             }
             .padding(.leading, SettingsMetrics.textInset)
             .accessibilityValue(value)
-            .sensoryFeedback(.selection, trigger: sliderValue)
+            .compatSelectionFeedback(trigger: sliderValue)
         }
         .padding(.vertical, 4)
     }
@@ -371,10 +371,10 @@ struct SettingsChoiceSheet<Value: Hashable>: View {
                     }
                 }
             }
-            .scrollBounceBehavior(.basedOnSize)
+            .compatScrollBounceBasedOnSize()
         }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
+        .compatPresentationDetents([.medium, .large])
+        .compatPresentationDragIndicatorVisible()
     }
 }
 
@@ -434,7 +434,7 @@ extension View {
     /// (carried by the group headers) and its 52 pt minimum row height.
     func settingsGroupList() -> some View {
         listStyle(.insetGrouped)
-            .listSectionSpacing(0)
+            .compatListSectionSpacingZero()
             .environment(\.defaultMinListRowHeight, 0)
     }
 }

@@ -81,38 +81,40 @@ struct CollectionsSectionHeader: View {
     var onShowAll: (() -> Void)?
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 0) {
-                Text(title)
-                    .font(CollectionsType.headline)
-                    .foregroundStyle(titleColor)
-                    .lineLimit(2)
-                    .accessibilityAddTraits(.isHeader)
-                if !subtitle.isEmpty {
-                    Text(subtitle)
-                        .font(CollectionsType.title)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+        WithPerceptionTracking {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(title)
+                        .font(CollectionsType.headline)
+                        .foregroundStyle(titleColor)
+                        .lineLimit(2)
+                        .accessibilityAddTraits(.isHeader)
+                    if !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(CollectionsType.title)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if let onShowAll {
+                    Button {
+                        Haptics.shared.play(.tap)
+                        onShowAll()
+                    } label: {
+                        Text(L10n.showAll)
+                            .font(CollectionsType.titleSmall)
+                            .foregroundStyle(accent)
+                            .padding(.vertical, 4)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("showAll")
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if let onShowAll {
-                Button {
-                    Haptics.shared.play(.tap)
-                    onShowAll()
-                } label: {
-                    Text(L10n.showAll)
-                        .font(CollectionsType.titleSmall)
-                        .foregroundStyle(accent)
-                        .padding(.vertical, 4)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("showAll")
-            }
+            .padding(.horizontal, CollectionsMetrics.gutter)
+            .padding(.vertical, 10)
         }
-        .padding(.horizontal, CollectionsMetrics.gutter)
-        .padding(.vertical, 10)
     }
 }
 
@@ -124,32 +126,34 @@ struct LibraryShelfCard: View {
     var isPinned = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            cover
-                .aspectRatio(1, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5))
-            HStack(spacing: 4) {
-                if isPinned {
-                    Image(systemName: "pin.fill")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .accessibilityLabel(L10n.pinned)
+        WithPerceptionTracking {
+            VStack(alignment: .leading, spacing: 0) {
+                cover
+                    .aspectRatio(1, contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5))
+                HStack(spacing: 4) {
+                    if isPinned {
+                        Image(systemName: "pin.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel(L10n.pinned)
+                    }
+                    Text(item.title)
+                        .font(CollectionsType.title)
+                        .lineLimit(1)
                 }
-                Text(item.title)
-                    .font(CollectionsType.title)
+                .padding(.top, 10)
+                Text(item.subtitle)
+                    .font(CollectionsType.bodySmall)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            .padding(.top, 10)
-            Text(item.subtitle)
-                .font(CollectionsType.bodySmall)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            .frame(width: width)
+            .frame(maxWidth: width == nil ? .infinity : nil, alignment: .leading)
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .combine)
         }
-        .frame(width: width)
-        .frame(maxWidth: width == nil ? .infinity : nil, alignment: .leading)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
@@ -183,14 +187,16 @@ private struct FolderTile: View {
     let symbol: String
 
     var body: some View {
-        ZStack {
-            LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
-            RadialGradient(colors: [colors[1].opacity(0.9), .clear], center: .topTrailing, startRadius: 0, endRadius: 140)
-            Image(systemName: symbol)
-                .font(.system(size: 36, weight: .semibold))
-                .foregroundStyle(.white)
+        WithPerceptionTracking {
+            ZStack {
+                LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+                RadialGradient(colors: [colors[1].opacity(0.9), .clear], center: .topTrailing, startRadius: 0, endRadius: 140)
+                Image(systemName: symbol)
+                    .font(.system(size: 36, weight: .semibold))
+                    .foregroundStyle(.white)
+            }
+            .accessibilityHidden(true)
         }
-        .accessibilityHidden(true)
     }
 }
 
@@ -202,34 +208,36 @@ struct NewShelfCard: View {
     let action: () -> Void
 
     var body: some View {
-        Button {
-            Haptics.shared.play(.tap)
-            action()
-        } label: {
-            VStack(alignment: .leading, spacing: 0) {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color(.secondarySystemFill))
-                    .aspectRatio(1, contentMode: .fit)
-                    .overlay {
-                        Image(systemName: AppSymbol.plus)
-                            .font(.system(size: 30, weight: .semibold))
-                            .foregroundStyle(Color.accentColor)
-                    }
-                Text(label)
-                    .font(CollectionsType.title)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .padding(.top, 10)
-                Text(subtitle)
-                    .font(CollectionsType.bodySmall)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+        WithPerceptionTracking {
+            Button {
+                Haptics.shared.play(.tap)
+                action()
+            } label: {
+                VStack(alignment: .leading, spacing: 0) {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color(.secondarySystemFill))
+                        .aspectRatio(1, contentMode: .fit)
+                        .overlay {
+                            Image(systemName: AppSymbol.plus)
+                                .font(.system(size: 30, weight: .semibold))
+                                .foregroundStyle(Color.accentColor)
+                        }
+                    Text(label)
+                        .font(CollectionsType.title)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .padding(.top, 10)
+                    Text(subtitle)
+                        .font(CollectionsType.bodySmall)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .frame(width: width)
+                .frame(maxWidth: width == nil ? .infinity : nil, alignment: .leading)
             }
-            .frame(width: width)
-            .frame(maxWidth: width == nil ? .infinity : nil, alignment: .leading)
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("library.newPlaylist")
         }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("library.newPlaylist")
     }
 }
 
@@ -241,21 +249,23 @@ struct MessageState: View {
     var textColor: Color = .secondary
 
     var body: some View {
-        VStack(spacing: 16) {
-            Text(message)
-                .font(CollectionsType.body)
-                .foregroundStyle(textColor)
-                .multilineTextAlignment(.center)
-            if let actionLabel, let action {
-                Button(actionLabel, action: action)
-                    .buttonStyle(.borderedProminent)
-                    .buttonBorderShape(.capsule)
+        WithPerceptionTracking {
+            VStack(spacing: 16) {
+                Text(message)
+                    .font(CollectionsType.body)
+                    .foregroundStyle(textColor)
+                    .multilineTextAlignment(.center)
+                if let actionLabel, let action {
+                    Button(actionLabel, action: action)
+                        .buttonStyle(.borderedProminent)
+                        .buttonBorderShape(.capsule)
+                }
             }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, CollectionsMetrics.gutter + 12)
+            .padding(.vertical, 48)
+            .accessibilityIdentifier("messageState")
         }
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, CollectionsMetrics.gutter + 12)
-        .padding(.vertical, 48)
-        .accessibilityIdentifier("messageState")
     }
 }
 
@@ -264,15 +274,17 @@ struct DownloadedBadge: View {
     let videoId: String
     let tint: Color
 
-    @Environment(AppModel.self) private var model
+    @EnvironmentModel(AppModel.self) private var model
 
     var body: some View {
-        if CollectionsStore.shared(for: model).service.isDownloaded(videoId) {
-            Image(systemName: AppSymbol.downloaded)
-                .font(.system(size: 14))
-                .foregroundStyle(tint)
-                .padding(.leading, 8)
-                .accessibilityLabel(L10n.downloaded)
+        WithPerceptionTracking {
+            if CollectionsStore.shared(for: model).service.isDownloaded(videoId) {
+                Image(systemName: AppSymbol.downloaded)
+                    .font(.system(size: 14))
+                    .foregroundStyle(tint)
+                    .padding(.leading, 8)
+                    .accessibilityLabel(L10n.downloaded)
+            }
         }
     }
 }
@@ -307,9 +319,11 @@ struct ArtworkPaletteReader<Content: View>: View {
     }
 
     var body: some View {
-        let palette = tint.palette(for: url, scheme: .matching(colorScheme))
-        content(palette)
-            .animation(tint.fade(for: url, reduceAnimation: reduceMotion).map { .easeInOut(duration: $0) }, value: palette)
-            .task(id: url) { await tint.load(url, artPixels: artPixels) }
+        WithPerceptionTracking {
+            let palette = tint.palette(for: url, scheme: .matching(colorScheme))
+            content(palette)
+                .animation(tint.fade(for: url, reduceAnimation: reduceMotion).map { .easeInOut(duration: $0) }, value: palette)
+                .task(id: url) { await tint.load(url, artPixels: artPixels) }
+        }
     }
 }

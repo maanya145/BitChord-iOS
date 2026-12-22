@@ -1,5 +1,5 @@
 import Foundation
-import Observation
+import Perception
 import BitChordCore
 
 // Ports the per-network quality ceiling: AppSettings.effectiveAudioQuality + meteredConnection and
@@ -108,7 +108,7 @@ public final class PlaybackQualityCeiling: Observable, @unchecked Sendable {
     /// (re-reading after every change to any of them). Holds the ceiling weakly.
     @MainActor
     public func follow(_ settings: AppSettings) {
-        withObservationTracking {
+        withPerceptionTracking {
             setCeilings(wifi: settings.audioQualityWifi, cellular: settings.audioQualityCellular)
             lock.withLock { directSource = settings.directSourceStream }
         } onChange: { [weak self, weak settings] in

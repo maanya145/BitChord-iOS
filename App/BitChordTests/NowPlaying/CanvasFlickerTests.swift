@@ -141,9 +141,9 @@ final class CanvasFlickerTests: XCTestCase {
     // MARK: (c) The clip's first frame, under the clip
 
     func testThePosterIsTheClipsOwnFirstFrameOnceTheClipIsOnDisk() async throws {
-        let fixture = URL(filePath: #filePath)
+        let fixture = URL(compatFilePath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appending(path: "BitChordKit/Tests/PlaybackTests/Fixtures/tall-first-frame-red.mp4")
+            .appendingPath("BitChordKit/Tests/PlaybackTests/Fixtures/tall-first-frame-red.mp4")
         let canvas = CanvasArtwork(url: "https://clips.test/\(UUID().uuidString).mp4")
         let early = await PlayerCanvasPosters.load(for: canvas)
         XCTAssertNil(early, "nothing on disk to read")

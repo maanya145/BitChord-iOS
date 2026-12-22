@@ -123,7 +123,7 @@ public struct FileAudioSource: AudioRangeDataSource {
     }
 
     public func contentInfo() async throws -> AudioContentInfo {
-        let size = try FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false))[.size] as? NSNumber
+        let size = try FileManager.default.attributesOfItem(atPath: url.compatPath(percentEncoded: false))[.size] as? NSNumber
         return AudioContentInfo(
             contentLength: size?.int64Value ?? 0,
             mimeType: mimeType,

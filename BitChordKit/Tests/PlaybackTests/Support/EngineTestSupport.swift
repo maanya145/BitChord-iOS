@@ -18,7 +18,7 @@ func waitUntil(
     let deadline = Date().addingTimeInterval(timeout)
     while Date() < deadline {
         if condition() { return true }
-        try? await Task.sleep(for: .milliseconds(20))
+        try? await Task.sleep(span: .milliseconds(20))
     }
     if condition() { return true }
     XCTFail("Timed out after \(timeout)s waiting for \(description)", file: file, line: line)
@@ -27,7 +27,7 @@ func waitUntil(
 
 @MainActor
 func pause(for seconds: TimeInterval) async {
-    try? await Task.sleep(for: .seconds(seconds))
+    try? await Task.sleep(span: .seconds(seconds))
 }
 
 extension PlayableItem {

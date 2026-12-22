@@ -123,12 +123,12 @@ public enum AutoplayPolicy {
 
     /// How long a party supplier waits for its AutoPlay tracks to appear in the party's queue before
     /// treating them as refused. See ``PlaybackQueueController/partyAutoplaySupplier``.
-    public static let partyQueueEchoTimeout: Duration = .seconds(5)
+    public static let partyQueueEchoTimeout: TimeSpan = .seconds(5)
 
     /// A radio that came back empty or failed while the current track is the last one gets one
     /// more try after this long: bounded, so a radio with no usable unique songs doesn't turn into
     /// permanent background polling.
-    public static let emptyRefreshDelay: Duration = .seconds(2)
+    public static let emptyRefreshDelay: TimeSpan = .seconds(2)
     public static let maxEmptyRefreshes = 1
 
     /// Whether AutoPlay is on for the music this device is playing.

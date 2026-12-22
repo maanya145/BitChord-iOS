@@ -85,10 +85,10 @@ final class SettingsSearchTests: XCTestCase {
     func testTheScreenRendersFilteredAndUnfiltered() {
         let settings = makeSettingsTestSettings()
         let app = makeSettingsTestApp(settings: settings)
-        settingsHostAndLayOut(NavigationStack { SettingsScreen() }.settingsTestEnvironment(app))
+        settingsHostAndLayOut(NBNavigationStack { SettingsScreen() }.settingsTestEnvironment(app))
         settings.smartFadeEnabled = true
         settings.themeMode = .light
-        settingsHostAndLayOut(NavigationStack { SettingsScreen() }.settingsTestEnvironment(app), size: CGSize(width: 820, height: 1180))
+        settingsHostAndLayOut(NBNavigationStack { SettingsScreen() }.settingsTestEnvironment(app), size: CGSize(width: 820, height: 1180))
     }
 }
 
@@ -114,7 +114,7 @@ final class SettingsThemeTests: XCTestCase {
             let settings = makeSettingsTestSettings()
             settings.themeMode = mode
             let app = makeSettingsTestApp(settings: settings)
-            settingsHostAndLayOut(NavigationStack { SettingsScreen() }
+            settingsHostAndLayOut(NBNavigationStack { SettingsScreen() }
                 .settingsTestEnvironment(app)
                 .preferredColorScheme(mode.colorScheme))
         }
@@ -186,7 +186,7 @@ final class SongCacheLimitTests: XCTestCase {
     @MainActor
     func testTheLimitSettingIsWhatTheCacheFollows() async throws {
         let settings = makeSettingsTestSettings()
-        let cache = try AudioStreamCache(configuration: .init(directory: makeTemporaryDirectory(self).appending(path: "cache"),
+        let cache = try AudioStreamCache(configuration: .init(directory: makeTemporaryDirectory(self).appendingPath("cache"),
                                                               minimumFreeBytes: 0, availableCapacity: { _ in nil }))
         let follower = cache.followLimit(of: settings)
         defer { follower.cancel() }
@@ -196,7 +196,7 @@ final class SongCacheLimitTests: XCTestCase {
         settings.audioCacheLimitBytes = wanted
         var limit = await cache.usage().limitBytes
         for _ in 0..<100 where limit != wanted {
-            try await Task.sleep(for: .milliseconds(50))
+            try await Task.sleep(span: .milliseconds(50))
             limit = await cache.usage().limitBytes
         }
         XCTAssertEqual(limit, wanted)
@@ -249,7 +249,7 @@ final class SearchFieldRedrawTests: XCTestCase {
     /// the appearance test above would still pass and the field would vanish again after a pop.
     func testTheSettingsPageInstallsTheSearchFieldRedraw() {
         let app = makeSettingsTestApp(settings: makeSettingsTestSettings())
-        let host = settingsHostAndLayOut(NavigationStack { SettingsScreen() }.settingsTestEnvironment(app))
+        let host = settingsHostAndLayOut(NBNavigationStack { SettingsScreen() }.settingsTestEnvironment(app))
         func controllers(_ root: UIViewController) -> [UIViewController] {
             [root] + root.children.flatMap(controllers)
         }

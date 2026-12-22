@@ -33,7 +33,7 @@ final class ShortEndTests: EngineTestCase {
         func read(_ range: Range<Int64>) async throws -> Data {
             while range.lowerBound >= lock.withLock({ gate }) {
                 if let failure = lock.withLock({ failure }) { throw failure }
-                try await Task.sleep(for: .milliseconds(20))
+                try await Task.sleep(span: .milliseconds(20))
             }
             let end = min(range.upperBound, lock.withLock { gate }, Int64(data.count))
             return data.subdata(in: Int(range.lowerBound)..<Int(end))
@@ -142,7 +142,7 @@ final class ShortEndTests: EngineTestCase {
         await waitUntil("playing the first fragment", timeout: 15) { h.engine.position > 0.3 }
 
         // Long past the end of the first fragment: it would have ended by now.
-        try await Task.sleep(for: .seconds(firstSeconds + 1.5))
+        try await Task.sleep(span: .seconds(firstSeconds + 1.5))
         XCTAssertEqual(h.delegate.changes.map(\.reason), [.requested], "the end of the bytes isn't the end of the track")
         XCTAssertEqual(h.engine.duration, 12, accuracy: 0.5)
         XCTAssertLessThanOrEqual(h.engine.position, firstSeconds + 0.1)
@@ -166,7 +166,7 @@ final class ShortEndTests: EngineTestCase {
 
         NotificationCenter.default.post(name: AVPlayerItem.didPlayToEndTimeNotification, object: first.playerItem)
         await waitUntil("waiting for the bytes", timeout: 10) { deck.current == nil && h.engine.isBuffering }
-        try await Task.sleep(for: .seconds(1))
+        try await Task.sleep(span: .seconds(1))
         XCTAssertEqual(h.delegate.changes.map(\.reason), [.requested], "nothing moved while the bytes are missing")
         XCTAssertTrue(h.delegate.finished.isEmpty)
 

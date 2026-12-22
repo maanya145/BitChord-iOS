@@ -18,7 +18,7 @@ struct DownloadsScreen: View {
         self.folder = folder
     }
 
-    @Environment(AppModel.self) private var model
+    @EnvironmentModel(AppModel.self) private var model
     @State private var songs: [Song] = []
     @State private var collections: [DownloadedCollection] = []
     @State private var loaded = false
@@ -26,48 +26,50 @@ struct DownloadsScreen: View {
     @State private var askedToImport = false
 
     var body: some View {
-        let context = DownloadsContext.shared(for: model)
-        let service = context.service
-        let isDownloads = folder == .downloads
-        LocalMusicView(
-            title: folder.title,
-            browseId: folder.browseId,
-            songs: songs,
-            collections: collections,
-            isDownloads: isDownloads,
-            emptyMessage: folder.emptyMessage,
-            isLoading: !loaded,
-            onDelete: isDownloads ? { chosen in service.delete(chosen.map(\.videoId)) } : nil,
-            onUpload: isDownloads && service.canUploadToWebDAV ? { chosen in Task { await context.upload(chosen) } } : nil,
-            isDownloaded: { service.isDownloaded($0) }
-        )
-        .navigationTitle(folder.title)
-        .navigationBarTitleDisplayMode(.inline)
-        .task(id: service.libraryVersion) {
-            let listed = await service.songs(in: folder)
-            // A newer change has started its own listing; this one's rows are already stale.
-            guard !Task.isCancelled else { return }
-            songs = listed
-            // Only the Downloads folder has releases behind it: Local Music is files this app never
-            // asked for, so there is nothing on record about how they were grouped.
-            collections = isDownloads ? service.collections(among: listed) : []
-            loaded = true
-            // Android asked for the storage permission when Local Music was opened without it. The
-            // iOS equivalent of "let the app see your music" is picking it in Files, so an empty
-            // Local Music folder opens the picker once per visit.
-            if folder == .localMusic, listed.isEmpty, !askedToImport {
-                askedToImport = true
-                importing = true
+        WithPerceptionTracking {
+            let context = DownloadsContext.shared(for: model)
+            let service = context.service
+            let isDownloads = folder == .downloads
+            LocalMusicView(
+                title: folder.title,
+                browseId: folder.browseId,
+                songs: songs,
+                collections: collections,
+                isDownloads: isDownloads,
+                emptyMessage: folder.emptyMessage,
+                isLoading: !loaded,
+                onDelete: isDownloads ? { chosen in service.delete(chosen.map(\.videoId)) } : nil,
+                onUpload: isDownloads && service.canUploadToWebDAV ? { chosen in Task { await context.upload(chosen) } } : nil,
+                isDownloaded: { service.isDownloaded($0) }
+            )
+            .navigationTitle(folder.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .task(id: service.libraryVersion) {
+                let listed = await service.songs(in: folder)
+                // A newer change has started its own listing; this one's rows are already stale.
+                guard !Task.isCancelled else { return }
+                songs = listed
+                // Only the Downloads folder has releases behind it: Local Music is files this app never
+                // asked for, so there is nothing on record about how they were grouped.
+                collections = isDownloads ? service.collections(among: listed) : []
+                loaded = true
+                // Android asked for the storage permission when Local Music was opened without it. The
+                // iOS equivalent of "let the app see your music" is picking it in Files, so an empty
+                // Local Music folder opens the picker once per visit.
+                if folder == .localMusic, listed.isEmpty, !askedToImport {
+                    askedToImport = true
+                    importing = true
+                }
+                #if DEBUG
+                openDebugTargets()
+                #endif
             }
-            #if DEBUG
-            openDebugTargets()
-            #endif
+            .localMusicFileImporter(isPresented: $importing)
+            .webDavConflictPrompt(context)
+            // A container: without this the screen identifier lands on every child and hides theirs.
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("screen.downloads.\(folder.rawValue)")
         }
-        .localMusicFileImporter(isPresented: $importing)
-        .webDavConflictPrompt(context)
-        // A container: without this the screen identifier lands on every child and hides theirs.
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("screen.downloads.\(folder.rawValue)")
     }
 
     #if DEBUG
@@ -98,17 +100,19 @@ extension View {
 
 private struct LocalMusicFileImporter: ViewModifier {
     @Binding var isPresented: Bool
-    @Environment(AppModel.self) private var model
+    @EnvironmentModel(AppModel.self) private var model
 
     func body(content: Content) -> some View {
-        content.fileImporter(isPresented: $isPresented, allowedContentTypes: [.audio, .folder], allowsMultipleSelection: true) { result in
-            guard case .success(let urls) = result, !urls.isEmpty else { return }
-            let context = DownloadsContext.shared(for: model)
-            Task {
-                let outcome = await context.service.importFiles(at: urls)
-                // Nothing came in: say why (the first file's reason), since the list alone can't.
-                if outcome.imported.isEmpty, let first = outcome.skipped.first {
-                    context.notify("\(first.name): \(first.reason)", AppSymbol.error)
+        WithPerceptionTracking {
+            content.fileImporter(isPresented: $isPresented, allowedContentTypes: [.audio, .folder], allowsMultipleSelection: true) { result in
+                guard case .success(let urls) = result, !urls.isEmpty else { return }
+                let context = DownloadsContext.shared(for: model)
+                Task {
+                    let outcome = await context.service.importFiles(at: urls)
+                    // Nothing came in: say why (the first file's reason), since the list alone can't.
+                    if outcome.imported.isEmpty, let first = outcome.skipped.first {
+                        context.notify("\(first.name): \(first.reason)", AppSymbol.error)
+                    }
                 }
             }
         }
@@ -116,21 +120,25 @@ private struct LocalMusicFileImporter: ViewModifier {
 }
 
 private struct WebDavConflictPromptModifier: ViewModifier {
-    @Bindable var context: DownloadsContext
+    @Perception.Bindable var context: DownloadsContext
 
     func body(content: Content) -> some View {
-        content.sheet(isPresented: Binding(
-            get: { context.conflict != nil },
-            // Dismissing without an answer is a skip, as the Android dialog's dismiss was.
-            set: { if !$0, context.conflict != nil { context.resolveConflict(.skip) } }
-        )) {
-            if let conflict = context.conflict {
-                WebDavConflictPrompt(fileName: conflict.fileName,
-                                     showApplyToAll: conflict.remaining > 0,
-                                     applyToAll: $context.applyToAll,
-                                     onChoose: { context.resolveConflict($0) })
-                    .presentationDetents([.height(conflict.remaining > 0 ? 330 : 280)])
-                    .presentationDragIndicator(.visible)
+        WithPerceptionTracking {
+            content.sheet(isPresented: Binding(
+                get: { context.conflict != nil },
+                // Dismissing without an answer is a skip, as the Android dialog's dismiss was.
+                set: { if !$0, context.conflict != nil { context.resolveConflict(.skip) } }
+            )) {
+                WithPerceptionTracking {
+                    if let conflict = context.conflict {
+                        WebDavConflictPrompt(fileName: conflict.fileName,
+                                             showApplyToAll: conflict.remaining > 0,
+                                             applyToAll: $context.applyToAll,
+                                             onChoose: { context.resolveConflict($0) })
+                            .compatPresentationDetents([.height(conflict.remaining > 0 ? 330 : 280)])
+                            .compatPresentationDragIndicatorVisible()
+                    }
+                }
             }
         }
     }
@@ -145,36 +153,38 @@ struct WebDavConflictPrompt: View {
     let onChoose: (WebDavUploads.Choice) -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
-            VStack(spacing: 4) {
-                Text(L10n.webdavConflictTitle(fileName))
-                    .font(.headline)
-                    .multilineTextAlignment(.center)
-                    .accessibilityAddTraits(.isHeader)
-                Text(L10n.webdavConflictMessage)
-                    .font(.footnote)
-                    .multilineTextAlignment(.center)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 24)
-            .padding(.bottom, 14)
-            Divider()
-            choice(L10n.webdavKeepBoth, emphasised: true, identifier: "webdav.keepBoth") { onChoose(.keepBoth) }
-            Divider()
-            choice(L10n.webdavOverwrite, identifier: "webdav.overwrite") { onChoose(.overwrite) }
-            Divider()
-            choice(L10n.webdavSkip, identifier: "webdav.skip") { onChoose(.skip) }
-            if showApplyToAll {
+        WithPerceptionTracking {
+            VStack(spacing: 0) {
+                VStack(spacing: 4) {
+                    Text(L10n.webdavConflictTitle(fileName))
+                        .font(.headline)
+                        .multilineTextAlignment(.center)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(L10n.webdavConflictMessage)
+                        .font(.footnote)
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 24)
+                .padding(.bottom, 14)
                 Divider()
-                Toggle(L10n.webdavApplyToAll, isOn: $applyToAll)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 10)
-                    .accessibilityIdentifier("webdav.applyToAll")
+                choice(L10n.webdavKeepBoth, emphasised: true, identifier: "webdav.keepBoth") { onChoose(.keepBoth) }
+                Divider()
+                choice(L10n.webdavOverwrite, identifier: "webdav.overwrite") { onChoose(.overwrite) }
+                Divider()
+                choice(L10n.webdavSkip, identifier: "webdav.skip") { onChoose(.skip) }
+                if showApplyToAll {
+                    Divider()
+                    Toggle(L10n.webdavApplyToAll, isOn: $applyToAll)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 10)
+                        .accessibilityIdentifier("webdav.applyToAll")
+                }
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
+            .environment(\.layoutDirection, LanguageBundle.layoutDirection)
         }
-        .environment(\.layoutDirection, LanguageBundle.layoutDirection)
     }
 
     private func choice(_ label: String, emphasised: Bool = false, identifier: String, action: @escaping () -> Void) -> some View {

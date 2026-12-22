@@ -314,14 +314,14 @@ extension XCTestCase {
     @discardableResult
     func host<V: View>(_ view: V, model: AppModel, player: PlayerController? = nil, colorScheme: ColorScheme = .dark,
                        inNavigation: Bool = true, inScene: Bool = false, settle: TimeInterval = 0.4) async -> UIHostingController<AnyView> {
-        let content: AnyView = inNavigation ? AnyView(NavigationStack { view }) : AnyView(view)
+        let content: AnyView = inNavigation ? AnyView(NBNavigationStack { view }) : AnyView(view)
         let root = AnyView(content
-            .environment(model)
-            .environment(model.router)
-            .environment(player ?? model.player)
-            .environment(model.settings)
-            .environment(model.likeState)
-            .environment(model.searchHistory)
+            .environmentModel(model)
+            .environmentModel(model.router)
+            .environmentModel(player ?? model.player)
+            .environmentModel(model.settings)
+            .environmentModel(model.likeState)
+            .environmentModel(model.searchHistory)
             .environment(\.colorScheme, colorScheme))
         let controller = UIHostingController(rootView: root)
         let frame = CGRect(x: 0, y: 0, width: 393, height: 852)
@@ -332,7 +332,7 @@ extension XCTestCase {
         window.makeKeyAndVisible()
         controller.view.setNeedsLayout()
         controller.view.layoutIfNeeded()
-        try? await Task.sleep(for: .seconds(settle))
+        try? await Task.sleep(span: .seconds(settle))
         controller.view.layoutIfNeeded()
         addTeardownBlock { @MainActor in window.isHidden = true }
         return controller

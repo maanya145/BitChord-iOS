@@ -17,7 +17,7 @@ final class LyricsProviderPriorityTests: XCTestCase {
     /// Lyrics found once are still there with no connection: the lookup that finds nothing falls
     /// back to what was saved, word timings included; a track never looked up has none.
     func testLyricsFoundOnceAreServedWhenNothingAnswers() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "lyrics-store-\(UUID().uuidString)")
+        let directory = FileManager.default.temporaryDirectory.appendingPath("lyrics-store-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         func repo(_ lines: [LyricLine]?) -> LyricsRepository {
             var all = [LyricsSource: any LyricsProvider]()

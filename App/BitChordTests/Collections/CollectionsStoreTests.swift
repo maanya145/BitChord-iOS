@@ -231,7 +231,7 @@ final class LibraryTests: XCTestCase {
         let liked = try XCTUnwrap(page.shelves[0].items.first { $0.title == "Liked Music" })
         XCTAssertEqual(liked.shelfBrowseItem?.type, .playlist)
         XCTAssertNil(page.likedContinuation, "the continuation is consumed, never kept as page state")
-        try await Task.sleep(for: .milliseconds(100))
+        try await Task.sleep(span: .milliseconds(100))
         XCTAssertTrue(service.calls.contains("syncLiked:liked-more"))
 
         // Shown again with nothing changed: no second fetch.
@@ -804,7 +804,7 @@ private extension UIView {
         let deadline = Date().addingTimeInterval(timeout)
         repeat {
             if let found = accessibleControls(identifier: identifier, label: label).first { return found }
-            try? await Task.sleep(for: .milliseconds(50))
+            try? await Task.sleep(span: .milliseconds(50))
         } while Date() < deadline
         return nil
     }
@@ -1012,11 +1012,11 @@ final class DetailScrollTitleTests: XCTestCase {
         XCTAssertEqual(barTitle(), "", "the header shows the title at the top of the page")
         scroll.setContentOffset(CGPoint(x: 0, y: 1500), animated: false)
         host.view.layoutIfNeeded()
-        try await Task.sleep(for: .seconds(0.6))
+        try await Task.sleep(span: .seconds(0.6))
         XCTAssertEqual(barTitle(), title)
         scroll.setContentOffset(.zero, animated: false)
         host.view.layoutIfNeeded()
-        try await Task.sleep(for: .seconds(0.6))
+        try await Task.sleep(span: .seconds(0.6))
         XCTAssertEqual(barTitle(), "")
     }
 

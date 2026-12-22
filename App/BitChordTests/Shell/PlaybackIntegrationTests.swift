@@ -3,7 +3,7 @@ import AudioCache
 import Automix
 import BitChordCore
 import Foundation
-import Observation
+import Perception
 import ListenTogether
 import Playback
 import PlaybackPolicy
@@ -39,11 +39,11 @@ final class RecordedAnalyses: AutomixAnalysisProviding {
     static func recorded(_ name: String, as trackId: String, test: XCTestCase) throws -> TrackAnalysis {
         let fixture = try XCTUnwrap(
             Bundle(for: PlaybackIntegrationFixtures.self).url(forResource: "\(name).analysis", withExtension: "json")
-                ?? URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "Fixtures/\(name).analysis.json"),
+                ?? URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPath("Fixtures/\(name).analysis.json"),
             "fixture \(name)"
         )
         let directory = makeTemporaryDirectory(test)
-        try FileManager.default.copyItem(at: fixture, to: directory.appending(path: storeFileName(for: trackId)))
+        try FileManager.default.copyItem(at: fixture, to: directory.appendingPath(storeFileName(for: trackId)))
         return try XCTUnwrap(AutomixAnalysisStore(directory: directory).load(trackId))
     }
 
@@ -177,13 +177,13 @@ private final class FixedPlanner: TransitionPlanning {
 final class AudioCacheRenditionsTests: XCTestCase {
     func testACachedRenditionIsLinkedAsAnAudioFileTheAnalyzerCanDecode() async throws {
         let directory = makeTemporaryDirectory(self)
-        let cache = try AudioStreamCache(configuration: .init(directory: directory.appending(path: "cache"), minimumFreeBytes: 0,
+        let cache = try AudioStreamCache(configuration: .init(directory: directory.appendingPath("cache"), minimumFreeBytes: 0,
                                                               availableCapacity: { _ in nil }))
         let tone = try TestAudio.tone(seconds: 6, in: directory, name: "rendition")
         let key = AudioCacheKey.youtube(videoId: "renditionA1")
         let filled = await cache.cacheCompletely(key, source: InMemoryAudioSource(data: try Data(contentsOf: tone), mimeType: "audio/mp4"))
         XCTAssertTrue(filled)
-        let provider = AudioCacheRenditions(cache: cache, linkDirectory: directory.appending(path: "links"))
+        let provider = AudioCacheRenditions(cache: cache, linkDirectory: directory.appendingPath("links"))
         let uri = URL(string: "bitchord://watch?v=renditionA1")!
 
         let renditions = await provider.refresh(trackID: "renditionA1")
@@ -201,7 +201,7 @@ final class AudioCacheRenditionsTests: XCTestCase {
         await cache.discard(trackID: "renditionA1")
         let after = await provider.refresh(trackID: "renditionA1")
         XCTAssertTrue(after.isEmpty)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: rendition.fileURL.path(percentEncoded: false)))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: rendition.fileURL.compatPath(percentEncoded: false)))
     }
 
     /// Refreshing one track touches only that track's links, not a directory listing: another
@@ -210,20 +210,20 @@ final class AudioCacheRenditionsTests: XCTestCase {
     /// sweeps it.
     func testADeadLinkNobodyRefreshesIsSweptOnceTheIntervalPasses() async throws {
         let directory = makeTemporaryDirectory(self)
-        let cache = try AudioStreamCache(configuration: .init(directory: directory.appending(path: "cache"), minimumFreeBytes: 0,
+        let cache = try AudioStreamCache(configuration: .init(directory: directory.appendingPath("cache"), minimumFreeBytes: 0,
                                                               availableCapacity: { _ in nil }))
         let data = Data(repeating: 0xAB, count: 2048)
         _ = await cache.cacheCompletely(AudioCacheKey.youtube(videoId: "sweepA1"), source: InMemoryAudioSource(data: data, mimeType: "audio/mp4"))
         _ = await cache.cacheCompletely(AudioCacheKey.youtube(videoId: "sweepB1"), source: InMemoryAudioSource(data: data, mimeType: "audio/mp4"))
         // A dead link only the provider's startup sweep removes: once it's gone that sweep is over,
         // so it can't race the assertions below.
-        let links = directory.appending(path: "links")
+        let links = directory.appendingPath("links")
         try FileManager.default.createDirectory(at: links, withIntermediateDirectories: true)
-        let sentinel = links.appending(path: "sentinel.m4a")
-        XCTAssertTrue(FileManager.default.createFile(atPath: sentinel.path(percentEncoded: false), contents: Data([1])))
+        let sentinel = links.appendingPath("sentinel.m4a")
+        XCTAssertTrue(FileManager.default.createFile(atPath: sentinel.compatPath(percentEncoded: false), contents: Data([1])))
         let clock = SweepTestClock()
         let provider = AudioCacheRenditions(cache: cache, linkDirectory: links, now: { clock.date })
-        await waitUntil("the startup sweep ran") { !FileManager.default.fileExists(atPath: sentinel.path(percentEncoded: false)) }
+        await waitUntil("the startup sweep ran") { !FileManager.default.fileExists(atPath: sentinel.compatPath(percentEncoded: false)) }
 
         _ = await provider.refresh(trackID: "sweepA1")
         let renditionsB = await provider.refresh(trackID: "sweepB1")
@@ -231,20 +231,20 @@ final class AudioCacheRenditionsTests: XCTestCase {
 
         await cache.discard(trackID: "sweepB1")
         _ = await provider.refresh(trackID: "sweepA1")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: linkB.path(percentEncoded: false)),
+        XCTAssertTrue(FileManager.default.fileExists(atPath: linkB.compatPath(percentEncoded: false)),
                       "refreshing one track must not list the directory and prune another track's links")
 
         clock.date += AudioCacheRenditions.sweepInterval + 1
         _ = await provider.refresh(trackID: "sweepA1")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: linkB.path(percentEncoded: false)),
+        XCTAssertFalse(FileManager.default.fileExists(atPath: linkB.compatPath(percentEncoded: false)),
                        "the evicted track's link went, though that track was never refreshed again")
     }
 
     func testSnapshotsStayBoundedAfterManyTracks() async throws {
         let directory = makeTemporaryDirectory(self)
-        let cache = try AudioStreamCache(configuration: .init(directory: directory.appending(path: "cache"), minimumFreeBytes: 0,
+        let cache = try AudioStreamCache(configuration: .init(directory: directory.appendingPath("cache"), minimumFreeBytes: 0,
                                                               availableCapacity: { _ in nil }))
-        let provider = AudioCacheRenditions(cache: cache, linkDirectory: directory.appending(path: "links"))
+        let provider = AudioCacheRenditions(cache: cache, linkDirectory: directory.appendingPath("links"))
 
         let total = 80
         for i in 0..<total {
@@ -299,7 +299,7 @@ final class VersionSwitchWiringTests: XCTestCase {
         var asked: [(String, String)] = []
         harness.player.versionAligner = { source, target in
             asked.append((source.videoId, target.videoId))
-            try? await Task.sleep(for: .milliseconds(300))
+            try? await Task.sleep(span: .milliseconds(300))
             return 4_000
         }
         harness.player.play([song], startAt: 0)
@@ -347,7 +347,7 @@ final class VersionSwitchWiringTests: XCTestCase {
         let second = try harness.song("lookupSong2", seconds: 10)
         harness.player.versionFinder = { [player = harness.player] _ in
             player.next()
-            try? await Task.sleep(for: .milliseconds(200))
+            try? await Task.sleep(span: .milliseconds(200))
             return nil
         }
         harness.player.play([first, second], startAt: 0)
@@ -391,7 +391,7 @@ final class VersionSwitchWiringTests: XCTestCase {
 
         harness.player.play([video], startAt: 0)
         await waitUntil("the video plays") { harness.engine.isPlaying }
-        try await Task.sleep(for: .milliseconds(300))
+        try await Task.sleep(span: .milliseconds(300))
 
         XCTAssertEqual(harness.player.currentSong?.videoId, video.videoId)
         XCTAssertEqual(looks, 0, "nothing is even looked up")
@@ -411,7 +411,7 @@ final class VersionSwitchWiringTests: XCTestCase {
             looking = true
             var waited = 0
             while !released, waited < 400 {
-                try? await Task.sleep(for: .milliseconds(20))
+                try? await Task.sleep(span: .milliseconds(20))
                 waited += 1
             }
             return audio
@@ -445,7 +445,7 @@ final class VersionSwitchWiringTests: XCTestCase {
             looking = true
             var waited = 0
             while !released, waited < 400 {
-                try? await Task.sleep(for: .milliseconds(20))
+                try? await Task.sleep(span: .milliseconds(20))
                 waited += 1
             }
             return audio
@@ -485,7 +485,7 @@ final class VersionSwitchWiringTests: XCTestCase {
             looking = true
             var waited = 0
             while !released, waited < 400 {
-                try? await Task.sleep(for: .milliseconds(20))
+                try? await Task.sleep(span: .milliseconds(20))
                 waited += 1
             }
             return firstAudio
@@ -498,7 +498,7 @@ final class VersionSwitchWiringTests: XCTestCase {
         harness.player.next()
         await waitUntil("on the second video") { harness.player.currentSong?.videoId == second.videoId }
         // Long enough for the second video's own conversion to be asked for, and refused.
-        try await Task.sleep(for: .milliseconds(300))
+        try await Task.sleep(span: .milliseconds(300))
         released = true
 
         await waitUntil("the second video's audio version plays") {
@@ -520,7 +520,7 @@ final class VersionSwitchWiringTests: XCTestCase {
             looking = true
             var waited = 0
             while !released, waited < 400 {
-                try? await Task.sleep(for: .milliseconds(20))
+                try? await Task.sleep(span: .milliseconds(20))
                 waited += 1
             }
             return audio
@@ -533,7 +533,7 @@ final class VersionSwitchWiringTests: XCTestCase {
         released = true
 
         await waitUntil("the audio version replaces the video") { harness.player.currentSong?.videoId == audio.videoId }
-        try await Task.sleep(for: .milliseconds(300))
+        try await Task.sleep(span: .milliseconds(300))
         XCTAssertFalse(harness.player.playWhenReady, "the listener's pause is kept")
         XCTAssertFalse(harness.engine.isPlaying)
     }
@@ -543,7 +543,7 @@ final class VersionSwitchWiringTests: XCTestCase {
         XCTAssertTrue(harness.player.songs.isEmpty)
 
         harness.settings.preferMusicOnly = true
-        try await Task.sleep(for: .milliseconds(200))
+        try await Task.sleep(span: .milliseconds(200))
 
         XCTAssertNil(harness.player.currentSong)
     }
@@ -591,7 +591,7 @@ final class VersionSwitchWiringTests: XCTestCase {
         await waitUntil("the video is back") {
             harness.player.currentSong?.videoId == first.videoId && harness.engine.isPlaying
         }
-        try await Task.sleep(for: .milliseconds(300))
+        try await Task.sleep(span: .milliseconds(300))
         XCTAssertEqual(harness.player.currentSong?.videoId, first.videoId,
                        "a video the listener switched back to is not converted again")
         XCTAssertNil(harness.player.notice)
@@ -667,13 +667,13 @@ final class VersionSwitchWiringTests: XCTestCase {
     func testADeadlineAnswersOnTimeEvenWhenTheWorkIgnoresCancellation() async {
         // The alignment's 30 s and the upgrade proof's 20 s are Kotlin's withTimeoutOrNull: they
         // must not wait for a decode or an AVFoundation load that doesn't check for cancellation.
-        let started = ContinuousClock.now
+        let started = MonotonicClock.now
         let late: Int? = await withDeadline(.milliseconds(200)) {
             blockThread(seconds: 2)
             return 1
         }
         XCTAssertNil(late)
-        XCTAssertLessThan(ContinuousClock.now - started, .seconds(1))
+        XCTAssertLessThan(MonotonicClock.now - started, .seconds(1))
         let quick: Int? = await withDeadline(.seconds(5)) { 7 }
         XCTAssertEqual(quick, 7)
     }
@@ -768,7 +768,7 @@ final class FakeUpgradeSearch: QualityUpgradeSearching, @unchecked Sendable {
     private let lock = NSLock()
     private var answers: [String: ResolvedStream] = [:]
     private var log: [String] = []
-    var delay: Duration = .zero
+    var delay: TimeSpan = .zero
     private var holding = false
 
     /// Holds every answer until ``release()``, for a test that must act while the look is open.
@@ -795,8 +795,8 @@ final class FakeUpgradeSearch: QualityUpgradeSearching, @unchecked Sendable {
             steps.append("search")
             return answers[target.title]
         }
-        try await Task.sleep(for: delay)
-        while lock.withLock({ holding }) { try await Task.sleep(for: .milliseconds(20)) }
+        try await Task.sleep(span: delay)
+        while lock.withLock({ holding }) { try await Task.sleep(span: .milliseconds(20)) }
         return found.flatMap { isWorthSwapping($0) ? $0 : nil }
     }
 }
@@ -821,7 +821,7 @@ final class RequestCounter: @unchecked Sendable {
 }
 
 /// A connection a test flips, readable inside an observation like the real monitor's status.
-@MainActor @Observable
+@MainActor @Perceptible
 final class FlippableConnection {
     var unmetered = true
 }
@@ -850,13 +850,13 @@ final class UpgradeWarmSnapshot {
 @MainActor
 final class CrossfadeStandIn {
     var isRunning = false
-    var provedAt: ContinuousClock.Instant?
-    private var endedAt: ContinuousClock.Instant?
+    var provedAt: MonotonicClock.Instant?
+    private var endedAt: MonotonicClock.Instant?
 
     func endedSecondsAgo(_ seconds: Double) { endedAt = .now - .seconds(seconds) }
 
     var reading: QualityUpgradeController.CrossfadeReading {
-        .init(isRunning: isRunning, sinceEnded: endedAt.map { (ContinuousClock.now - $0) / .seconds(1) })
+        .init(isRunning: isRunning, sinceEnded: endedAt.map { (MonotonicClock.now - $0) / .seconds(1) })
     }
 }
 
@@ -927,7 +927,7 @@ final class QualityUpgradeWiringTests: XCTestCase {
         XCTAssertGreaterThan(harness.player.position, 1.0, "the swap carried on from where the track was, not from 0:00")
 
         // Once: the upgraded copy is not looked at again, and nothing else is swapped in.
-        try await Task.sleep(for: .seconds(1.5))
+        try await Task.sleep(span: .seconds(1.5))
         XCTAssertEqual(search.searchedTitles, [song.title])
         XCTAssertTrue(harness.engine.currentItem?.id.hasSuffix("#hifi") == true)
         XCTAssertEqual(harness.player.currentSong?.videoId, song.videoId)
@@ -943,7 +943,7 @@ final class QualityUpgradeWiringTests: XCTestCase {
 
         harness.player.play([song], startAt: 0)
         await waitUntil("playing") { harness.engine.isPlaying }
-        try await Task.sleep(for: .seconds(1.5))
+        try await Task.sleep(span: .seconds(1.5))
 
         XCTAssertTrue(search.searchedTitles.isEmpty, "a pinned track is not a candidate for anything")
         XCTAssertFalse(harness.engine.currentItem?.id.contains("#") ?? true)
@@ -1160,7 +1160,7 @@ final class QualityUpgradeWiringTests: XCTestCase {
             return harness.player.currentSong?.videoId == first.videoId
         }
         // Long enough for a proof and a swap from disk, were one under way.
-        try await Task.sleep(for: .seconds(2))
+        try await Task.sleep(span: .seconds(2))
         XCTAssertEqual(harness.engine.currentItem?.id.contains("#"), false, "still the copy it opened off the disk")
         let other = await cache.cachedRanges(of: AudioCacheKey(trackID: first.videoId, rendition: "hifi-2"))
         XCTAssertEqual(other, [], "nothing of the copy fetched again")
@@ -1273,13 +1273,13 @@ final class QualityUpgradeWiringTests: XCTestCase {
         let second = try harness.song("replanB00001", seconds: 30)
         harness.player.play([first, second], startAt: 0)
         await waitUntil("playing, with the plan made") { harness.engine.isPlaying && counter.value > 0 }
-        try? await Task.sleep(for: .milliseconds(300))
+        try? await Task.sleep(span: .milliseconds(300))
 
         var seen = counter.value
         connection.unmetered = false
         await waitUntil("going onto cellular plans again") { counter.value > seen }
 
-        try? await Task.sleep(for: .milliseconds(300))
+        try? await Task.sleep(span: .milliseconds(300))
         seen = counter.value
         harness.settings.directSourceStream = .queueOnly
         await waitUntil("changing Direct source stream plans again") { counter.value > seen }
@@ -1328,7 +1328,7 @@ final class QualityUpgradeWiringTests: XCTestCase {
         let late = try losslessCopy(harness, seconds: 8, name: "staleLate")
         harness.factory.noteResolved(itemID: oldID, videoId: song.videoId, stream: late)
 
-        try await Task.sleep(for: .milliseconds(300))
+        try await Task.sleep(span: .milliseconds(300))
         XCTAssertEqual(harness.player.currentStream?.url, playing.url, "the replaced copy's late answer never describes the row")
         XCTAssertNil(upgrades.status, "and it never starts an upgrade for the replaced copy")
         XCTAssertTrue(search.searchedTitles.isEmpty)
@@ -1345,7 +1345,7 @@ final class QualityUpgradeWiringTests: XCTestCase {
         let search = FakeUpgradeSearch()
         let upgrades = controller(harness, search: search)
         let song = try harness.song("cachedTrk01", seconds: 8)
-        let filled = await cache.fillFullyCachedYouTube(song.videoId, from: harness.directory.appending(path: "cachedTrk01.m4a"))
+        let filled = await cache.fillFullyCachedYouTube(song.videoId, from: harness.directory.appendingPath("cachedTrk01.m4a"))
         XCTAssertTrue(filled)
         search.delay = .seconds(2)
         search.answer(song.title, with: try losslessCopy(harness, seconds: 8, name: "cachedFlac"))
@@ -1373,7 +1373,7 @@ final class QualityUpgradeWiringTests: XCTestCase {
         let search = FakeUpgradeSearch()
         let upgrades = controller(harness, search: search)
         let song = try harness.song("pressCached", seconds: 10)
-        let filled = await cache.fillFullyCachedYouTube(song.videoId, from: harness.directory.appending(path: "pressCached.m4a"))
+        let filled = await cache.fillFullyCachedYouTube(song.videoId, from: harness.directory.appendingPath("pressCached.m4a"))
         XCTAssertTrue(filled)
 
         harness.player.play([song], startAt: 0)
@@ -1400,7 +1400,7 @@ final class QualityUpgradeWiringTests: XCTestCase {
         let upgrades = controller(harness, search: search)
         let first = try harness.song("advanceCach1", seconds: 8)
         let second = try harness.song("advanceCach2", seconds: 8)
-        let filled = await cache.fillFullyCachedYouTube(second.videoId, from: harness.directory.appending(path: "advanceCach2.m4a"))
+        let filled = await cache.fillFullyCachedYouTube(second.videoId, from: harness.directory.appendingPath("advanceCach2.m4a"))
         XCTAssertTrue(filled)
         search.answer(second.title, with: try losslessCopy(harness, seconds: 8, name: "advanceFlac"))
 
@@ -1427,7 +1427,7 @@ final class QualityUpgradeWiringTests: XCTestCase {
         // simulator's AVFoundation through a resource-loaded asset.)
         let fixture = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appending(path: "BitChordKit/Tests/PlaybackPolicyTests/Fixtures/audio/flac_24_96.flac")
+            .appendingPath("BitChordKit/Tests/PlaybackPolicyTests/Fixtures/audio/flac_24_96.flac")
         let filled = await cache.fillFullyCachedYouTube(song.videoId, from: fixture, mimeType: "audio/flac")
         XCTAssertTrue(filled)
 
@@ -1436,7 +1436,7 @@ final class QualityUpgradeWiringTests: XCTestCase {
         await waitUntil("the decoder reports the cached lossless track", timeout: 20) {
             harness.engine.stats?.itemID == harness.player.sources.engineItemID(for: queued) && harness.engine.stats?.codec != nil
         }
-        try await Task.sleep(for: .seconds(1.5))
+        try await Task.sleep(span: .seconds(1.5))
 
         XCTAssertTrue(search.searchedTitles.isEmpty, "a track already playing lossless needs no second look")
         XCTAssertNil(upgrades.status, "and no \"Upgrading quality\" badge flashes")
@@ -1453,19 +1453,19 @@ final class QualityUpgradeWiringTests: XCTestCase {
         let search = FakeUpgradeSearch()
         let upgrades = controller(harness, search: search)
         let downloaded = try harness.song("downloadRow", seconds: 8)
-        let saved = harness.directory.appending(path: "downloaded.m4a")
-        try FileManager.default.copyItem(at: harness.directory.appending(path: "downloadRow.m4a"), to: saved)
+        let saved = harness.directory.appendingPath("downloaded.m4a")
+        try FileManager.default.copyItem(at: harness.directory.appendingPath("downloadRow.m4a"), to: saved)
         harness.factory.savedFile = { $0.videoId == downloaded.videoId ? SavedAudioFile(url: saved, isYouTubeOrigin: false) : nil }
 
         harness.player.play([downloaded], startAt: 0)
         await waitUntil("the download plays") { harness.engine.isPlaying }
-        try await Task.sleep(for: .seconds(1))
+        try await Task.sleep(span: .seconds(1))
         XCTAssertTrue(search.searchedTitles.isEmpty, "a download is never replaced")
         XCTAssertNil(upgrades.status)
 
         // Control: a fully cached stream row in the same harness is adopted and searched.
         let cached = try harness.song("downloadCtl", seconds: 8)
-        let filled = await cache.fillFullyCachedYouTube(cached.videoId, from: harness.directory.appending(path: "downloadCtl.m4a"))
+        let filled = await cache.fillFullyCachedYouTube(cached.videoId, from: harness.directory.appendingPath("downloadCtl.m4a"))
         XCTAssertTrue(filled)
         search.answer(cached.title, with: try losslessCopy(harness, seconds: 8, name: "ctlFlac"))
         harness.player.play([cached], startAt: 0)
@@ -1490,7 +1490,7 @@ final class QualityUpgradeWiringTests: XCTestCase {
         }
         // Several checkpoints (0.5 s each) go by while the look is in flight. Each one re-offers the
         // track; none may cancel the job and start a second look.
-        try await Task.sleep(for: .seconds(1.5))
+        try await Task.sleep(span: .seconds(1.5))
         XCTAssertEqual(search.searchedTitles, [song.title], "one look, not one per progress sample")
         await waitUntil("the upgrade swaps in", timeout: 20) {
             harness.engine.currentItem?.id.hasSuffix("#hifi") == true
@@ -1622,22 +1622,22 @@ final class QualityUpgradeWiringTests: XCTestCase {
         await waitUntil("playing") { harness.engine.isPlaying }
         // The playhead less the wall clock, at every position update, until a second past the swap:
         // constant while one copy plays, and it moves by however far the swap lands off the point.
-        let start = ContinuousClock.now
+        let start = MonotonicClock.now
         var before: [Double] = []
         var after: [Double] = []
         var last = -1.0
-        var swappedAt: ContinuousClock.Instant?
-        while ContinuousClock.now - start < .seconds(25) {
+        var swappedAt: MonotonicClock.Instant?
+        while MonotonicClock.now - start < .seconds(25) {
             let swapped = harness.engine.currentItem?.id.hasSuffix("#hifi") == true
-            if swapped, swappedAt == nil { swappedAt = ContinuousClock.now }
-            if let swappedAt, ContinuousClock.now - swappedAt > .seconds(1) { break }
+            if swapped, swappedAt == nil { swappedAt = MonotonicClock.now }
+            if let swappedAt, MonotonicClock.now - swappedAt > .seconds(1) { break }
             let position = harness.engine.position
             if position != last, harness.engine.isPlaying {
                 last = position
-                let offset = position - (ContinuousClock.now - start) / .seconds(1)
+                let offset = position - (MonotonicClock.now - start) / .seconds(1)
                 if swapped { after.append(offset) } else { before.append(offset) }
             }
-            try await Task.sleep(for: .milliseconds(5))
+            try await Task.sleep(span: .milliseconds(5))
         }
 
         func median(_ values: [Double]) -> Double { values.sorted()[values.count / 2] }
@@ -1660,7 +1660,7 @@ final class QualityUpgradeWiringTests: XCTestCase {
         let search = FakeUpgradeSearch()
         search.delay = .seconds(1)
         _ = controller(harness, search: search, prove: { _, _, _ in
-            try? await Task.sleep(for: .seconds(5))
+            try? await Task.sleep(span: .seconds(5))
             return 30
         })
         let song = try harness.song("gaplessSwap1", seconds: 30, format: .wav)
@@ -1675,18 +1675,18 @@ final class QualityUpgradeWiringTests: XCTestCase {
         harness.player.play([song], startAt: 0)
         await waitUntil("playing") { harness.engine.isPlaying }
         // Sampled every 10 ms until the better copy is the one playing: the longest the engine wasn't.
-        var longest: Duration = .zero
-        var silentSince: ContinuousClock.Instant?
-        let deadline = ContinuousClock.now + .seconds(25)
-        while !(harness.engine.currentItem?.id.hasSuffix("#hifi") == true && harness.engine.isPlaying), ContinuousClock.now < deadline {
+        var longest: TimeSpan = .zero
+        var silentSince: MonotonicClock.Instant?
+        let deadline = MonotonicClock.now + .seconds(25)
+        while !(harness.engine.currentItem?.id.hasSuffix("#hifi") == true && harness.engine.isPlaying), MonotonicClock.now < deadline {
             if harness.engine.isPlaying {
                 silentSince = nil
             } else {
-                let since = silentSince ?? ContinuousClock.now
+                let since = silentSince ?? MonotonicClock.now
                 silentSince = since
-                longest = max(longest, ContinuousClock.now - since)
+                longest = max(longest, MonotonicClock.now - since)
             }
-            try await Task.sleep(for: .milliseconds(10))
+            try await Task.sleep(span: .milliseconds(10))
         }
 
         XCTAssertEqual(harness.engine.currentItem?.id.hasSuffix("#hifi"), true, "the better copy swapped in")
@@ -1711,7 +1711,7 @@ final class QualityUpgradeWiringTests: XCTestCase {
 
         harness.player.play([song], startAt: 0)
         await waitUntil("the copy is proved", timeout: 15) { blend.provedAt != nil }
-        try await Task.sleep(for: .seconds(3))
+        try await Task.sleep(span: .seconds(3))
         XCTAssertFalse(upgradeAsked(harness), "the swap was asked for in the middle of a crossfade")
 
         blend.isRunning = false
@@ -1738,7 +1738,7 @@ final class QualityUpgradeWiringTests: XCTestCase {
         harness.player.play([song], startAt: 0)
         await waitUntil("the swap is asked for", timeout: 15) { self.upgradeAsked(harness) }
         let proved = try XCTUnwrap(blend.provedAt)
-        XCTAssertGreaterThanOrEqual(ContinuousClock.now - proved, .milliseconds(900), "the swap did not wait for the blend to settle")
+        XCTAssertGreaterThanOrEqual(MonotonicClock.now - proved, .milliseconds(900), "the swap did not wait for the blend to settle")
     }
 
     /// A blend that starts during the hold finds the swap not made: the proved copy is shelved
@@ -1759,9 +1759,9 @@ final class QualityUpgradeWiringTests: XCTestCase {
         harness.player.play([song], startAt: 0)
         await waitUntil("the copy is proved", timeout: 15) { blend.provedAt != nil }
         // Inside the two-second hold, a blend begins.
-        try await Task.sleep(for: .milliseconds(500))
+        try await Task.sleep(span: .milliseconds(500))
         blend.isRunning = true
-        try await Task.sleep(for: .seconds(4))
+        try await Task.sleep(span: .seconds(4))
         XCTAssertFalse(upgradeAsked(harness), "the swap cut into a crossfade")
         XCTAssertNotNil(upgrades.upgrade.shelved(song.videoId), "the proved copy is kept for the next look")
     }
@@ -1780,11 +1780,11 @@ final class QualityUpgradeWiringTests: XCTestCase {
         harness.resolver.markBelowRequest("slowStart1")
         let song = Song(videoId: "slowStart1", title: "Slow Start", artist: "Artist", durationText: "0:20")
 
-        let tapped = ContinuousClock.now
+        let tapped = MonotonicClock.now
         harness.player.play([song], startAt: 0)
         await waitUntil("the second look searches", timeout: 15) { !search.searchedTitles.isEmpty }
         guard !search.searchedTitles.isEmpty else { return }
-        XCTAssertLessThan(ContinuousClock.now - tapped, QualityUpgradeController.decoderGrace + .seconds(2),
+        XCTAssertLessThan(MonotonicClock.now - tapped, QualityUpgradeController.decoderGrace + .seconds(2),
                           "the search waited for the slow copy to sound")
     }
 
@@ -1841,7 +1841,7 @@ final class QualityUpgradeWiringTests: XCTestCase {
 
         harness.player.play([song], startAt: 0)
         await expectGivenUpAtTheProofsDeadline(harness, "the automatic upgrade", clock: Self.shortProof)
-        try await Task.sleep(for: .seconds(2))
+        try await Task.sleep(span: .seconds(2))
         XCTAssertEqual(search.searchedTitles.count, 1, "a copy given up on isn't looked for again on its own")
 
         let playing = try XCTUnwrap(harness.player.currentSong)
@@ -1881,12 +1881,12 @@ final class QualityUpgradeWiringTests: XCTestCase {
             if case .proving? = harness.player.qualityUpgrade?.phase { return true }
             return false
         }
-        let proving = ContinuousClock.now
+        let proving = MonotonicClock.now
         let budget = clock.timeout + .seconds(4)
         await waitUntil("\(what) is given up on within the proof's deadline", timeout: budget / .seconds(1)) {
             harness.player.qualityUpgrade?.phase == .unavailable
         }
-        XCTAssertLessThan(ContinuousClock.now - proving, budget, "\(what) stayed on proving")
+        XCTAssertLessThan(MonotonicClock.now - proving, budget, "\(what) stayed on proving")
         XCTAssertFalse(upgradeAsked(harness), "a copy that can't keep up is never swapped in")
     }
 
@@ -1894,13 +1894,13 @@ final class QualityUpgradeWiringTests: XCTestCase {
     /// through the cache), each segment's audio arriving `delay(name)` late; the layout's head
     /// reads aren't held.
     private func answerWithSegmentedCopy(_ harness: PlayerHarness, _ search: FakeUpgradeSearch, of song: Song, seconds: Double,
-                                         delay: @escaping @Sendable (String) -> Duration) async throws {
+                                         delay: @escaping @Sendable (String) -> TimeSpan) async throws {
         let copy = try await fragmentedHLS(of: TestAudio.tone(seconds: seconds, in: harness.directory, name: "\(song.videoId)Body"), every: 4)
         let playlist = copy.playlist
         let bodies = copy.bodies
         harness.factory.segmented = SegmentedSources(playlistText: { _, _ in playlist }, fetch: { url, _, range in
             guard let body = bodies[url.lastPathComponent] else { throw URLError(.fileDoesNotExist) }
-            if (range?.count ?? .max) > SegmentedAudioSource.headBytes { try await Task.sleep(for: delay(url.lastPathComponent)) }
+            if (range?.count ?? .max) > SegmentedAudioSource.headBytes { try await Task.sleep(span: delay(url.lastPathComponent)) }
             let slice = (range ?? 0..<Int64(body.count)).clamped(to: 0..<Int64(body.count))
             return (body.subdata(in: Int(slice.lowerBound)..<Int(slice.upperBound)), Int64(body.count))
         })
@@ -1982,7 +1982,7 @@ final class QualityUpgradeWiringTests: XCTestCase {
         await waitUntil("the second look finishes without a copy", timeout: 20) {
             harness.player.qualityUpgrade?.phase == .unavailable
         }
-        try await Task.sleep(for: .milliseconds(500))
+        try await Task.sleep(span: .milliseconds(500))
 
         let warmed = await cache.cachedRanges(of: AudioCacheKey(trackID: song.videoId, rendition: "hifi"))
         XCTAssertTrue(warmed.isEmpty, "nothing is warmed when no upgrade is pending: \(warmed)")
@@ -2197,7 +2197,7 @@ final class HeldAddon: MusicSource, @unchecked Sendable {
     func search(_ query: String, limit: Int, waitForAll: Bool, tier: StreamRequest.Tier?) async throws -> [Song] {
         lock.withLock { asked += 1 }
         // Polled, so a search the race cancels ends at once instead of holding the race open.
-        while !lock.withLock({ released }) { try await Task.sleep(for: .milliseconds(20)) }
+        while !lock.withLock({ released }) { try await Task.sleep(span: .milliseconds(20)) }
         return [row]
     }
 
@@ -2216,10 +2216,10 @@ final class StartRaceWiringTests: XCTestCase {
         let song = Song(videoId: "slowLossless", title: "Slow Lossless", artist: "Some Artist", durationText: "0:20")
         let harness = try slowLosslessHarness(for: song)
 
-        let tapped = ContinuousClock.now
+        let tapped = MonotonicClock.now
         harness.player.play([song], startAt: 0)
         await waitUntil("audio starts", timeout: 15) { harness.engine.isPlaying }
-        let firstAudio = ContinuousClock.now - tapped
+        let firstAudio = MonotonicClock.now - tapped
 
         XCTAssertLessThan(firstAudio, .seconds(2), "the start waited on the lossless server")
         XCTAssertEqual(harness.player.currentStream?.origin, .youtube)
@@ -2235,10 +2235,10 @@ final class StartRaceWiringTests: XCTestCase {
         // As the app wires it: a row opened while it is the current song is being played now.
         harness.factory.isPlaying = { [weak player = harness.player] in player?.currentSong?.videoId == $0 }
 
-        let tapped = ContinuousClock.now
+        let tapped = MonotonicClock.now
         harness.player.play([song], startAt: 0)
         await waitUntil("audio starts", timeout: 15) { harness.engine.isPlaying }
-        let firstAudio = ContinuousClock.now - tapped
+        let firstAudio = MonotonicClock.now - tapped
 
         XCTAssertLessThan(firstAudio, .seconds(2), "the tapped track waited on the add-on")
         XCTAssertEqual(harness.player.currentStream?.origin, .youtube)
@@ -2591,7 +2591,7 @@ final class ReadAheadWiringTests: XCTestCase {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if await cache.isFullyCached(key) { return true }
-            try? await Task.sleep(for: .milliseconds(50))
+            try? await Task.sleep(span: .milliseconds(50))
         }
         return await cache.isFullyCached(key)
     }
@@ -2728,19 +2728,19 @@ final class ReadAheadWiringTests: XCTestCase {
         factory.isPlaying = { $0 == playing }
         guard case .resolvedAsset(let open) = factory.item(for: song).source else { return XCTFail("a streamed row opens an asset") }
 
-        let started = ContinuousClock.now
+        let started = MonotonicClock.now
         let opening = Task { _ = try await open() }
         await waitUntil("the row is opened ahead, waiting for its sources") { resolver.requests.count == 1 }
         XCTAssertEqual(resolver.requests.first?.waitsForSources, true)
         // Not yet playing: the open keeps waiting, and asks nothing else.
-        try await Task.sleep(for: .milliseconds(1_000))
+        try await Task.sleep(span: .milliseconds(1_000))
         XCTAssertEqual(resolver.requests.count, 1, "a row that isn't playing yet waits for its sources")
         playing = song.videoId
         try await opening.value
-        XCTAssertGreaterThanOrEqual(ContinuousClock.now - started, .seconds(1.4), "a playing row still gets the rest of the join wait")
+        XCTAssertGreaterThanOrEqual(MonotonicClock.now - started, .seconds(1.4), "a playing row still gets the rest of the join wait")
         // Counted from the lookup's start (about 1.5 s in), not from when the row began playing
         // (which would be 2.5 s or later).
-        XCTAssertLessThan(ContinuousClock.now - started, .seconds(2.2), "and no more")
+        XCTAssertLessThan(MonotonicClock.now - started, .seconds(2.2), "and no more")
         XCTAssertEqual(resolver.requests.last?.waitsForSources, false, "then starts as a tapped row does")
 
         resolver.answerSources()
@@ -2763,7 +2763,7 @@ final class ReadAheadWiringTests: XCTestCase {
         playing = song.videoId
         guard case .resolvedAsset(let open) = factory.item(for: song).source else { return XCTFail("a streamed row opens an asset") }
         let opening = Task { _ = try await open() }
-        try await Task.sleep(for: .milliseconds(300))
+        try await Task.sleep(span: .milliseconds(300))
         resolver.answerSources()
         try await opening.value
         warming.cancel()
@@ -2798,7 +2798,7 @@ final class ReadAheadWiringTests: XCTestCase {
         var head = Data()
         for _ in 0..<100 where head.count < 4_096 {
             if let reader = await cache.reader(for: key, requireComplete: false) { head = await reader.read(at: 0, count: 4_096) }
-            if head.count < 4_096 { try await Task.sleep(for: .milliseconds(100)) }
+            if head.count < 4_096 { try await Task.sleep(span: .milliseconds(100)) }
         }
         XCTAssertEqual(head, try Data(contentsOf: file).prefix(4_096), "the track's opening is on disk")
         XCTAssertEqual(resolver.requests.count, 1, "from the one lookup")
@@ -2823,7 +2823,7 @@ final class ReadAheadWiringTests: XCTestCase {
         let opening = Task { _ = try await open() }
         await waitUntil("the early open's lookup is running") { resolver.requests.count == 1 }
         let warming = Task { try await factory.prefetchItems(for: [song]).first?.warmUp?() }
-        try await Task.sleep(for: .milliseconds(200))
+        try await Task.sleep(span: .milliseconds(200))
         resolver.answerSources()
         try await opening.value
         _ = try await warming.value
@@ -2832,7 +2832,7 @@ final class ReadAheadWiringTests: XCTestCase {
         var head = Data()
         for _ in 0..<100 where head.count < 4_096 {
             if let reader = await cache.reader(for: key, requireComplete: false) { head = await reader.read(at: 0, count: 4_096) }
-            if head.count < 4_096 { try await Task.sleep(for: .milliseconds(100)) }
+            if head.count < 4_096 { try await Task.sleep(span: .milliseconds(100)) }
         }
         XCTAssertEqual(head, try Data(contentsOf: file).prefix(4_096), "the joined lookup warmed the opening")
         XCTAssertEqual(resolver.requests.count, 1, "one lookup between them")
@@ -2861,7 +2861,7 @@ final class ReadAheadWiringTests: XCTestCase {
         let afterKey = AudioCacheKey.substitute(videoId: after.videoId, atmosAllowed: true)
         let opening = await waitForBytes(cache, afterKey, atLeast: PlaybackSourceFactory.openingBytes)
         XCTAssertEqual(opening, PlaybackSourceFactory.openingBytes, "the track after it has its opening")
-        try await Task.sleep(for: .milliseconds(500))
+        try await Task.sleep(span: .milliseconds(500))
         let held = await heldBytes(cache, afterKey)
         XCTAssertEqual(held, PlaybackSourceFactory.openingBytes, "and only its opening")
         XCTAssertEqual(resolver.requests.count, 2, "one lookup each")
@@ -2887,7 +2887,7 @@ final class ReadAheadWiringTests: XCTestCase {
         let firstKey = AudioCacheKey.substitute(videoId: first.videoId, atmosAllowed: true)
         let opening = await waitForBytes(cache, firstKey, atLeast: PlaybackSourceFactory.openingBytes)
         XCTAssertEqual(opening, PlaybackSourceFactory.openingBytes, "the track that was next still has its opening")
-        try await Task.sleep(for: .milliseconds(500))
+        try await Task.sleep(span: .milliseconds(500))
         let held = await heldBytes(cache, firstKey)
         XCTAssertEqual(held, PlaybackSourceFactory.openingBytes, "and nothing past it: its whole-copy fetch stopped")
         await cache.cancelPrefetch()
@@ -2907,7 +2907,7 @@ final class ReadAheadWiringTests: XCTestCase {
         let key = AudioCacheKey.substitute(videoId: next.videoId, atmosAllowed: true)
         let opening = await waitForBytes(cache, key, atLeast: PlaybackSourceFactory.openingBytes)
         XCTAssertEqual(opening, PlaybackSourceFactory.openingBytes, "the next track has its opening")
-        try await Task.sleep(for: .milliseconds(500))
+        try await Task.sleep(span: .milliseconds(500))
         let held = await heldBytes(cache, key)
         XCTAssertEqual(held, PlaybackSourceFactory.openingBytes, "and only its opening")
         await cache.cancelPrefetch()
@@ -2927,7 +2927,7 @@ final class ReadAheadWiringTests: XCTestCase {
         let warming = Task { try await factory.prefetchItems(for: [song]).first?.warmUp?() }
         guard case .resolvedAsset(let open) = factory.item(for: song).source else { return XCTFail("a streamed row opens an asset") }
         let opening = Task { _ = try await open() }
-        try await Task.sleep(for: .milliseconds(800))
+        try await Task.sleep(span: .milliseconds(800))
         XCTAssertEqual(addons.requestedIds, [], "nothing is asked before the playing track sounds")
 
         sounding = true
@@ -2980,7 +2980,7 @@ final class ReadAheadWiringTests: XCTestCase {
         factory.isSounding = { sounding }
 
         await cache.prefetch(factory.prefetchItems(for: songs))
-        try await Task.sleep(for: .milliseconds(1_000))
+        try await Task.sleep(span: .milliseconds(1_000))
         XCTAssertEqual(youTube.requestedIds, [], "nothing is resolved before the playing track sounds")
 
         sounding = true
@@ -3002,7 +3002,7 @@ final class ReadAheadWiringTests: XCTestCase {
 
         let warming = Task { try await factory.prefetchItems(for: [song]).first?.warmUp?() }
         // Longer than the join wait before the playing track sounds.
-        try await Task.sleep(for: .milliseconds(1_500))
+        try await Task.sleep(span: .milliseconds(1_500))
         XCTAssertEqual(resolver.requests.count, 0)
         sounding = true
         await waitUntil("the look ahead starts asking") { resolver.requests.count == 1 }
@@ -3010,7 +3010,7 @@ final class ReadAheadWiringTests: XCTestCase {
         playing = song.videoId
         guard case .resolvedAsset(let open) = factory.item(for: song).source else { return XCTFail("a streamed row opens an asset") }
         let opening = Task { _ = try await open() }
-        try await Task.sleep(for: .milliseconds(300))
+        try await Task.sleep(span: .milliseconds(300))
         resolver.answerSources()
         try await opening.value
         warming.cancel()
@@ -3217,7 +3217,7 @@ final class ReadAheadWiringTests: XCTestCase {
             await waitUntil("the add-on's stream is current") { first.player.currentStream?.origin == .addon }
             first.player.flushPersistence()
             first.engine.shutdown()
-            let filled = await cache.fillFullyCachedYouTube(song.videoId, from: first.directory.appending(path: "diskSource01.m4a"))
+            let filled = await cache.fillFullyCachedYouTube(song.videoId, from: first.directory.appendingPath("diskSource01.m4a"))
             XCTAssertTrue(filled)
         }
 
@@ -3280,7 +3280,7 @@ final class ReadAheadWiringTests: XCTestCase {
 
         quick.release()
         await cache.prefetch(factory.prefetchItems(for: [song]))
-        try await Task.sleep(for: .milliseconds(800))
+        try await Task.sleep(span: .milliseconds(800))
         XCTAssertNil(factory.readAheadStreams.stream(for: song.videoId, request: .playback(.lossless), atmosAllowed: true), "the late answer isn't kept")
         let held = await heldBytes(cache, .substitute(videoId: song.videoId, atmosAllowed: true))
         XCTAssertEqual(held, 0, "and nothing is fetched under the sources' key")
@@ -3330,7 +3330,7 @@ final class ReadAheadWiringTests: XCTestCase {
         while Date() < deadline {
             let held = await heldBytes(cache, key)
             if held >= bytes { return held }
-            try? await Task.sleep(for: .milliseconds(50))
+            try? await Task.sleep(span: .milliseconds(50))
         }
         return await heldBytes(cache, key)
     }
@@ -3416,13 +3416,13 @@ final class ReadAheadWiringTests: XCTestCase {
         }
         // A turn for the read-ahead's own resolve to reach the gate too (the engine's preload may
         // have been the first caller).
-        try await Task.sleep(for: .milliseconds(300))
+        try await Task.sleep(span: .milliseconds(300))
 
         harness.queue.setItems([], startIndex: 0, playback: .pause)
         await waitUntil("playback stopped") { !harness.engine.isPlaying }
 
         gate.open()
-        try await Task.sleep(for: .seconds(1))
+        try await Task.sleep(span: .seconds(1))
         let cached = await cache.isFullyCached(.youtube(videoId: next.videoId))
         XCTAssertFalse(cached, "a read-ahead cancelled by the stop writes nothing")
     }
@@ -3443,7 +3443,7 @@ final class ReadAheadWiringTests: XCTestCase {
             harness.resolver.requestedIds.contains(next.videoId)
         }
         // Give the byte half every chance to (wrongly) run.
-        try await Task.sleep(for: .seconds(1))
+        try await Task.sleep(span: .seconds(1))
         let cached = await cache.isFullyCached(.youtube(videoId: next.videoId))
         XCTAssertFalse(cached, "a substitutable next track is warmed, never fetched")
     }
@@ -3454,7 +3454,7 @@ final class ReadAheadWiringTests: XCTestCase {
         try await assertReadAheadSkips(makeFiltered: { try $0.song("filterDown1", seconds: 30, origin: .youtube) }) { harness, filtered in
             harness.factory.savedFile = { song in
                 song.videoId == filtered.videoId
-                    ? SavedAudioFile(url: harness.directory.appending(path: "filterDown1.m4a"), isYouTubeOrigin: false)
+                    ? SavedAudioFile(url: harness.directory.appendingPath("filterDown1.m4a"), isYouTubeOrigin: false)
                     : nil
             }
         }
@@ -3515,7 +3515,7 @@ func fragmentedHLS(of file: URL, every seconds: Double) async throws -> (playlis
     guard writer.startWriting(), reader.startReading() else { throw writer.error ?? reader.error ?? URLError(.cannotCreateFile) }
     writer.startSession(atSourceTime: .zero)
     while let sample = output.copyNextSampleBuffer() {
-        while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(1)) }
+        while !input.isReadyForMoreMediaData { try await Task.sleep(span: .milliseconds(1)) }
         input.append(sample)
     }
     input.markAsFinished()
@@ -3559,7 +3559,7 @@ private final class QuickCopyStub: @unchecked Sendable {
 
     func answer(_ song: Song) async throws -> ResolvedStream? {
         lock.withLock { log.append(song.videoId) }
-        while !lock.withLock({ released }) { try await Task.sleep(for: .milliseconds(20)) }
+        while !lock.withLock({ released }) { try await Task.sleep(span: .milliseconds(20)) }
         return stream
     }
 }
@@ -3599,7 +3599,7 @@ private final class AddonWaitResolver: StreamResolving, @unchecked Sendable {
     func resolveStream(for song: Song, request: StreamRequest) async throws -> ResolvedStream {
         lock.withLock { log.append(request) }
         if request.waitsForSources {
-            while !lock.withLock({ answered }) { try await Task.sleep(for: .milliseconds(20)) }
+            while !lock.withLock({ answered }) { try await Task.sleep(span: .milliseconds(20)) }
             return ResolvedStream(url: addonURL ?? URL(string: "https://addon.test/\(song.videoId).flac")!, origin: .addon,
                                   mimeType: addonURL == nil ? "audio/flac" : "audio/wav",
                                   format: StreamFormat(codec: "flac", sampleRateHz: 44_100, bitDepth: 16))

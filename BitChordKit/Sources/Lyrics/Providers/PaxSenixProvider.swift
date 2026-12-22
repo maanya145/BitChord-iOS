@@ -16,7 +16,7 @@ public final class PaxSenixProvider: Sendable {
 
     private let http: LyricsHTTP
     private let appleToken = AppleToken()
-    private let apiKey = OSAllocatedUnfairLock(initialState: "")
+    private let apiKey = UnfairLock(initialState: "")
 
     public init(session: URLSession = BitChordHTTP.session) {
         http = LyricsHTTP(session: session)

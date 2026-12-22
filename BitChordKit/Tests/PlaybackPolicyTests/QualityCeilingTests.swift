@@ -60,14 +60,14 @@ final class QualityCeilingTests: XCTestCase {
 
         settings.audioQualityCellular = .low
         for _ in 0..<50 where ceiling.effectiveQuality != .low {
-            try await Task.sleep(for: .milliseconds(20))
+            try await Task.sleep(span: .milliseconds(20))
         }
         XCTAssertEqual(ceiling.effectiveQuality, .low)
 
         settings.audioQualityWifi = .medium
         network.send(.wifi)
         for _ in 0..<50 where ceiling.effectiveQuality != .medium {
-            try await Task.sleep(for: .milliseconds(20))
+            try await Task.sleep(span: .milliseconds(20))
         }
         XCTAssertEqual(ceiling.effectiveQuality, .medium)
     }
@@ -81,14 +81,14 @@ final class QualityCeilingTests: XCTestCase {
 
         settings.directSourceStream = .always
         for _ in 0..<50 where !ceiling.currentRequest.waitsForSources {
-            try await Task.sleep(for: .milliseconds(20))
+            try await Task.sleep(span: .milliseconds(20))
         }
         XCTAssertTrue(ceiling.currentRequest.waitsForSources)
         XCTAssertTrue(PlaybackQualityCeiling(settings: settings, network: FakeNetworkMonitor(.wifi)).currentRequest.waitsForSources)
 
         settings.directSourceStream = .queueOnly
         for _ in 0..<50 where !ceiling.currentRequest.readsAheadFromSources {
-            try await Task.sleep(for: .milliseconds(20))
+            try await Task.sleep(span: .milliseconds(20))
         }
         XCTAssertTrue(ceiling.currentRequest.readsAheadFromSources)
         XCTAssertFalse(ceiling.currentRequest.waitsForSources, "Queue only never holds a track's start")

@@ -124,7 +124,7 @@ public actor PlaybackHistoryTracker {
     /// Every change of `registeredPlays`, for as long as the stream is iterated.
     public func registeredPlayUpdates() -> AsyncStream<Int> {
         let id = UUID()
-        let (stream, continuation) = AsyncStream<Int>.makeStream()
+        let (stream, continuation) = AsyncStream<Int>.compatMakeStream()
         subscribers[id] = continuation
         continuation.onTermination = { [weak self] _ in
             Task { await self?.unsubscribe(id) }

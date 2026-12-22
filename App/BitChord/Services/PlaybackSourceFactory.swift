@@ -73,7 +73,7 @@ final class PlaybackSourceFactory {
     var isPlaying: (String) -> Bool = { _ in false }
     /// How long a segmented copy plays before its missing parts are fetched: past the start, and
     /// past a skip.
-    var completionDelay: Duration = .seconds(10)
+    var completionDelay: TimeSpan = .seconds(10)
 
     /// Fetches what a played segmented copy is missing (an upgrade starts it mid-track; a seek
     /// skips some), so the entry is whole. The cache joins any fetch the player already has under
@@ -83,7 +83,7 @@ final class PlaybackSourceFactory {
         let delay = completionDelay
         Task { [weak self] in
             // Still this copy: an upgrade that swapped another in meanwhile leaves this one unread.
-            guard (try? await Task.sleep(for: delay)) != nil,
+            guard (try? await Task.sleep(span: delay)) != nil,
                   let self, self.isUnmetered(), self.isPlaying(videoId), self.playingKeys.key(for: videoId) == key.rawValue else { return }
             let whole = await cache.cacheCompletely(key, source: source)
             TrackLog.d(Self.logCategory, "segmented copy \(key) \(whole ? "is whole" : "is not whole yet")", about: videoId)
@@ -108,7 +108,7 @@ final class PlaybackSourceFactory {
     let readAheadStreams = ReadAheadStreams()
     /// How long a row the queue has reached (a skip, an advance) waits for its look ahead,
     /// counted from when the lookup started (Android `DirectSourceGate.LOOKUP_TIMEOUT_MS`).
-    var lookupJoinWait: Duration = .seconds(15)
+    var lookupJoinWait: TimeSpan = .seconds(15)
     /// The quick sources' copy of a track (Sources' `prefetchSubstitute`: JioSaavn), or nil when
     /// none ranks above YouTube or none has it. With Direct source stream Off it is asked for the
     /// row ahead, which then starts on that copy, and read-ahead puts the same copy's bytes on disk
@@ -118,7 +118,7 @@ final class PlaybackSourceFactory {
     /// then, so on a weak link the playing track's start has the connection to itself.
     var isSounding: () -> Bool = { true }
     /// How long a look ahead waits for that before it goes anyway (a pause, a stall).
-    var soundingWait: Duration = .seconds(20)
+    var soundingWait: TimeSpan = .seconds(20)
     /// How much of a track ahead's own copy is put on disk: its first seconds, at lossless rates.
     nonisolated static let openingBytes: Int64 = 2 * 1_024 * 1_024
 
@@ -254,7 +254,7 @@ final class PlaybackSourceFactory {
         guard facts.trackLoudness(videoId) == nil, SourceRegistry.parseTrackKey(videoId) == nil, let youTube else { return }
         let request = self.request()
         Task { [weak self] in
-            try? await Task.sleep(for: Self.loudnessLookupDelay)
+            try? await Task.sleep(span: Self.loudnessLookupDelay)
             guard let self, self.facts.trackLoudness(videoId) == nil else { return }
             let song = Song(videoId: videoId, title: "", artist: "")
             guard let db = try? await youTube.resolveStream(for: song, request: request).loudnessDb else { return }
@@ -262,7 +262,7 @@ final class PlaybackSourceFactory {
         }
     }
 
-    static let loudnessLookupDelay: Duration = .seconds(6)
+    static let loudnessLookupDelay: TimeSpan = .seconds(6)
 
     /// Where the row's audio comes from:
     /// 1. a file on this device (an import, or a download — YouTube downloads through the cache's
@@ -490,7 +490,7 @@ final class PlaybackSourceFactory {
         for raw in [song.localUri, song.localPath, song.videoId].compactMap({ $0 }) {
             let url = raw.hasPrefix("file://") ? URL(string: raw) : raw.hasPrefix("/") ? URL(fileURLWithPath: raw) : nil
             guard let url else { continue }
-            if raw == song.videoId || FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) { return url }
+            if raw == song.videoId || FileManager.default.fileExists(atPath: url.compatPath(percentEncoded: false)) { return url }
         }
         return nil
     }
@@ -570,7 +570,7 @@ final class PlaybackSourceFactory {
         return { [weak self] in
             let wanted = request()
             let atmos = atmosAllowed()
-            let started = ContinuousClock.now
+            let started = MonotonicClock.now
             // A track already whole on disk plays without resolving anything (airplane mode), from
             // the rendition this request would have picked. One question to the store, not three:
             // every rendition the row owns, with whether each is whole.
@@ -667,7 +667,7 @@ final class PlaybackSourceFactory {
                         var found = await PlaybackSourceFactory.waitedFor(lookup.task, until: { await MainActor.run { factory?.isPlaying(song.videoId) ?? true } })
                         try Task.checkCancellation()
                         if found == nil {
-                            let left = lookupJoinWait - (ContinuousClock.now - lookup.startedAt)
+                            let left = lookupJoinWait - (MonotonicClock.now - lookup.startedAt)
                             if left > .zero {
                                 let task = lookup.task
                                 found = await withDeadline(left) { try? await task.value }
@@ -929,13 +929,13 @@ final class PlaybackSourceFactory {
                     // it keeps, so read-ahead never fetches a copy the open didn't choose.
                     let copy = LookAheadCopySource {
                         // The open asks once the playing track sounds; give it that long to start.
-                        let deadline = ContinuousClock.now + soundingWait + .seconds(5)
-                        while readAheadStreams.stream(for: song.videoId, request: request, atmosAllowed: atmos) == nil, ContinuousClock.now < deadline {
+                        let deadline = MonotonicClock.now + soundingWait + .seconds(5)
+                        while readAheadStreams.stream(for: song.videoId, request: request, atmosAllowed: atmos) == nil, MonotonicClock.now < deadline {
                             if let running = readAheadStreams.lookup(for: song.videoId, request: request, atmosAllowed: atmos) {
                                 _ = try? await running.value
                                 break
                             }
-                            try await Task.sleep(for: .milliseconds(250))
+                            try await Task.sleep(span: .milliseconds(250))
                         }
                         // Only a kept answer: one the open let go of (it started the row on another
                         // copy, under the same key) isn't. Without one, YouTube's URL is warmed, as
@@ -992,11 +992,11 @@ extension PlaybackSourceFactory {
     }
 
     /// Returns once `ready` says so, `cap` has passed, or the caller is cancelled.
-    nonisolated static func held(until ready: @escaping @Sendable () async -> Bool, atMost cap: Duration,
-                                 poll: Duration = .milliseconds(250)) async {
-        let deadline = ContinuousClock.now + cap
-        while ContinuousClock.now < deadline, !(await ready()) {
-            guard (try? await Task.sleep(for: poll)) != nil else { return }
+    nonisolated static func held(until ready: @escaping @Sendable () async -> Bool, atMost cap: TimeSpan,
+                                 poll: TimeSpan = .milliseconds(250)) async {
+        let deadline = MonotonicClock.now + cap
+        while MonotonicClock.now < deadline, !(await ready()) {
+            guard (try? await Task.sleep(span: poll)) != nil else { return }
         }
     }
 
@@ -1005,7 +1005,7 @@ extension PlaybackSourceFactory {
     /// its answer is still kept. (Not a task group, which would wait for `waiting` regardless:
     /// awaiting a task's value ignores the waiter's cancellation.)
     nonisolated static func waitedFor(_ waiting: Task<ResolvedStream, Error>, until isPlaying: @escaping @Sendable () async -> Bool,
-                                      poll: Duration = .milliseconds(150)) async -> ResolvedStream? {
+                                      poll: TimeSpan = .milliseconds(150)) async -> ResolvedStream? {
         let first = FirstAnswer()
         // A skip cancels the open: the wait ends there too, and `waiting` runs on regardless.
         return await withTaskCancellationHandler {
@@ -1017,7 +1017,7 @@ extension PlaybackSourceFactory {
                             first.answer(nil)
                             return
                         }
-                        try? await Task.sleep(for: poll)
+                        try? await Task.sleep(span: poll)
                     }
                 }
                 Task {
@@ -1123,7 +1123,7 @@ final class ReadAheadStreams: @unchecked Sendable {
         var task: Task<ResolvedStream, Error>
         var request: StreamRequest
         var atmosAllowed: Bool
-        var startedAt: ContinuousClock.Instant
+        var startedAt: MonotonicClock.Instant
         var token: UUID
         /// What to run on the answer once it lands: every asker's, so joining never drops one.
         var then: [@Sendable (ResolvedStream) async -> Void]
@@ -1140,7 +1140,7 @@ final class ReadAheadStreams: @unchecked Sendable {
     /// the sources would be asked twice.
     func lookUp(_ videoId: String, request: StreamRequest, atmosAllowed: Bool,
                 resolve: @escaping @Sendable () async throws -> ResolvedStream,
-                then: (@Sendable (ResolvedStream) async -> Void)? = nil) -> (task: Task<ResolvedStream, Error>, startedAt: ContinuousClock.Instant) {
+                then: (@Sendable (ResolvedStream) async -> Void)? = nil) -> (task: Task<ResolvedStream, Error>, startedAt: MonotonicClock.Instant) {
         lock.withLock {
             if let running = lookups[videoId], running.request == request, running.atmosAllowed == atmosAllowed {
                 if let then { lookups[videoId]?.then.append(then) }
@@ -1148,7 +1148,7 @@ final class ReadAheadStreams: @unchecked Sendable {
             }
             if let stream = kept(videoId, request: request, atmosAllowed: atmosAllowed) {
                 if let then { Task { await then(stream) } }
-                return (Task<ResolvedStream, Error> { stream }, ContinuousClock.now)
+                return (Task<ResolvedStream, Error> { stream }, MonotonicClock.now)
             }
             let token = UUID()
             let task = Task<ResolvedStream, Error> {
@@ -1171,7 +1171,7 @@ final class ReadAheadStreams: @unchecked Sendable {
                     throw error
                 }
             }
-            let startedAt = ContinuousClock.now
+            let startedAt = MonotonicClock.now
             lookups[videoId] = Lookup(task: task, request: request, atmosAllowed: atmosAllowed, startedAt: startedAt, token: token,
                                       then: then.map { [$0] } ?? [])
             return (task, startedAt)

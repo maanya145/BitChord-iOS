@@ -37,7 +37,7 @@ final class YouTubeDurationFixTests: XCTestCase {
     }
 
     func testOrdinaryMP4IsLeftAlone() throws {
-        let file = try makeTemporaryDirectory().appending(path: "plain.m4a")
+        let file = try makeTemporaryDirectory().appendingPath("plain.m4a")
         try writeTone(to: file, seconds: 2)
         let original = try Data(contentsOf: file)
         XCTAssertFalse(FragmentedMP4Durations.isFragmented(original), "no mvex: not fragmented")
@@ -119,7 +119,7 @@ final class YouTubeDurationFixTests: XCTestCase {
     func testAVFoundationReadsTheRealLengthThroughTheCache() async throws {
         let seconds = 20.0
         let body = try await makeYouTubeShapedAAC(seconds: seconds)
-        let file = try makeTemporaryDirectory().appending(path: "youtube.mp4")
+        let file = try makeTemporaryDirectory().appendingPath("youtube.mp4")
         try body.write(to: file)
         let unpatched = try await AVURLAsset(url: file).load(.duration).seconds
         XCTAssertEqual(unpatched, 2 * seconds, accuracy: 0.2, "the bug this fixes: the declared length plus the fragments")
@@ -144,7 +144,7 @@ final class YouTubeDurationFixTests: XCTestCase {
     func testDownloadedYouTubeFileIsPatchedOnTheWayOut() async throws {
         let seconds = 8.0
         let body = try await makeYouTubeShapedAAC(seconds: seconds)
-        let file = try makeTemporaryDirectory().appending(path: "download.m4a")
+        let file = try makeTemporaryDirectory().appendingPath("download.m4a")
         try body.write(to: file)
         let cache = try makeCache()
 
@@ -157,7 +157,7 @@ final class YouTubeDurationFixTests: XCTestCase {
     func testLocalFileWithoutTheFlagIsServedByteIdentical() async throws {
         let seconds = 8.0
         let body = try await makeYouTubeShapedAAC(seconds: seconds)
-        let file = try makeTemporaryDirectory().appending(path: "plain.m4a")
+        let file = try makeTemporaryDirectory().appendingPath("plain.m4a")
         try body.write(to: file)
         let cache = try makeCache()
         let source = FileAudioSource(url: file, mimeType: "audio/mp4")
@@ -189,7 +189,7 @@ final class YouTubeDurationFixTests: XCTestCase {
 /// with `mvex`, then `moof`/`mdat` fragments), with the `moov` then made to declare the whole
 /// duration in `mvhd`, `tkhd` and `mdhd` as YouTube's does.
 func makeYouTubeShapedAAC(seconds: Double) async throws -> Data {
-    let m4a = FileManager.default.temporaryDirectory.appending(path: "tone-\(UUID().uuidString).m4a")
+    let m4a = FileManager.default.temporaryDirectory.appendingPath("tone-\(UUID().uuidString).m4a")
     defer { try? FileManager.default.removeItem(at: m4a) }
     try writeTone(to: m4a, seconds: seconds)
     let asset = AVURLAsset(url: m4a)
@@ -211,7 +211,7 @@ func makeYouTubeShapedAAC(seconds: Double) async throws -> Data {
     guard writer.startWriting(), reader.startReading() else { throw writer.error ?? reader.error ?? URLError(.cannotCreateFile) }
     writer.startSession(atSourceTime: .zero)
     while let sample = output.copyNextSampleBuffer() {
-        while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(1)) }
+        while !input.isReadyForMoreMediaData { try await Task.sleep(span: .milliseconds(1)) }
         input.append(sample)
     }
     input.markAsFinished()

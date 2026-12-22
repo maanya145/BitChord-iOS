@@ -1,7 +1,7 @@
 import Automix
 import BitChordCore
 import Foundation
-import Observation
+import Perception
 import Playback
 import Sources
 
@@ -39,18 +39,18 @@ struct AutomixPairStatus: Hashable {
 /// the plain equal-power fade of the fallback length — the crossfade stays the floor. A pair
 /// involving a video row never reaches here (the engine keeps those to the plain crossfade).
 @MainActor
-@Observable
+@Perceptible
 final class AutomixTransitionPlanner: TransitionPlanning {
     /// The analyzer, created on first use: its model sessions are only worth loading once Automix
     /// is actually asked for a transition.
-    @ObservationIgnored private let makeAnalyzer: @MainActor () -> AutomixAnalysisProviding
-    @ObservationIgnored private var analyzerStorage: AutomixAnalysisProviding?
+    @PerceptionIgnored private let makeAnalyzer: @MainActor () -> AutomixAnalysisProviding
+    @PerceptionIgnored private var analyzerStorage: AutomixAnalysisProviding?
     /// True while nothing should be measured (a Listen Together party, Automix off).
-    @ObservationIgnored private let isStopped: @MainActor () -> Bool
+    @PerceptionIgnored private let isStopped: @MainActor () -> Bool
 
     /// The pair the engine last asked about, published only when it changes.
     private(set) var pairStatus: AutomixPairStatus?
-    @ObservationIgnored private var lastVerdict = ""
+    @PerceptionIgnored private var lastVerdict = ""
 
     init(isStopped: @escaping @MainActor () -> Bool = { false }, analyzer: @escaping @MainActor () -> AutomixAnalysisProviding) {
         self.isStopped = isStopped

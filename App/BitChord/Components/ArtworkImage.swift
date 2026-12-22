@@ -49,7 +49,7 @@ final class ArtworkImageCache: @unchecked Sendable {
     /// `Library/Caches/BitChord/Artwork`, where the shared cache keeps its files.
     static var defaultDirectory: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appending(path: "BitChord/Artwork", directoryHint: .isDirectory)
+            .appendingPath("BitChord/Artwork", directoryHint: .isDirectory)
     }
 
     init(directory: URL? = nil, session: URLSession = BitChordHTTP.session) {
@@ -219,7 +219,7 @@ final class ArtworkImageCache: @unchecked Sendable {
 
     private func diskURL(for url: URL) -> URL {
         let digest = SHA256.hash(data: Data(url.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
-        return directory.appending(path: digest)
+        return directory.appendingPath(digest)
     }
 
     private var trimScheduled = false
@@ -232,7 +232,7 @@ final class ArtworkImageCache: @unchecked Sendable {
         }
         guard shouldRun else { return }
         Task.detached(priority: .background) { [weak self] in
-            try? await Task.sleep(for: .seconds(5))
+            try? await Task.sleep(span: .seconds(5))
             guard let self else { return }
             self.trim(to: Self.diskLimitBytes)
             self.lock.withLock { self.trimScheduled = false }

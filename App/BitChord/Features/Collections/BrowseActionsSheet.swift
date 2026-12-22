@@ -14,9 +14,9 @@ import SwiftUI
 struct BrowseActionsSheet: View {
     let item: BrowseItem
 
-    @Environment(AppModel.self) private var model
-    @Environment(PlayerController.self) private var player
-    @Environment(AppSettings.self) private var settings
+    @EnvironmentModel(AppModel.self) private var model
+    @EnvironmentModel(PlayerController.self) private var player
+    @EnvironmentModel(AppSettings.self) private var settings
     @Environment(\.dismiss) private var dismiss
     @State private var renaming = false
     @State private var confirmingDelete = false
@@ -48,30 +48,32 @@ struct BrowseActionsSheet: View {
     }
 
     var body: some View {
-        Group {
-            if renaming, let playlist {
-                RenamePlaylistForm(playlist: playlist, onBack: { renaming = false }) { name in
-                    close()
-                    Task { await store.renamePlaylist(playlist, to: name) }
+        WithPerceptionTracking {
+            Group {
+                if renaming, let playlist {
+                    RenamePlaylistForm(playlist: playlist, onBack: { renaming = false }) { name in
+                        close()
+                        Task { await store.renamePlaylist(playlist, to: name) }
+                    }
+                } else {
+                    ScrollView {
+                        VStack(spacing: 0) { rows }
+                            .padding(.top, 12)
+                            .padding(.bottom, 24)
+                    }
+                    .compatScrollBounceBasedOnSize()
                 }
-            } else {
-                ScrollView {
-                    VStack(spacing: 0) { rows }
-                        .padding(.top, 12)
-                        .padding(.bottom, 24)
-                }
-                .scrollBounceBehavior(.basedOnSize)
             }
+            .compatPresentationDragIndicatorVisible()
+            .onDisappear { store.pageMenuContext = nil }
+            .task(id: item.browseId) {
+                await store.loadPlaylistsIfNeeded()
+                await store.resolvePlaylistOwnership(item.browseId)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("sheet.browseActions")
+            .inAppLayoutDirection()
         }
-        .presentationDragIndicator(.visible)
-        .onDisappear { store.pageMenuContext = nil }
-        .task(id: item.browseId) {
-            await store.loadPlaylistsIfNeeded()
-            await store.resolvePlaylistOwnership(item.browseId)
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("sheet.browseActions")
-        .inAppLayoutDirection()
     }
 
     @ViewBuilder
@@ -103,7 +105,7 @@ struct BrowseActionsSheet: View {
             }
         }
         if remote, item.type == .album || item.type == .playlist, let url = DetailText.shareURL(browseId: item.browseId, type: item.type) {
-            ShareLink(item: url, subject: Text(item.title)) {
+            CompatShareLink(item: url, subject: item.title) {
                 SheetActionRowLabel(symbol: AppSymbol.share, label: L10n.share)
             }
             .buttonStyle(SheetRowButtonStyle())
@@ -199,24 +201,26 @@ struct BrowseSheetHeader: View {
     let songCount: Int
 
     var body: some View {
-        HStack(spacing: 14) {
-            ArtworkImage(item.thumbnailUrl, pixels: ArtworkSize.row, cornerRadius: item.type == .artist ? 26 : AppTheme.artCorner)
-                .artworkFrame(52, cornerRadius: item.type == .artist ? 26 : AppTheme.artCorner)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.title)
-                    .font(CollectionsType.title)
-                    .lineLimit(1)
-                Text(subtitle)
-                    .font(CollectionsType.bodySmall)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+        WithPerceptionTracking {
+            HStack(spacing: 14) {
+                ArtworkImage(item.thumbnailUrl, pixels: ArtworkSize.row, cornerRadius: item.type == .artist ? 26 : AppTheme.artCorner)
+                    .artworkFrame(52, cornerRadius: item.type == .artist ? 26 : AppTheme.artCorner)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.title)
+                        .font(CollectionsType.title)
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(CollectionsType.bodySmall)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 10)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
     }
 
     private var subtitle: String {

@@ -233,7 +233,7 @@ public actor WebDavUploads {
         resolve: (ConflictRequest) async -> Resolution
     ) async throws -> Outcome {
         let ext = item.fileExtension.isEmpty ? "mp3" : item.fileExtension
-        guard FileManager.default.isReadableFile(atPath: item.fileURL.path(percentEncoded: false)) else {
+        guard FileManager.default.isReadableFile(atPath: item.fileURL.compatPath(percentEncoded: false)) else {
             throw WebDavError("Could not read this file")
         }
         var fileName = WebDavClient.resolveNumberedName(

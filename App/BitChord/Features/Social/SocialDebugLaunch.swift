@@ -1,7 +1,7 @@
 import BitChordCore
 import Foundation
 import ListenTogether
-import Observation
+import Perception
 import Replay
 
 #if DEBUG
@@ -127,7 +127,7 @@ enum SocialSamples {
 
 /// A party layer that answers from memory: the screens' states without a server.
 @MainActor
-@Observable
+@Perceptible
 final class SampleListenTogetherService: ListenTogetherService {
     var state: PartySessionState
     var activity: [PartyActivity]

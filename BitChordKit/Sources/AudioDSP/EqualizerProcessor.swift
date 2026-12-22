@@ -69,7 +69,7 @@ public final class EqualizerProcessor: FloatAudioProcessor, @unchecked Sendable 
     private static let targetLength = targetBalance + 1
 
     private let targets: FloatTripleBuffer
-    private let control = OSAllocatedUnfairLock(initialState: Tuning.off)
+    private let control = UnfairLock(initialState: Tuning.off)
 
     private let render: UnsafeMutablePointer<RenderState>
     private let slotBank: UnsafeMutablePointer<Float>

@@ -155,7 +155,7 @@ final class OfflinePackageFlattenTests: XCTestCase {
     @MainActor
     func testADashDownloadBecomesOnePlayableTaggedFile() async throws {
         let dir = try makeTemporaryDirectory()
-        let source = try TestAudio.m4a(seconds: 5, at: dir.appending(path: "source.m4a"))
+        let source = try TestAudio.m4a(seconds: 5, at: dir.appendingPath("source.m4a"))
         let segments = try await TestAudio.fmp4Segments(from: source)
         XCTAssertGreaterThanOrEqual(segments.media.count, 3)
 
@@ -167,7 +167,7 @@ final class OfflinePackageFlattenTests: XCTestCase {
         <SegmentTemplate timescale="\(timescale)" initialization="init.mp4?sig=a&amp;x=1" media="seg-$Number$.m4s?sig=a&amp;x=1" startNumber="1">\
         <SegmentTimeline>\(timeline)</SegmentTimeline></SegmentTemplate></Representation></AdaptationSet></Period></MPD>
         """
-        let harness = DownloadHarness(root: dir.appending(path: "store"),
+        let harness = DownloadHarness(root: dir.appendingPath("store"),
                                       lyrics: { _ in DownloadLyrics(plain: "[00:01.00]offline words") },
                                       resolver: FakeResolver { _, _ in
             ResolvedStream(url: URL(string: "https://sp-ad-cf.audio.tidal.com/manifests/abc.mpd?Expires=1")!, origin: .addon,
@@ -203,7 +203,7 @@ final class OfflinePackageFlattenTests: XCTestCase {
     @MainActor
     func testAMislabelledHlsPlaylistIsSavedAsAPackage() async throws {
         let dir = try makeTemporaryDirectory()
-        let source = try TestAudio.m4a(seconds: 3, at: dir.appending(path: "source.m4a"))
+        let source = try TestAudio.m4a(seconds: 3, at: dir.appendingPath("source.m4a"))
         let segments = try await TestAudio.fmp4Segments(from: source)
         var playlist = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:2\n#EXT-X-MAP:URI=\"init.mp4\"\n"
         for (index, duration) in segments.durations.enumerated() {
@@ -211,7 +211,7 @@ final class OfflinePackageFlattenTests: XCTestCase {
         }
         playlist += "#EXT-X-ENDLIST\n"
         let served = playlist
-        let harness = DownloadHarness(root: dir.appending(path: "store"), resolver: FakeResolver { _, _ in
+        let harness = DownloadHarness(root: dir.appendingPath("store"), resolver: FakeResolver { _, _ in
             ResolvedStream(url: URL(string: "https://module.example/stream/track.flac")!, origin: .module,
                            mimeType: "audio/flac", format: StreamFormat(codec: "flac"))
         })
@@ -239,7 +239,7 @@ final class OfflinePackageFlattenTests: XCTestCase {
     @MainActor
     func testAConvertedDashPlaylistOnThisDeviceIsSavedAsAPackage() async throws {
         let dir = try makeTemporaryDirectory()
-        let source = try TestAudio.m4a(seconds: 3, at: dir.appending(path: "source.m4a"))
+        let source = try TestAudio.m4a(seconds: 3, at: dir.appendingPath("source.m4a"))
         let segments = try await TestAudio.fmp4Segments(from: source)
         var playlist = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:2\n#EXT-X-MAP:URI=\"https://cdn.example/init.mp4\"\n"
         for (index, duration) in segments.durations.enumerated() {
@@ -248,7 +248,7 @@ final class OfflinePackageFlattenTests: XCTestCase {
         playlist += "#EXT-X-ENDLIST\n"
         let converted = playlist
         let playlistURL = URL(string: "bitchord-hls://playlist/abc123.m3u8")!
-        let harness = DownloadHarness(root: dir.appending(path: "store"), resolver: FakeResolver { _, _ in
+        let harness = DownloadHarness(root: dir.appendingPath("store"), resolver: FakeResolver { _, _ in
             ResolvedStream(url: playlistURL, origin: .addon, mimeType: "application/vnd.apple.mpegurl", format: StreamFormat(codec: "flac"))
         })
         harness.manager.localPlaylist = { $0 == playlistURL ? converted : nil }
@@ -272,7 +272,7 @@ final class OfflinePackageFlattenTests: XCTestCase {
     @MainActor
     func testAConvertedPlaylistThatIsGoneFailsInWords() async throws {
         let dir = try makeTemporaryDirectory()
-        let harness = DownloadHarness(root: dir.appending(path: "store"), resolver: FakeResolver { _, _ in
+        let harness = DownloadHarness(root: dir.appendingPath("store"), resolver: FakeResolver { _, _ in
             ResolvedStream(url: URL(string: "bitchord-hls://playlist/gone.m3u8")!, origin: .addon,
                            mimeType: "application/vnd.apple.mpegurl", format: StreamFormat(codec: "flac"))
         })

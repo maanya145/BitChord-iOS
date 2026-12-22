@@ -37,7 +37,7 @@ public actor InnerTubeClient {
     let session: URLSession
     private let languageProvider: @Sendable () -> String
     private let clock: @Sendable () -> Date
-    private let retryBaseDelay: Duration
+    private let retryBaseDelay: TimeSpan
 
     /// Session cookie captured by the login web view; nil = browse as guest. Set with
     /// ``setCookie(_:)``.
@@ -77,7 +77,7 @@ public actor InnerTubeClient {
         session: URLSession = BitChordHTTP.session,
         language: @escaping @Sendable () -> String = { InnerTubeLocale.currentLanguage() },
         clock: @escaping @Sendable () -> Date = { Date() },
-        retryBaseDelay: Duration = .milliseconds(500)
+        retryBaseDelay: TimeSpan = .milliseconds(500)
     ) {
         self.session = session
         self.languageProvider = language
@@ -457,7 +457,7 @@ public actor InnerTubeClient {
             } catch let error as URLError {
                 DebugLog.d(Self.log, "retrying: \(error.localizedDescription)")
             }
-            try await Task.sleep(for: backoff)
+            try await Task.sleep(span: backoff)
             backoff *= 2
         }
         return try await block()

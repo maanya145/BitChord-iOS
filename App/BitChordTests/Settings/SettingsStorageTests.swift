@@ -6,7 +6,7 @@ import XCTest
 final class SettingsStorageTests: XCTestCase {
     func testClearSongCacheFreesTheSpaceItReports() async throws {
         let directory = makeTemporaryDirectory(self)
-        let cache = try AudioStreamCache(configuration: .init(directory: directory.appending(path: "cache"),
+        let cache = try AudioStreamCache(configuration: .init(directory: directory.appendingPath("cache"),
                                                               minimumFreeBytes: 0, availableCapacity: { _ in nil }))
         let bytes = Data((0..<(512 * 1_024)).map { UInt8(truncatingIfNeeded: $0 &* 31) })
         let filled = await cache.cacheCompletely(.youtube(videoId: "storageTest1"),
@@ -32,7 +32,7 @@ final class SettingsStorageTests: XCTestCase {
     func testClearImageCacheEmptiesTheDiskCache() async throws {
         let directory = makeTemporaryDirectory(self)
         let cache = ArtworkImageCache(directory: directory)
-        try Data(count: 64 * 1_024).write(to: directory.appending(path: "cover"))
+        try Data(count: 64 * 1_024).write(to: directory.appendingPath("cover"))
         XCTAssertEqual(cache.diskUsage(), 64 * 1_024)
 
         let freed = await SettingsStorage.clearImageCache(cache)

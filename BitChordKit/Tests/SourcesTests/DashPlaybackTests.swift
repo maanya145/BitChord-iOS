@@ -48,7 +48,7 @@ final class DashPlaybackTests: XCTestCase {
           </AdaptationSet></Period>
         </MPD>
         """
-        let manifestURL = server.baseURL.appending(path: "track/manifest.mpd")
+        let manifestURL = server.baseURL.appendingPath("track/manifest.mpd")
         let parsed = try DashManifest.parse(Data(mpd.utf8), url: manifestURL)
         guard case .playlist(let text, _) = try DashToHLS.convert(parsed, atmosAllowed: false) else {
             throw DashManifestError.unsupported("expected a playlist")

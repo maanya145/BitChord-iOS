@@ -19,8 +19,8 @@ import Theming
 struct SongActionsSheet: View {
     let song: Song
 
-    @Environment(AppModel.self) private var model
-    @Environment(PlayerController.self) private var player
+    @EnvironmentModel(AppModel.self) private var model
+    @EnvironmentModel(PlayerController.self) private var player
     @Environment(\.dismiss) private var dismiss
     @State private var pickingSleepTimer = false
     @State private var links: Song?
@@ -42,35 +42,37 @@ struct SongActionsSheet: View {
     private var artistId: String? { nonEmpty(song.artistId) ?? nonEmpty(links?.artistId) }
 
     var body: some View {
-        ArtworkPaletteReader(artwork: song.thumbnailUrl, artPixels: ArtworkSize.row) { palette in
-            ScrollView {
-                VStack(spacing: 0) {
-                    if pickingSleepTimer {
-                        SleepTimerPicker(accent: palette.accentColor, divider: palette.dividerColor) { pickingSleepTimer = false }
-                    } else {
-                        rows(palette: palette)
+        WithPerceptionTracking {
+            ArtworkPaletteReader(artwork: song.thumbnailUrl, artPixels: ArtworkSize.row) { palette in
+                ScrollView {
+                    VStack(spacing: 0) {
+                        if pickingSleepTimer {
+                            SleepTimerPicker(accent: palette.accentColor, divider: palette.dividerColor) { pickingSleepTimer = false }
+                        } else {
+                            rows(palette: palette)
+                        }
                     }
+                    .padding(.top, 12)
+                    .padding(.bottom, 24)
                 }
-                .padding(.top, 12)
-                .padding(.bottom, 24)
+                .compatScrollBounceBasedOnSize()
+                .compatPresentationBackground { TintedSheetBackground(artwork: song.thumbnailUrl, palette: palette) }
+                .compatPresentationDragIndicatorVisible()
+                .tint(palette.accentColor)
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .presentationBackground { TintedSheetBackground(artwork: song.thumbnailUrl, palette: palette) }
-            .presentationDragIndicator(.visible)
-            .tint(palette.accentColor)
+            .task(id: song.videoId) {
+                // The rating the menu shows is refreshed from YouTube as it opens.
+                await store.loadSongMenu(song.videoId)
+            }
+            .task(id: song.videoId) { await resolveLinksIfNeeded() }
+            .onDisappear {
+                // A failure is worth stating once, not again next week.
+                if case .failed = store.service.downloadState(song.videoId) { store.service.dismissDownloadFailure(song.videoId) }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("sheet.songActions")
+            .inAppLayoutDirection()
         }
-        .task(id: song.videoId) {
-            // The rating the menu shows is refreshed from YouTube as it opens.
-            await store.loadSongMenu(song.videoId)
-        }
-        .task(id: song.videoId) { await resolveLinksIfNeeded() }
-        .onDisappear {
-            // A failure is worth stating once, not again next week.
-            if case .failed = store.service.downloadState(song.videoId) { store.service.dismissDownloadFailure(song.videoId) }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("sheet.songActions")
-        .inAppLayoutDirection()
     }
 
     @ViewBuilder
@@ -157,7 +159,7 @@ struct SongActionsSheet: View {
             }
         }
         if !isOffline, !song.videoId.isEmpty, let url = DetailText.shareURL(videoId: song.videoId) {
-            ShareLink(item: url, subject: Text(song.title)) {
+            CompatShareLink(item: url, subject: song.title) {
                 SheetActionRowLabel(symbol: AppSymbol.share, label: L10n.share, accent: palette.accentColor)
             }
             .buttonStyle(SheetRowButtonStyle())
@@ -268,43 +270,45 @@ struct SongDownloadRow: View {
     let isOffline: Bool
     let accent: Color
 
-    @Environment(AppModel.self) private var model
+    @EnvironmentModel(AppModel.self) private var model
 
     var body: some View {
-        let store = CollectionsStore.shared(for: model)
-        let service = store.service
-        switch service.downloadState(song.videoId) {
-        case .queued:
-            // Held for Wi-Fi says why it sits still; a plain "Queued" on a stuck row reads as
-            // broken (Android says it in the tap's toast; the row carries it here).
-            SheetActionRow(symbol: "arrow.down.circle.dotted",
-                           label: DownloadNotice.queuedRowLabel(waitingForWiFi: service.isWaitingForWiFi),
-                           value: L10n.cancel, accent: accent,
-                           identifier: "songActions.download") {
-                service.cancelDownload(song.videoId)
-            }
-        case .running(let fraction):
-            // Indeterminate until the first response names a length: a stuck "0%" reads as broken.
-            SheetActionRow(symbol: "arrow.down.circle.dotted", label: L10n.downloadNotificationTitle,
-                           value: fraction > 0 ? "\(Int(fraction * 100))%" : nil, tint: accent, accent: accent,
-                           identifier: "songActions.download") {
-                service.cancelDownload(song.videoId)
-            }
-        case .failed(let reason):
-            SheetActionRow(symbol: "exclamationmark.circle", label: reason, value: L10n.retry, tint: .red, accent: .red,
-                           identifier: "songActions.download") {
-                store.download(song)
-            }
-        case nil:
-            if service.isDownloaded(song.videoId) {
-                SheetActionRow(symbol: AppSymbol.downloaded, label: L10n.savedToDownloads, value: L10n.delete, tint: accent, accent: accent,
+        WithPerceptionTracking {
+            let store = CollectionsStore.shared(for: model)
+            let service = store.service
+            switch service.downloadState(song.videoId) {
+            case .queued:
+                // Held for Wi-Fi says why it sits still; a plain "Queued" on a stuck row reads as
+                // broken (Android says it in the tap's toast; the row carries it here).
+                SheetActionRow(symbol: "arrow.down.circle.dotted",
+                               label: DownloadNotice.queuedRowLabel(waitingForWiFi: service.isWaitingForWiFi),
+                               value: L10n.cancel, accent: accent,
                                identifier: "songActions.download") {
-                    service.deleteDownload(song.videoId)
+                    service.cancelDownload(song.videoId)
                 }
-            } else if !isOffline {
-                SheetActionRow(symbol: AppSymbol.download, label: L10n.download, accent: accent, identifier: "songActions.download") {
-                    // Stays open: the row it turns into is the progress.
+            case .running(let fraction):
+                // Indeterminate until the first response names a length: a stuck "0%" reads as broken.
+                SheetActionRow(symbol: "arrow.down.circle.dotted", label: L10n.downloadNotificationTitle,
+                               value: fraction > 0 ? "\(Int(fraction * 100))%" : nil, tint: accent, accent: accent,
+                               identifier: "songActions.download") {
+                    service.cancelDownload(song.videoId)
+                }
+            case .failed(let reason):
+                SheetActionRow(symbol: "exclamationmark.circle", label: reason, value: L10n.retry, tint: .red, accent: .red,
+                               identifier: "songActions.download") {
                     store.download(song)
+                }
+            case nil:
+                if service.isDownloaded(song.videoId) {
+                    SheetActionRow(symbol: AppSymbol.downloaded, label: L10n.savedToDownloads, value: L10n.delete, tint: accent, accent: accent,
+                                   identifier: "songActions.download") {
+                        service.deleteDownload(song.videoId)
+                    }
+                } else if !isOffline {
+                    SheetActionRow(symbol: AppSymbol.download, label: L10n.download, accent: accent, identifier: "songActions.download") {
+                        // Stays open: the row it turns into is the progress.
+                        store.download(song)
+                    }
                 }
             }
         }
@@ -318,30 +322,32 @@ struct SleepTimerPicker: View {
     let divider: Color
     let onBack: () -> Void
 
-    @Environment(PlayerController.self) private var player
+    @EnvironmentModel(PlayerController.self) private var player
 
     var body: some View {
-        let timer = player.sleepTimer
-        VStack(spacing: 0) {
-            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                SheetPanelHeader(title: L10n.sleepTimer, subtitle: subtitle(timer), onBack: onBack)
-            }
-            SheetDivider(color: divider)
-            option(L10n.afterThisSong, selected: timer?.afterTrack == true) {
-                player.startSleepTimerAfterTrack()
-            }
-            ForEach(SleepTimerRequest.presetMinutes, id: \.self) { minutes in
-                presetOption(minutes, timer: timer)
-            }
-            if timer != nil {
-                SheetActionRow(symbol: AppSymbol.close, label: L10n.turnOffTimer, accent: accent, identifier: "sleepTimer.off") {
-                    player.cancelSleepTimer()
-                    onBack()
+        WithPerceptionTracking {
+            let timer = player.sleepTimer
+            VStack(spacing: 0) {
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    SheetPanelHeader(title: L10n.sleepTimer, subtitle: subtitle(timer), onBack: onBack)
+                }
+                SheetDivider(color: divider)
+                option(L10n.afterThisSong, selected: timer?.afterTrack == true) {
+                    player.startSleepTimerAfterTrack()
+                }
+                ForEach(SleepTimerRequest.presetMinutes, id: \.self) { minutes in
+                    presetOption(minutes, timer: timer)
+                }
+                if timer != nil {
+                    SheetActionRow(symbol: AppSymbol.close, label: L10n.turnOffTimer, accent: accent, identifier: "sleepTimer.off") {
+                        player.cancelSleepTimer()
+                        onBack()
+                    }
                 }
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("sheet.sleepTimer")
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("sheet.sleepTimer")
     }
 
     private func subtitle(_ timer: SleepTimerState?) -> String {

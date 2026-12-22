@@ -1,4 +1,4 @@
-import Observation
+import Perception
 import XCTest
 import BitChordCore
 @testable import PlaybackQueue
@@ -81,7 +81,7 @@ final class PlaybackQueueControllerTests: XCTestCase {
         final class Watch: @unchecked Sendable { var fired = false }
         controller.playFrom([testSong("a"), testSong("b")], index: 0, source: album)
         let watch = Watch()
-        withObservationTracking { _ = controller.currentSong } onChange: { watch.fired = true }
+        withPerceptionTracking { _ = controller.currentSong } onChange: { watch.fired = true }
 
         controller.addToQueue(testSong("mine"))
         controller.playNext(testSong("next"))

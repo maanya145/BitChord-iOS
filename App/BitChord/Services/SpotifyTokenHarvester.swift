@@ -5,7 +5,7 @@ import WebKit
 /// Loads open.spotify.com offscreen with the listener's `sp_dc` cookie and reads the token the
 /// web player mints for itself (Android: `SpotifyToken.harvestViaWebView`).
 struct SpotifyTokenHarvester: CanvasSpotifyTokenHarvester {
-    static let timeout: Duration = .seconds(20)
+    static let timeout: TimeSpan = .seconds(20)
 
     func harvest(spDcCookie: String) async -> CanvasHarvestedToken? {
         await Self.harvest(cookie: spDcCookie)
@@ -43,11 +43,11 @@ struct SpotifyTokenHarvester: CanvasSpotifyTokenHarvester {
         static let name = "BitChordSpotifyTokenBridge"
         private var waiter: CheckedContinuation<CanvasHarvestedToken?, Never>?
 
-        func token(within timeout: Duration) async -> CanvasHarvestedToken? {
+        func token(within timeout: TimeSpan) async -> CanvasHarvestedToken? {
             await withCheckedContinuation { continuation in
                 waiter = continuation
                 Task { [weak self] in
-                    try? await Task.sleep(for: timeout)
+                    try? await Task.sleep(span: timeout)
                     self?.finish(nil)
                 }
             }

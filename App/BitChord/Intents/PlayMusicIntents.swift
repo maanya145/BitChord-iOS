@@ -10,6 +10,9 @@ import Foundation
 //   BitChord", where Siri asks what to play. Both also appear in the Shortcuts app.
 
 /// "Play music": carries on with what was playing, or plays what it is given.
+///
+/// `AudioPlaybackIntent` is iOS 17+.
+@available(iOS 17.0, *)
 struct PlayMusicIntent: AudioPlaybackIntent, ForegroundContinuableIntent {
     static var title = LocalizedStringResource("play", defaultValue: "Play", table: "Localizable")
     static var openAppWhenRun = false
@@ -31,6 +34,7 @@ struct PlayMusicIntent: AudioPlaybackIntent, ForegroundContinuableIntent {
 }
 
 /// "Play something": Siri asks for the words, then plays the best match.
+@available(iOS 17.0, *)
 struct PlaySearchIntent: AudioPlaybackIntent, ForegroundContinuableIntent {
     static var title = LocalizedStringResource("search", defaultValue: "Search", table: "Localizable")
     static var openAppWhenRun = false
@@ -50,6 +54,7 @@ struct PlaySearchIntent: AudioPlaybackIntent, ForegroundContinuableIntent {
     }
 }
 
+@available(iOS 17.0, *)
 @MainActor
 enum PlayIntentRunner {
     static func run(_ query: String?) async throws {
@@ -68,12 +73,14 @@ enum PlayIntentRunner {
     }
 }
 
+@available(iOS 17.0, *)
 struct NothingPlayedError: Error, CustomLocalizedStringResourceConvertible {
     var localizedStringResource: LocalizedStringResource {
         LocalizedStringResource("no_results", defaultValue: "No results", table: "Localizable")
     }
 }
 
+@available(iOS 17.0, *)
 struct BitChordShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(

@@ -57,6 +57,9 @@ enum SystemIntentBridge {
 }
 
 /// Play / pause (`ACTION_TOGGLE`).
+///
+/// `AudioPlaybackIntent` is iOS 17+.
+@available(iOS 17.0, *)
 struct TogglePlaybackIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = LocalizedStringResource("widget_play", defaultValue: "Play")
     static var isDiscoverable = false
@@ -70,6 +73,7 @@ struct TogglePlaybackIntent: AudioPlaybackIntent {
 }
 
 /// Next (`ACTION_NEXT`).
+@available(iOS 17.0, *)
 struct NextTrackIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = LocalizedStringResource("widget_next", defaultValue: "Next")
     static var isDiscoverable = false
@@ -83,6 +87,7 @@ struct NextTrackIntent: AudioPlaybackIntent {
 }
 
 /// Previous (`ACTION_PREVIOUS`).
+@available(iOS 17.0, *)
 struct PreviousTrackIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = LocalizedStringResource("widget_previous", defaultValue: "Previous")
     static var isDiscoverable = false
@@ -96,6 +101,7 @@ struct PreviousTrackIntent: AudioPlaybackIntent {
 }
 
 /// Like / remove from liked (`ACTION_LIKE`, the 4×1 widget's heart).
+@available(iOS 17.0, *)
 struct ToggleLikeIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = LocalizedStringResource("like", defaultValue: "Like")
     static var isDiscoverable = false
@@ -109,6 +115,7 @@ struct ToggleLikeIntent: AudioPlaybackIntent {
 }
 
 /// Shuffle on / off (`ACTION_SHUFFLE`, the 4×1 widget).
+@available(iOS 17.0, *)
 struct ToggleShuffleIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = LocalizedStringResource("shuffle", defaultValue: "Shuffle")
     static var isDiscoverable = false

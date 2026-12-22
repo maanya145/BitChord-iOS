@@ -100,7 +100,7 @@ public final class LocalMusicImporter {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             var isDirectory: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false), isDirectory: &isDirectory) else {
+            guard FileManager.default.fileExists(atPath: url.compatPath(percentEncoded: false), isDirectory: &isDirectory) else {
                 result.skipped.append(.init(name: url.lastPathComponent, reason: "Couldn't be opened"))
                 continue
             }
@@ -125,7 +125,7 @@ public final class LocalMusicImporter {
         for case let url as URL in enumerator where LocalMediaFilter.isPlayableAudioFileName(url.lastPathComponent) {
             if (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true { files.append(url) }
         }
-        return files.sorted { $0.path(percentEncoded: false) < $1.path(percentEncoded: false) }
+        return files.sorted { $0.compatPath(percentEncoded: false) < $1.compatPath(percentEncoded: false) }
     }
 
     private func importFile(_ source: URL, fromFolder: Bool, into result: inout LocalImportResult) async {
@@ -152,7 +152,7 @@ public final class LocalMusicImporter {
             return
         }
         let durationMs = Int64((tags.durationSeconds ?? 0) * 1_000)
-        if fromFolder, !LocalMediaFilter.isEligibleLocalMusic(durationMs: durationMs, displayName: name, path: source.path(percentEncoded: false)) {
+        if fromFolder, !LocalMediaFilter.isEligibleLocalMusic(durationMs: durationMs, displayName: name, path: source.compatPath(percentEncoded: false)) {
             return
         }
 

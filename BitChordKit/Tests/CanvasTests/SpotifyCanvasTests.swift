@@ -339,7 +339,7 @@ final class SpotifyCanvasTests: XCTestCase {
         let tokens = CanvasSpotifyTokenStore(
             session: URLProtocolStub().makeSession(), cookie: { cookie.value }, harvester: EchoHarvester())
         async let first = tokens.accessToken()
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(span: .milliseconds(50))
         cookie.value = "second"
         let second = await tokens.accessToken()
         let firstToken = await first
@@ -449,7 +449,7 @@ private final class LockedCookie: @unchecked Sendable {
 /// Mints a token named after the cookie it was given, slowly enough for lookups to overlap.
 private struct EchoHarvester: CanvasSpotifyTokenHarvester {
     func harvest(spDcCookie: String) async -> CanvasHarvestedToken? {
-        try? await Task.sleep(for: .milliseconds(300))
+        try? await Task.sleep(span: .milliseconds(300))
         return CanvasHarvestedToken(token: spDcCookie, expiresAt: .distantFuture)
     }
 }

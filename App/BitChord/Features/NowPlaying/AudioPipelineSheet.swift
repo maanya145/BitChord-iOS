@@ -19,49 +19,51 @@ struct AudioPipelineSheet: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(spacing: 0) {
-            VStack(spacing: 4) {
-                Text(L10n.audioPipeline)
-                    .font(.headline)
-                    .foregroundStyle(.white)
-                    .accessibilityAddTraits(.isHeader)
-                Text(L10n.audioPipelineSubtitle)
-                    .font(.footnote)
-                    .foregroundStyle(.white.opacity(0.7))
-            }
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 19)
-            Divider().overlay(Color.white.opacity(0.12))
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(pipeline.stages.enumerated()), id: \.element.id) { index, stage in
-                        StageView(
-                            stage: stage,
-                            index: index,
-                            isLast: index == pipeline.stages.count - 1,
-                            flowing: isPlaying && !reduceMotion,
-                            count: pipeline.stages.count
-                        )
-                    }
+        WithPerceptionTracking {
+            VStack(spacing: 0) {
+                VStack(spacing: 4) {
+                    Text(L10n.audioPipeline)
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(L10n.audioPipelineSubtitle)
+                        .font(.footnote)
+                        .foregroundStyle(.white.opacity(0.7))
                 }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 16)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 19)
+                Divider().overlay(Color.white.opacity(0.12))
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(pipeline.stages.enumerated()), id: \.element.id) { index, stage in
+                            StageView(
+                                stage: stage,
+                                index: index,
+                                isLast: index == pipeline.stages.count - 1,
+                                flowing: isPlaying && !reduceMotion,
+                                count: pipeline.stages.count
+                            )
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 16)
+                }
+                Divider().overlay(Color.white.opacity(0.12))
+                Button {
+                    dismiss()
+                } label: {
+                    Text(L10n.done)
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, minHeight: 52)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("pipeline.done")
             }
-            Divider().overlay(Color.white.opacity(0.12))
-            Button {
-                dismiss()
-            } label: {
-                Text(L10n.done)
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity, minHeight: 52)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("pipeline.done")
+            .accessibilityIdentifier(pipeline.isSignalAltered ? "nowPlaying.pipelineSheet.altered" : "nowPlaying.pipelineSheet")
         }
-        .accessibilityIdentifier(pipeline.isSignalAltered ? "nowPlaying.pipelineSheet.altered" : "nowPlaying.pipelineSheet")
     }
 
     /// The pipeline for what's playing: the measured stream, the output route, and the DSP settings
@@ -84,40 +86,42 @@ private struct StageView: View {
     let count: Int
 
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
-            VStack(spacing: 0) {
-                Image(systemName: stage.kind.playerSymbol)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.75))
-                    .frame(width: 23, height: 23)
-                    .background(Circle().fill(Color(white: 0.075)))
-                    .overlay(Circle().strokeBorder(Color.white.opacity(0.45), lineWidth: 1))
-                if !isLast {
-                    SignalBus(segment: index, segments: count - 1, flowing: flowing)
-                        .frame(width: 6)
-                        .frame(maxHeight: .infinity)
-                }
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                Text(stage.kind.playerTitle)
-                    .font(.headline)
-                    .foregroundStyle(.white)
-                    .frame(minHeight: 23)
-                    .accessibilityAddTraits(.isHeader)
-                ForEach(stage.rows, id: \.self) { row in
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(PlayerPipelineWording.label(row.label))
-                            .foregroundStyle(.white.opacity(0.6))
-                        Spacer(minLength: 12)
-                        Text(row.value)
-                            .foregroundStyle(.white.opacity(0.92))
-                            .multilineTextAlignment(.trailing)
+        WithPerceptionTracking {
+            HStack(alignment: .top, spacing: 14) {
+                VStack(spacing: 0) {
+                    Image(systemName: stage.kind.playerSymbol)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.75))
+                        .frame(width: 23, height: 23)
+                        .background(Circle().fill(Color(white: 0.075)))
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.45), lineWidth: 1))
+                    if !isLast {
+                        SignalBus(segment: index, segments: count - 1, flowing: flowing)
+                            .frame(width: 6)
+                            .frame(maxHeight: .infinity)
                     }
-                    .font(.subheadline)
-                    .accessibilityElement(children: .combine)
                 }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(stage.kind.playerTitle)
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                        .frame(minHeight: 23)
+                        .accessibilityAddTraits(.isHeader)
+                    ForEach(stage.rows, id: \.self) { row in
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(PlayerPipelineWording.label(row.label))
+                                .foregroundStyle(.white.opacity(0.6))
+                            Spacer(minLength: 12)
+                            Text(row.value)
+                                .foregroundStyle(.white.opacity(0.92))
+                                .multilineTextAlignment(.trailing)
+                        }
+                        .font(.subheadline)
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+                .padding(.bottom, isLast ? 0 : 18)
             }
-            .padding(.bottom, isLast ? 0 : 18)
         }
     }
 }
@@ -130,34 +134,36 @@ private struct SignalBus: View {
     let flowing: Bool
 
     var body: some View {
-        TimelineView(.animation(paused: !flowing)) { context in
-            GeometryReader { proxy in
-                let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.4) / 2.4
-                let span = 0.85 / Double(max(segments, 1))
-                let local = (phase - Double(segment) * span) / span
-                ZStack(alignment: .top) {
-                    Rectangle()
-                        .fill(Color.white.opacity(flowing ? 0.28 : 0.18))
-                        .frame(width: 2)
-                        .frame(maxWidth: .infinity)
-                    if flowing, local >= 0, local <= 1 {
-                        let y = proxy.size.height * local
-                        LinearGradient(colors: [.clear, .white.opacity(0.95)], startPoint: .top, endPoint: .bottom)
-                            .frame(width: 2.5, height: 38)
-                            .offset(y: y - 38)
+        WithPerceptionTracking {
+            TimelineView(.animation(paused: !flowing)) { context in
+                GeometryReader { proxy in
+                    let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.4) / 2.4
+                    let span = 0.85 / Double(max(segments, 1))
+                    let local = (phase - Double(segment) * span) / span
+                    ZStack(alignment: .top) {
+                        Rectangle()
+                            .fill(Color.white.opacity(flowing ? 0.28 : 0.18))
+                            .frame(width: 2)
                             .frame(maxWidth: .infinity)
-                        Circle()
-                            .fill(Color.white)
-                            .frame(width: 4, height: 4)
-                            .shadow(color: .white.opacity(0.7), radius: 4)
-                            .offset(y: y - 2)
+                        if flowing, local >= 0, local <= 1 {
+                            let y = proxy.size.height * local
+                            LinearGradient(colors: [.clear, .white.opacity(0.95)], startPoint: .top, endPoint: .bottom)
+                                .frame(width: 2.5, height: 38)
+                                .offset(y: y - 38)
+                                .frame(maxWidth: .infinity)
+                            Circle()
+                                .fill(Color.white)
+                                .frame(width: 4, height: 4)
+                                .shadow(color: .white.opacity(0.7), radius: 4)
+                                .offset(y: y - 2)
+                        }
                     }
+                    .frame(height: proxy.size.height, alignment: .top)
+                    .clipped()
                 }
-                .frame(height: proxy.size.height, alignment: .top)
-                .clipped()
             }
+            .accessibilityHidden(true)
         }
-        .accessibilityHidden(true)
     }
 }
 

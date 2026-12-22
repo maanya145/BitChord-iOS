@@ -11,35 +11,37 @@ import SwiftUI
 struct NetworkLibraryScreen: View {
     let kind: NetworkLibraryKind
 
-    @Environment(AppModel.self) private var model
+    @EnvironmentModel(AppModel.self) private var model
     @State private var listing: LoadState<[Song]> = .loading
 
     var body: some View {
-        let context = DownloadsContext.shared(for: model)
-        let service = context.service
-        LocalMusicView(
-            title: kind.title,
-            browseId: kind.browseId,
-            songs: listing.value ?? [],
-            isDownloads: false,
-            emptyMessage: errorMessage,
-            isLoading: listing.isLoading,
-            isDownloaded: { service.isDownloaded($0) }
-        )
-        .environment(\.remoteArtworkResolver) { song in await service.remoteArtwork(for: song) }
-        .navigationTitle(kind.title)
-        .navigationBarTitleDisplayMode(.inline)
-        .task(id: reloadKey(service: service, context: context)) {
-            // A failure is the old settings' answer; a list stays up while it is refreshed.
-            if case .error = listing { listing = .loading }
-            let answer = await service.listNetworkLibrary(kind)
-            // Superseded by newer settings: this answer is theirs to replace, not to overwrite.
-            guard !Task.isCancelled else { return }
-            listing = answer
+        WithPerceptionTracking {
+            let context = DownloadsContext.shared(for: model)
+            let service = context.service
+            LocalMusicView(
+                title: kind.title,
+                browseId: kind.browseId,
+                songs: listing.value ?? [],
+                isDownloads: false,
+                emptyMessage: errorMessage,
+                isLoading: listing.isLoading,
+                isDownloaded: { service.isDownloaded($0) }
+            )
+            .environment(\.remoteArtworkResolver) { song in await service.remoteArtwork(for: song) }
+            .navigationTitle(kind.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .task(id: reloadKey(service: service, context: context)) {
+                // A failure is the old settings' answer; a list stays up while it is refreshed.
+                if case .error = listing { listing = .loading }
+                let answer = await service.listNetworkLibrary(kind)
+                // Superseded by newer settings: this answer is theirs to replace, not to overwrite.
+                guard !Task.isCancelled else { return }
+                listing = answer
+            }
+            // A container: without this the screen identifier lands on every child and hides theirs.
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("screen.networkLibrary.\(kind.rawValue)")
         }
-        // A container: without this the screen identifier lands on every child and hides theirs.
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("screen.networkLibrary.\(kind.rawValue)")
     }
 
     private func reloadKey(service: DownloadsService, context: DownloadsContext) -> String {

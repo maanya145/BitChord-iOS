@@ -14,7 +14,7 @@ import Playback
 /// source factory records it here as each stream resolves (before AVFoundation has a single
 /// frame), and the processor falls back to it when the engine hands it nil.
 final class StreamFactsBook: @unchecked Sendable {
-    private let lock = OSAllocatedUnfairLock(initialState: [String: Facts]())
+    private let lock = UnfairLock(initialState: [String: Facts]())
 
     struct Facts: Hashable, Sendable {
         var loudnessDb: Double?
@@ -36,14 +36,14 @@ final class StreamFactsBook: @unchecked Sendable {
 
     /// YouTube's figure per video id, whichever copy plays: an add-on's FLAC carries none of its
     /// own, and a track replayed from disk after a relaunch resolves nothing. Kept on disk.
-    private let tracks: OSAllocatedUnfairLock<[String: Double]>
+    private let tracks: UnfairLock<[String: Double]>
     private let defaults: UserDefaults?
     static let tracksKey = "loudness_db_by_track"
     static let trackLimit = 5_000
 
     init(defaults: UserDefaults? = nil) {
         self.defaults = defaults
-        tracks = OSAllocatedUnfairLock(initialState: defaults?.dictionary(forKey: Self.tracksKey) as? [String: Double] ?? [:])
+        tracks = UnfairLock(initialState: defaults?.dictionary(forKey: Self.tracksKey) as? [String: Double] ?? [:])
     }
 
     /// Records YouTube's figure for `videoId`. True when it's news, so a deck already playing the
@@ -114,7 +114,7 @@ final class AudioDSPProcessor: PlaybackAudioProcessor, @unchecked Sendable {
     let chain: DSPChain
     private let facts: StreamFactsBook
     /// Settings as last applied, read on the main actor to answer ``altersSignal(for:loudnessDb:)``.
-    private let state = OSAllocatedUnfairLock(initialState: (settings: AudioDSPSettings(), automix: false))
+    private let state = UnfairLock(initialState: (settings: AudioDSPSettings(), automix: false))
 
     init(chain: DSPChain = DSPChain(), facts: StreamFactsBook) {
         self.chain = chain
@@ -140,7 +140,7 @@ final class AudioDSPProcessor: PlaybackAudioProcessor, @unchecked Sendable {
     }
 
     /// The track this chain last began, and whether it had a figure then.
-    private let began = OSAllocatedUnfairLock<(trackID: String, hadFigure: Bool)?>(initialState: nil)
+    private let began = UnfairLock<(trackID: String, hadFigure: Bool)?>(initialState: nil)
 
     /// Main actor. YouTube's figure for `videoId` arrived after its item began (an add-on's copy
     /// won the race, or the track played from disk): applied now if this chain is on that track

@@ -82,14 +82,14 @@ actor MediaTagger {
     nonisolated func persistArtwork(sourceUrl: String?, artwork: DownloadArtwork?) -> String? {
         guard let sourceUrl, !sourceUrl.isBlank, let artwork, !artwork.data.isEmpty else { return nil }
         let name = Self.artworkFileName(sourceUrl)
-        let target = store.artworkDirectory.appending(path: name, directoryHint: .notDirectory)
+        let target = store.artworkDirectory.appendingPath(name, directoryHint: .notDirectory)
         let fileManager = FileManager.default
-        if !fileManager.fileExists(atPath: target.path(percentEncoded: false)) {
+        if !fileManager.fileExists(atPath: target.compatPath(percentEncoded: false)) {
             do {
                 try store.prepare()
                 // Written beside and renamed, so two workers saving one album's cover never leave
                 // a half-written image for the other to read.
-                let temp = store.artworkDirectory.appending(path: ".\(name)-\(UUID().uuidString).part")
+                let temp = store.artworkDirectory.appendingPath(".\(name)-\(UUID().uuidString).part")
                 try artwork.data.write(to: temp)
                 if (try? fileManager.moveItem(at: temp, to: target)) == nil { try? fileManager.removeItem(at: temp) }
             } catch {
@@ -104,7 +104,7 @@ actor MediaTagger {
     nonisolated func cacheArtwork(sourceUrl: String?, allowsMeteredNetwork: Bool = true) async -> String? {
         guard let sourceUrl, !sourceUrl.isBlank else { return nil }
         let name = Self.artworkFileName(sourceUrl)
-        if FileManager.default.fileExists(atPath: store.artworkDirectory.appending(path: name).path(percentEncoded: false)) {
+        if FileManager.default.fileExists(atPath: store.artworkDirectory.appendingPath(name).compatPath(percentEncoded: false)) {
             return "\(DownloadStore.artworkFolder)/\(name)"
         }
         guard let url = URL(string: Artwork.resized(sourceUrl, to: 1200) ?? sourceUrl),
@@ -117,7 +117,7 @@ actor MediaTagger {
     }
 
     private nonisolated func cachedArtwork(_ sourceUrl: String) -> DownloadArtwork? {
-        let url = store.artworkDirectory.appending(path: Self.artworkFileName(sourceUrl))
+        let url = store.artworkDirectory.appendingPath(Self.artworkFileName(sourceUrl))
         guard let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
         return DownloadArtwork(data: data, mime: "image/jpeg")
     }
@@ -186,7 +186,7 @@ actor MediaTagger {
         }
         guard let tagged else { return false }
         do {
-            let temp = file.deletingLastPathComponent().appending(path: ".\(file.lastPathComponent).tagging")
+            let temp = file.deletingLastPathComponent().appendingPath(".\(file.lastPathComponent).tagging")
             try tagged.write(to: temp)
             _ = try FileManager.default.replaceItemAt(file, withItemAt: temp)
             return true
@@ -214,9 +214,9 @@ actor MediaTagger {
                                               wordLyrics: words) else {
             return wholeFile ? false : nil
         }
-        let temp = file.deletingLastPathComponent().appending(path: ".\(file.lastPathComponent).tagging")
+        let temp = file.deletingLastPathComponent().appendingPath(".\(file.lastPathComponent).tagging")
         do {
-            FileManager.default.createFile(atPath: temp.path(percentEncoded: false), contents: nil)
+            FileManager.default.createFile(atPath: temp.compatPath(percentEncoded: false), contents: nil)
             let writer = try FileHandle(forWritingTo: temp)
             defer { try? writer.close() }
             try writer.write(contentsOf: rewrite.metadata)
@@ -320,7 +320,7 @@ func withTimeout<T: Sendable>(seconds: Double, _ operation: @escaping @Sendable 
             }
             race.onCancel { work.cancel() }
             Task {
-                try? await Task.sleep(for: .seconds(seconds))
+                try? await Task.sleep(span: .seconds(seconds))
                 race.finish(nil)
                 work.cancel()
             }

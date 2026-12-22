@@ -177,7 +177,7 @@ final class SourcesScreenModelTests: XCTestCase {
             SourceConfig(id: "a", kind: .addon, label: "A", baseUrl: "https://a.test"),
             SourceConfig(id: "b", kind: .addon, label: "B", baseUrl: "https://b.test"),
         ])
-        let host = settingsHostAndLayOut(NavigationStack {
+        let host = settingsHostAndLayOut(NBNavigationStack {
             SourcesList(model: SourcesModel(registry: registry), metered: false, editing: .constant(nil),
                         editingLibrary: .constant(nil), confirmJioSaavn: .constant(false), tester: { _, _ in })
         }.settingsTestEnvironment(app))
@@ -193,11 +193,11 @@ final class SourcesScreenModelTests: XCTestCase {
             SourceConfig(id: "a", kind: .addon, label: "A", baseUrl: "https://a.test"),
             SourceConfig(id: "b", kind: .addon, label: "B", baseUrl: "https://b.test"),
         ])
-        settingsHostAndLayOut(NavigationStack {
+        settingsHostAndLayOut(NBNavigationStack {
             SourcesList(model: SourcesModel(registry: registry), metered: false, editing: .constant(nil),
                         editingLibrary: .constant(nil), confirmJioSaavn: .constant(false), tester: { _, _ in })
         }.settingsTestEnvironment(app))
-        settingsHostAndLayOut(NavigationStack { SourcesScreen() }.settingsTestEnvironment(app))
+        settingsHostAndLayOut(NBNavigationStack { SourcesScreen() }.settingsTestEnvironment(app))
         settingsHostAndLayOut(AddonEditorSheet(model: AddonEditorModel(registry: registry, config: SourceConfig(kind: .addon))))
         settingsHostAndLayOut(ServerEditorSheet(kind: .smb, fields: RemoteLibraryKind.smb.fields(settings), test: { _ in }, onSave: { _ in }))
     }

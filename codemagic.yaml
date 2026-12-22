@@ -1,0 +1,18 @@
+# Codemagic alternative to .github/workflows/build-ipa.yml: builds the same ad-hoc/unsigned
+# sideload IPA (scripts/make-ipa.sh), on Codemagic's free mac_mini_m2 instance. No Apple Developer
+# account or code-signing setup needed — see docs/IOS15-PORT.md.
+#
+# Start a build from the Codemagic dashboard (or its API) once this repo is connected there; this
+# file adds no automatic trigger of its own.
+workflows:
+  ios15-sideload-ipa:
+    name: BitChord iOS 15 sideload IPA
+    max_build_duration: 90
+    instance_type: mac_mini_m2
+    environment:
+      xcode: latest
+    scripts:
+      - name: Build and package the IPA
+        script: scripts/make-ipa.sh
+    artifacts:
+      - build/*.ipa

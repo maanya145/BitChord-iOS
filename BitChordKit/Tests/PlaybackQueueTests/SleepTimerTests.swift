@@ -9,9 +9,9 @@ final class SleepTimerTests: XCTestCase {
 
     /// A clock the test moves by hand.
     private final class ManualClock: @unchecked Sendable {
-        let base = ContinuousClock.now
-        var offset: Duration = .zero
-        var now: ContinuousClock.Instant { base + offset }
+        let base = MonotonicClock.now
+        var offset: TimeSpan = .zero
+        var now: MonotonicClock.Instant { base + offset }
     }
 
     func testThePresetsAreTheFourTheMenuOffers() {
@@ -81,7 +81,7 @@ final class SleepTimerTests: XCTestCase {
         timer.arm(after: .milliseconds(50), minutes: 15)
         // Far enough out that a loaded machine oversleeping below can't reach it.
         timer.arm(after: .seconds(600), minutes: 30)
-        try await Task.sleep(for: .milliseconds(300))
+        try await Task.sleep(span: .milliseconds(300))
         XCTAssertEqual(count, 0, "the first deadline was replaced")
         XCTAssertEqual(timer.minutes, 30)
         XCTAssertTrue(timer.isRunning)
@@ -94,7 +94,7 @@ final class SleepTimerTests: XCTestCase {
         }
         timer.arm(after: .milliseconds(50), minutes: 45)
         await fulfillment(of: [fired], timeout: 5)
-        try await Task.sleep(for: .milliseconds(100))
+        try await Task.sleep(span: .milliseconds(100))
         XCTAssertEqual(count, 1)
         XCTAssertFalse(timer.isRunning)
     }
@@ -105,7 +105,7 @@ final class SleepTimerTests: XCTestCase {
         timer.onExpire = { count += 1 }
         timer.arm(after: .milliseconds(30), minutes: 15)
         timer.cancel()
-        try await Task.sleep(for: .milliseconds(150))
+        try await Task.sleep(span: .milliseconds(150))
         XCTAssertEqual(count, 0)
     }
 

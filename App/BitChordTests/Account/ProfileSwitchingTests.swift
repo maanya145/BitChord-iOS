@@ -116,7 +116,7 @@ final class ProfileSwitchingTests: XCTestCase {
         accountHostAndLayOut(selector)
         let app = makeAccountTestApp()
         accountHostAndLayOut(ProfileSwitcher().accountTestEnvironment(app))
-        accountHostAndLayOut(NavigationStack {
+        accountHostAndLayOut(NBNavigationStack {
             Text("Library").appTopBar(TopBarPlacement(tab: .library, route: nil, path: []))
         }.accountTestEnvironment(app))
     }

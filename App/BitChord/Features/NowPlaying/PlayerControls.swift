@@ -34,57 +34,59 @@ struct PlayerThinSlider: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        GeometryReader { proxy in
-            let width = max(proxy.size.width, 1)
-            let height = dragging ? activeHeight : idleHeight
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.white.opacity(0.26))
-                if let window = transitionWindow, window.upperBound > window.lowerBound {
-                    let from = width * min(max(window.lowerBound, 0), 1)
-                    let to = width * min(max(window.upperBound, 0), 1)
-                    Capsule().fill(Color.white.opacity(0.5))
-                        .frame(width: max(to - from, 0))
-                        .offset(x: from)
+        WithPerceptionTracking {
+            GeometryReader { proxy in
+                let width = max(proxy.size.width, 1)
+                let height = dragging ? activeHeight : idleHeight
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.26))
+                    if let window = transitionWindow, window.upperBound > window.lowerBound {
+                        let from = width * min(max(window.lowerBound, 0), 1)
+                        let to = width * min(max(window.upperBound, 0), 1)
+                        Capsule().fill(Color.white.opacity(0.5))
+                            .frame(width: max(to - from, 0))
+                            .offset(x: from)
+                    }
+                    let filled = width * min(max(value, 0), 1)
+                    if filled > 0 && !loading {
+                        Capsule().fill(Color.white.opacity(0.92))
+                            .frame(width: min(max(filled, height), width))
+                            .transition(.opacity)
+                    }
+                    if loading {
+                        SliderSheen(reduceMotion: reduceMotion)
+                            .clipShape(Capsule())
+                            .transition(.opacity)
+                    }
                 }
-                let filled = width * min(max(value, 0), 1)
-                if filled > 0 && !loading {
-                    Capsule().fill(Color.white.opacity(0.92))
-                        .frame(width: min(max(filled, height), width))
-                        .transition(.opacity)
-                }
-                if loading {
-                    SliderSheen(reduceMotion: reduceMotion)
-                        .clipShape(Capsule())
-                        .transition(.opacity)
+                .frame(height: height)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .updating($touching) { _, touching, _ in touching = true }
+                        .onChanged { gesture in
+                            dragging = true
+                            onChange(min(max(gesture.location.x / width, 0), 1))
+                        }
+                        .onEnded { _ in
+                            dragging = false
+                            onEnd()
+                        }
+                )
+                .compatOnChange(of: touching) { _, now in
+                    guard !now, dragging else { return }
+                    dragging = false
+                    onCancel()
                 }
             }
-            .frame(height: height)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .updating($touching) { _, touching, _ in touching = true }
-                    .onChanged { gesture in
-                        dragging = true
-                        onChange(min(max(gesture.location.x / width, 0), 1))
-                    }
-                    .onEnded { _ in
-                        dragging = false
-                        onEnd()
-                    }
-            )
-            .onChange(of: touching) { _, now in
-                guard !now, dragging else { return }
-                dragging = false
-                onCancel()
-            }
+            // Drawn and read left to right whatever the language, as Android's canvas-drawn bar is:
+            // mirrored, the fill grew from the right while the finger was still read from the left.
+            .environment(\.layoutDirection, .leftToRight)
+            .frame(height: activeHeight + 22)
+            .animation(.spring(response: 0.35, dampingFraction: 0.6), value: dragging)
+            .animation(.easeInOut(duration: 0.45), value: loading)
         }
-        // Drawn and read left to right whatever the language, as Android's canvas-drawn bar is:
-        // mirrored, the fill grew from the right while the finger was still read from the left.
-        .environment(\.layoutDirection, .leftToRight)
-        .frame(height: activeHeight + 22)
-        .animation(.spring(response: 0.35, dampingFraction: 0.6), value: dragging)
-        .animation(.easeInOut(duration: 0.45), value: loading)
     }
 }
 
@@ -94,17 +96,19 @@ private struct SliderSheen: View {
     let reduceMotion: Bool
 
     var body: some View {
-        TimelineView(.animation(paused: reduceMotion)) { context in
-            GeometryReader { proxy in
-                let band = proxy.size.width * 0.34
-                let cycle = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2)
-                // Held still in the middle under Reduce Motion: a paused sweep froze wherever the
-                // clock happened to be, sometimes off the end of the bar.
-                let t = reduceMotion ? 0.5 : (cycle < 1 ? cycle : 2 - cycle)
-                let x = -band + t * (proxy.size.width + band)
-                LinearGradient(colors: [.clear, .white.opacity(0.92), .clear], startPoint: .leading, endPoint: .trailing)
-                    .frame(width: band)
-                    .offset(x: x)
+        WithPerceptionTracking {
+            TimelineView(.animation(paused: reduceMotion)) { context in
+                GeometryReader { proxy in
+                    let band = proxy.size.width * 0.34
+                    let cycle = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2)
+                    // Held still in the middle under Reduce Motion: a paused sweep froze wherever the
+                    // clock happened to be, sometimes off the end of the bar.
+                    let t = reduceMotion ? 0.5 : (cycle < 1 ? cycle : 2 - cycle)
+                    let x = -band + t * (proxy.size.width + band)
+                    LinearGradient(colors: [.clear, .white.opacity(0.92), .clear], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: band)
+                        .offset(x: x)
+                }
             }
         }
     }
@@ -119,57 +123,59 @@ struct PlayerScrubberView: View {
     var loading = false
     var badge: PlaybackQualityBadge?
 
-    @Environment(PlayerController.self) private var player
+    @EnvironmentModel(PlayerController.self) private var player
 
     var body: some View {
-        let duration = max(player.duration, 0)
-        let shown = scrub.shown(position: player.position, duration: duration)
-        let labels = PlayerTime.labels(fraction: shown, duration: duration)
-        let window = scrub.scrubbing ? nil : player.engine.transitionWindow.map { $0.start...$0.end }
-        VStack(spacing: 0) {
-            PlayerThinSlider(
-                value: shown,
-                onChange: { scrub.drag(to: $0) },
-                onEnd: {
-                    // On release only: ticking the whole way along the bar turns a scrub into a
-                    // rattle, and the beat that matters is where the playhead landed.
-                    let fraction = scrub.release()
-                    Haptics.shared.play(.select)
-                    player.seek(to: fraction * max(player.duration, 0))
-                },
-                onCancel: { scrub.cancel() },
-                loading: loading,
-                transitionWindow: window
-            )
-            ZStack {
-                HStack {
-                    Text(labels.elapsed)
-                    Spacer()
-                    Text(duration > 0 ? labels.remaining : "--:--")
+        WithPerceptionTracking {
+            let duration = max(player.duration, 0)
+            let shown = scrub.shown(position: player.position, duration: duration)
+            let labels = PlayerTime.labels(fraction: shown, duration: duration)
+            let window = scrub.scrubbing ? nil : player.engine.transitionWindow.map { $0.start...$0.end }
+            VStack(spacing: 0) {
+                PlayerThinSlider(
+                    value: shown,
+                    onChange: { scrub.drag(to: $0) },
+                    onEnd: {
+                        // On release only: ticking the whole way along the bar turns a scrub into a
+                        // rattle, and the beat that matters is where the playhead landed.
+                        let fraction = scrub.release()
+                        Haptics.shared.play(.select)
+                        player.seek(to: fraction * max(player.duration, 0))
+                    },
+                    onCancel: { scrub.cancel() },
+                    loading: loading,
+                    transitionWindow: window
+                )
+                ZStack {
+                    HStack {
+                        Text(labels.elapsed)
+                        Spacer()
+                        Text(duration > 0 ? labels.remaining : "--:--")
+                    }
+                    .font(.caption.weight(.medium).monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.55))
+                    if let badge {
+                        PlayerQualityBadgeView(badge: badge)
+                            .padding(.horizontal, 44)
+                    }
                 }
-                .font(.caption.weight(.medium).monospacedDigit())
-                .foregroundStyle(.white.opacity(0.55))
-                if let badge {
-                    PlayerQualityBadgeView(badge: badge)
-                        .padding(.horizontal, 44)
-                }
+                .offset(y: -9)
             }
-            .offset(y: -9)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(badge.map { "\(L10n.nowPlaying), \($0.playerLabel)" } ?? L10n.nowPlaying)
-        .accessibilityValue("\(labels.elapsed), \(labels.remaining)")
-        .accessibilityAdjustableAction { direction in
-            let step: TimeInterval = 10
-            let target = direction == .increment ? player.position + step : max(player.position - step, 0)
-            player.seek(to: min(target, duration))
-        }
-        .accessibilityIdentifier("nowPlaying.scrubber")
-        .onChange(of: player.position) { _, position in
-            scrub.positionDidChange(position, duration: duration)
-        }
-        .onChange(of: player.currentSong?.id) {
-            scrub.trackDidChange()
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(badge.map { "\(L10n.nowPlaying), \($0.playerLabel)" } ?? L10n.nowPlaying)
+            .accessibilityValue("\(labels.elapsed), \(labels.remaining)")
+            .accessibilityAdjustableAction { direction in
+                let step: TimeInterval = 10
+                let target = direction == .increment ? player.position + step : max(player.position - step, 0)
+                player.seek(to: min(target, duration))
+            }
+            .accessibilityIdentifier("nowPlaying.scrubber")
+            .compatOnChange(of: player.position) { _, position in
+                scrub.positionDidChange(position, duration: duration)
+            }
+            .compatOnChange(of: player.currentSong?.id) {
+                scrub.trackDidChange()
+            }
         }
     }
 }
@@ -180,21 +186,23 @@ struct PlayerQualityBadgeView: View {
     let badge: PlaybackQualityBadge
 
     var body: some View {
-        HStack(spacing: 4) {
-            Image(systemName: badge.playerSymbol)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.white.opacity(badge.shimmers ? 0.7 : 0.45))
-            if badge.shimmers {
-                PlayerShimmerText(text: badge.playerLabel, font: .caption.weight(.semibold))
-            } else {
-                Text(badge.playerLabel)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.45))
+        WithPerceptionTracking {
+            HStack(spacing: 4) {
+                Image(systemName: badge.playerSymbol)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.white.opacity(badge.shimmers ? 0.7 : 0.45))
+                if badge.shimmers {
+                    PlayerShimmerText(text: badge.playerLabel, font: .caption.weight(.semibold))
+                } else {
+                    Text(badge.playerLabel)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.45))
+                }
             }
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .accessibilityElement(children: .combine)
         }
-        .lineLimit(1)
-        .minimumScaleFactor(0.8)
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -207,32 +215,34 @@ struct PlayerShimmerText: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Text(text)
-            .font(font)
-            .foregroundStyle(.white.opacity(baseAlpha))
-            .overlay {
-                if !reduceMotion {
-                    TimelineView(.animation) { context in
-                        GeometryReader { proxy in
-                            let width = proxy.size.width
-                            let band = width * 0.6
-                            let progress = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3) / 3
-                            let center = -band + progress * (width + 2 * band)
-                            LinearGradient(
-                                stops: [
-                                    .init(color: .white.opacity(baseAlpha), location: 0),
-                                    .init(color: .white, location: 0.5),
-                                    .init(color: .white.opacity(baseAlpha), location: 1),
-                                ],
-                                startPoint: .leading, endPoint: .trailing
-                            )
-                            .frame(width: band * 2)
-                            .offset(x: center - band)
+        WithPerceptionTracking {
+            Text(text)
+                .font(font)
+                .foregroundStyle(.white.opacity(baseAlpha))
+                .overlay {
+                    if !reduceMotion {
+                        TimelineView(.animation) { context in
+                            GeometryReader { proxy in
+                                let width = proxy.size.width
+                                let band = width * 0.6
+                                let progress = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3) / 3
+                                let center = -band + progress * (width + 2 * band)
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: .white.opacity(baseAlpha), location: 0),
+                                        .init(color: .white, location: 0.5),
+                                        .init(color: .white.opacity(baseAlpha), location: 1),
+                                    ],
+                                    startPoint: .leading, endPoint: .trailing
+                                )
+                                .frame(width: band * 2)
+                                .offset(x: center - band)
+                            }
+                            .mask(Text(text).font(font))
                         }
-                        .mask(Text(text).font(font))
                     }
                 }
-            }
+        }
     }
 }
 
@@ -251,57 +261,59 @@ struct PlayerTransportRow: View {
     var onNext: () -> Void
 
     var body: some View {
-        let skip: CGFloat = compact ? 30 : 36
-        let play: CGFloat = compact ? 40 : 50
-        let touch: CGFloat = compact ? 64 : 84
-        HStack {
-            Spacer(minLength: 0)
-            Button {
-                Haptics.shared.play(.skipPrevious)
-                onPrevious()
-            } label: {
-                Image(systemName: AppSymbol.previous).font(.system(size: skip)).frame(width: touch * 0.75, height: touch)
-            }
-            .disabled(!previousEnabled)
-            .opacity(previousEnabled ? 1 : 0.3)
-            .accessibilityLabel(L10n.widgetPrevious)
-            .accessibilityIdentifier("nowPlaying.previous")
-            Spacer(minLength: 0)
-            ZStack {
-                if isLoading {
-                    ProgressView().controlSize(.large).tint(.white)
-                } else {
-                    Button {
-                        Haptics.shared.play(isPlaying ? .pause : .resume)
-                        onPlayPause()
-                    } label: {
-                        Image(systemName: isPlaying ? AppSymbol.pause : AppSymbol.play)
-                            .font(.system(size: play))
-                            .contentTransition(.symbolEffect(.replace))
-                            .frame(width: touch, height: touch)
-                    }
-                    .accessibilityLabel(isPlaying ? L10n.pause : L10n.play)
-                    .accessibilityIdentifier("nowPlaying.playPause")
+        WithPerceptionTracking {
+            let skip: CGFloat = compact ? 30 : 36
+            let play: CGFloat = compact ? 40 : 50
+            let touch: CGFloat = compact ? 64 : 84
+            HStack {
+                Spacer(minLength: 0)
+                Button {
+                    Haptics.shared.play(.skipPrevious)
+                    onPrevious()
+                } label: {
+                    Image(systemName: AppSymbol.previous).font(.system(size: skip)).frame(width: touch * 0.75, height: touch)
                 }
+                .disabled(!previousEnabled)
+                .opacity(previousEnabled ? 1 : 0.3)
+                .accessibilityLabel(L10n.widgetPrevious)
+                .accessibilityIdentifier("nowPlaying.previous")
+                Spacer(minLength: 0)
+                ZStack {
+                    if isLoading {
+                        ProgressView().controlSize(.large).tint(.white)
+                    } else {
+                        Button {
+                            Haptics.shared.play(isPlaying ? .pause : .resume)
+                            onPlayPause()
+                        } label: {
+                            Image(systemName: isPlaying ? AppSymbol.pause : AppSymbol.play)
+                                .font(.system(size: play))
+                                .compatSymbolReplaceTransition()
+                                .frame(width: touch, height: touch)
+                        }
+                        .accessibilityLabel(isPlaying ? L10n.pause : L10n.play)
+                        .accessibilityIdentifier("nowPlaying.playPause")
+                    }
+                }
+                .frame(width: touch, height: touch)
+                Spacer(minLength: 0)
+                Button {
+                    Haptics.shared.play(.skipNext)
+                    onNext()
+                } label: {
+                    Image(systemName: AppSymbol.next).font(.system(size: skip)).frame(width: touch * 0.75, height: touch)
+                }
+                .disabled(!nextEnabled)
+                .opacity(nextEnabled ? 1 : 0.3)
+                .accessibilityLabel(L10n.widgetNext)
+                .accessibilityIdentifier("nowPlaying.next")
+                Spacer(minLength: 0)
             }
-            .frame(width: touch, height: touch)
-            Spacer(minLength: 0)
-            Button {
-                Haptics.shared.play(.skipNext)
-                onNext()
-            } label: {
-                Image(systemName: AppSymbol.next).font(.system(size: skip)).frame(width: touch * 0.75, height: touch)
-            }
-            .disabled(!nextEnabled)
-            .opacity(nextEnabled ? 1 : 0.3)
-            .accessibilityLabel(L10n.widgetNext)
-            .accessibilityIdentifier("nowPlaying.next")
-            Spacer(minLength: 0)
+            .buttonStyle(PlayerGlyphButtonStyle())
+            .foregroundStyle(.white)
+            .animation(.easeOut(duration: 0.2), value: previousEnabled)
+            .animation(.easeOut(duration: 0.2), value: nextEnabled)
         }
-        .buttonStyle(PlayerGlyphButtonStyle())
-        .foregroundStyle(.white)
-        .animation(.easeOut(duration: 0.2), value: previousEnabled)
-        .animation(.easeOut(duration: 0.2), value: nextEnabled)
     }
 }
 
@@ -329,15 +341,17 @@ struct PlayerVolumeRow: View {
     var onDraggingChange: (Bool) -> Void = { _ in }
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "speaker.fill")
-            PlayerSystemVolumeSlider(onDraggingChange: onDraggingChange)
-                .frame(height: 32)
-            Image(systemName: "speaker.wave.3.fill")
+        WithPerceptionTracking {
+            HStack(spacing: 10) {
+                Image(systemName: "speaker.fill")
+                PlayerSystemVolumeSlider(onDraggingChange: onDraggingChange)
+                    .frame(height: 32)
+                Image(systemName: "speaker.wave.3.fill")
+            }
+            .font(.footnote)
+            .foregroundStyle(.white.opacity(0.5))
+            .accessibilityElement(children: .contain)
         }
-        .font(.footnote)
-        .foregroundStyle(.white.opacity(0.5))
-        .accessibilityElement(children: .contain)
     }
 }
 
@@ -426,15 +440,17 @@ struct PlayerCircleGlyph: View {
     var active = false
 
     var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 16, weight: .semibold))
-            .contentTransition(.symbolEffect(.replace))
-            .foregroundStyle(.white)
-            .frame(width: 34, height: 34)
-            .background(Circle().fill(Color.white.opacity(active ? 0.34 : 0.18)))
-            .frame(width: 44, height: 44)
-            .contentShape(Circle())
-            .animation(.easeOut(duration: 0.18), value: active)
+        WithPerceptionTracking {
+            Image(systemName: symbol)
+                .font(.system(size: 16, weight: .semibold))
+                .compatSymbolReplaceTransition()
+                .foregroundStyle(.white)
+                .frame(width: 34, height: 34)
+                .background(Circle().fill(Color.white.opacity(active ? 0.34 : 0.18)))
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+                .animation(.easeOut(duration: 0.18), value: active)
+        }
     }
 }
 
@@ -484,28 +500,30 @@ struct PlayerActionRow: View {
     @State private var autoplayTaps = PlayerTapThrottle(window: PlayerTapThrottle.autoplay)
 
     var body: some View {
-        HStack {
-            BottomGlyph(symbol: AppSymbol.lyricsQuote, highlighted: panes.lyricsOpen,
-                        label: panes.lyricsOpen ? L10n.closeLyrics : L10n.openLyrics) {
-                Haptics.shared.play(.tap)
-                onToggleLyrics()
-            }
-            .accessibilityIdentifier("nowPlaying.lyrics")
-            Spacer(minLength: 8)
-            ZStack {
-                if panes.queueOpen {
-                    queueModes.transition(.opacity.combined(with: .scale(scale: 0.96)))
-                } else {
-                    outputPill.transition(.opacity.combined(with: .scale(scale: 0.96)))
+        WithPerceptionTracking {
+            HStack {
+                BottomGlyph(symbol: AppSymbol.lyricsQuote, highlighted: panes.lyricsOpen,
+                            label: panes.lyricsOpen ? L10n.closeLyrics : L10n.openLyrics) {
+                    Haptics.shared.play(.tap)
+                    onToggleLyrics()
                 }
+                .accessibilityIdentifier("nowPlaying.lyrics")
+                Spacer(minLength: 8)
+                ZStack {
+                    if panes.queueOpen {
+                        queueModes.transition(.opacity.combined(with: .scale(scale: 0.96)))
+                    } else {
+                        outputPill.transition(.opacity.combined(with: .scale(scale: 0.96)))
+                    }
+                }
+                .animation(.spring(response: 0.3, dampingFraction: 0.82), value: panes.queueOpen)
+                Spacer(minLength: 8)
+                BottomGlyph(symbol: AppSymbol.queue, highlighted: panes.queueOpen, label: L10n.upNext) {
+                    Haptics.shared.play(panes.queueOpen ? .tap : .expand)
+                    onToggleQueue()
+                }
+                .accessibilityIdentifier("nowPlaying.queue")
             }
-            .animation(.spring(response: 0.3, dampingFraction: 0.82), value: panes.queueOpen)
-            Spacer(minLength: 8)
-            BottomGlyph(symbol: AppSymbol.queue, highlighted: panes.queueOpen, label: L10n.upNext) {
-                Haptics.shared.play(panes.queueOpen ? .tap : .expand)
-                onToggleQueue()
-            }
-            .accessibilityIdentifier("nowPlaying.queue")
         }
     }
 
@@ -576,18 +594,20 @@ private struct BottomGlyph: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 21, weight: .medium))
-                .foregroundStyle(.white.opacity(highlighted ? 1 : 0.75))
-                .frame(width: 44, height: 44)
-                .background(Circle().fill(Color.white.opacity(highlighted ? 0.2 : 0)))
-                .contentShape(Circle())
+        WithPerceptionTracking {
+            Button(action: action) {
+                Image(systemName: symbol)
+                    .font(.system(size: 21, weight: .medium))
+                    .foregroundStyle(.white.opacity(highlighted ? 1 : 0.75))
+                    .frame(width: 44, height: 44)
+                    .background(Circle().fill(Color.white.opacity(highlighted ? 0.2 : 0)))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(label)
+            .accessibilityAddTraits(highlighted ? .isSelected : [])
+            .animation(.easeOut(duration: 0.2), value: highlighted)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-        .accessibilityAddTraits(highlighted ? .isSelected : [])
-        .animation(.easeOut(duration: 0.2), value: highlighted)
     }
 }
 
@@ -597,16 +617,20 @@ private struct Pill<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        HStack(spacing: 0) { content }
-            .frame(height: 44)
-            .background(Capsule().fill(Color.white.opacity(0.12)))
-            .clipShape(Capsule())
+        WithPerceptionTracking {
+            HStack(spacing: 0) { content }
+                .frame(height: 44)
+                .background(Capsule().fill(Color.white.opacity(0.12)))
+                .clipShape(Capsule())
+        }
     }
 }
 
 private struct PillDivider: View {
     var body: some View {
-        Rectangle().fill(Color.white.opacity(0.2)).frame(width: 1, height: 44)
+        WithPerceptionTracking {
+            Rectangle().fill(Color.white.opacity(0.2)).frame(width: 1, height: 44)
+        }
     }
 }
 
@@ -619,24 +643,26 @@ private struct PillSegment: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: symbol)
-                    .font(.system(size: 19, weight: .medium))
-                    .contentTransition(.symbolEffect(.replace))
-                if let trailing {
-                    Text(trailing).font(.footnote.weight(.bold))
+        WithPerceptionTracking {
+            Button(action: action) {
+                HStack(spacing: 4) {
+                    Image(systemName: symbol)
+                        .font(.system(size: 19, weight: .medium))
+                        .compatSymbolReplaceTransition()
+                    if let trailing {
+                        Text(trailing).font(.footnote.weight(.bold))
+                    }
                 }
+                .foregroundStyle(.white.opacity(highlighted ? 1 : 0.75))
+                .frame(width: width, height: 44)
+                .background(Color.white.opacity(highlighted ? 0.14 : 0))
+                .contentShape(Rectangle())
             }
-            .foregroundStyle(.white.opacity(highlighted ? 1 : 0.75))
-            .frame(width: width, height: 44)
-            .background(Color.white.opacity(highlighted ? 0.14 : 0))
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .accessibilityLabel(label)
+            .accessibilityAddTraits(highlighted ? .isSelected : [])
+            .animation(.easeOut(duration: 0.2), value: highlighted)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-        .accessibilityAddTraits(highlighted ? .isSelected : [])
-        .animation(.easeOut(duration: 0.2), value: highlighted)
     }
 }
 
@@ -673,23 +699,25 @@ struct PlayerOutputCaption: View {
     var action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Group {
-                if !party.inParty && shines {
-                    PlayerShimmerText(text: outputName, font: .caption2.weight(.semibold))
-                } else {
-                    Text(party.inParty ? party.jamName : outputName)
-                        .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.55))
+        WithPerceptionTracking {
+            Button(action: action) {
+                Group {
+                    if !party.inParty && shines {
+                        PlayerShimmerText(text: outputName, font: .caption2.weight(.semibold))
+                    } else {
+                        Text(party.inParty ? party.jamName : outputName)
+                            .font(.caption2)
+                            .foregroundStyle(.white.opacity(0.55))
+                    }
                 }
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: 260)
+                .frame(minHeight: 20)
             }
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .frame(maxWidth: 260)
-            .frame(minHeight: 20)
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("nowPlaying.outputCaption")
         }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("nowPlaying.outputCaption")
     }
 }
 
@@ -721,60 +749,62 @@ struct PlayerMarqueeText: View {
     private var scrolls: Bool { enabled && !reduceMotion && overflowing }
 
     var body: some View {
-        Text(text)
-            .font(font)
-            .lineLimit(1)
-            .hidden()
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .leading) {
-                HStack(spacing: Self.gap) {
-                    line
-                    if scrolls { line }
-                }
-                .fixedSize()
-                .offset(x: scrolls ? offset : 0)
+        WithPerceptionTracking {
+            Text(text)
+                .font(font)
+                .lineLimit(1)
+                .hidden()
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .leading) {
+                    HStack(spacing: Self.gap) {
+                        line
+                        if scrolls { line }
+                    }
+                    .fixedSize()
+                    .offset(x: scrolls ? offset : 0)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .clipped()
+                    .opacity(scrolls ? 1 : 0)
+                }
+                .overlay(alignment: .leading) {
+                    if !scrolls {
+                        Text(text).font(font).foregroundStyle(color).lineLimit(1).truncationMode(.tail)
+                    }
+                }
+                .background {
+                    GeometryReader { proxy in
+                        Color.clear.onAppear { boxWidth = proxy.size.width }
+                            .compatOnChange(of: proxy.size.width) { _, width in boxWidth = width }
+                    }
+                }
+                .background {
+                    Text(text).font(font).lineLimit(1).fixedSize().hidden()
+                        .background(GeometryReader { proxy in
+                            Color.clear.onAppear { textWidth = proxy.size.width }
+                                .compatOnChange(of: proxy.size.width) { _, width in textWidth = width }
+                        })
+                }
                 .clipped()
-                .opacity(scrolls ? 1 : 0)
-            }
-            .overlay(alignment: .leading) {
-                if !scrolls {
-                    Text(text).font(font).foregroundStyle(color).lineLimit(1).truncationMode(.tail)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(text)
+                .compatOnChange(of: overflowing, initial: true) { _, value in onOverflowChange(value) }
+                .task(id: "\(text)|\(scrolls)|\(textWidth)|\(startDelay)") {
+                    offset = 0
+                    guard scrolls else { return }
+                    let travel = textWidth + Self.gap
+                    let duration = max(Double(travel / Self.pointsPerSecond), 0.4)
+                    try? await Task.sleep(span: .seconds(startDelay))
+                    while !Task.isCancelled {
+                        withAnimation(.linear(duration: duration)) { offset = -travel }
+                        try? await Task.sleep(span: .seconds(duration))
+                        guard !Task.isCancelled else { return }
+                        var instant = Transaction()
+                        instant.disablesAnimations = true
+                        withTransaction(instant) { offset = 0 }
+                        try? await Task.sleep(span: .seconds(Self.rest))
+                    }
                 }
-            }
-            .background {
-                GeometryReader { proxy in
-                    Color.clear.onAppear { boxWidth = proxy.size.width }
-                        .onChange(of: proxy.size.width) { _, width in boxWidth = width }
-                }
-            }
-            .background {
-                Text(text).font(font).lineLimit(1).fixedSize().hidden()
-                    .background(GeometryReader { proxy in
-                        Color.clear.onAppear { textWidth = proxy.size.width }
-                            .onChange(of: proxy.size.width) { _, width in textWidth = width }
-                    })
-            }
-            .clipped()
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(text)
-            .onChange(of: overflowing, initial: true) { _, value in onOverflowChange(value) }
-            .task(id: "\(text)|\(scrolls)|\(textWidth)|\(startDelay)") {
-                offset = 0
-                guard scrolls else { return }
-                let travel = textWidth + Self.gap
-                let duration = max(Double(travel / Self.pointsPerSecond), 0.4)
-                try? await Task.sleep(for: .seconds(startDelay))
-                while !Task.isCancelled {
-                    withAnimation(.linear(duration: duration)) { offset = -travel }
-                    try? await Task.sleep(for: .seconds(duration))
-                    guard !Task.isCancelled else { return }
-                    var instant = Transaction()
-                    instant.disablesAnimations = true
-                    withTransaction(instant) { offset = 0 }
-                    try? await Task.sleep(for: .seconds(Self.rest))
-                }
-            }
+        }
     }
 
     private var line: some View {

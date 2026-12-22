@@ -87,7 +87,7 @@ final class DownloadNamingTests: XCTestCase {
 
     func testPathsAreRecordedRelativeToTheStoreRoot() throws {
         let store = DownloadStore(root: try makeTemporaryDirectory())
-        let file = store.tracksDirectory.appending(path: "A - B.m4a")
+        let file = store.tracksDirectory.appendingPath("A - B.m4a")
         XCTAssertEqual(store.relativePath(of: file), "Tracks/A - B.m4a")
         XCTAssertEqual(store.url(forRelativePath: "Tracks/A - B.m4a").standardizedFileURL, file.standardizedFileURL)
         XCTAssertNil(store.relativePath(of: URL(fileURLWithPath: "/tmp/elsewhere.m4a")))

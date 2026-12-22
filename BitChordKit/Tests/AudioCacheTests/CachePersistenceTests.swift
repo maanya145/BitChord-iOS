@@ -349,9 +349,9 @@ final class CachePersistenceTests: XCTestCase {
             await seeded.flush()
         }
 
-        let started = ContinuousClock.now
+        let started = MonotonicClock.now
         let reopened = try makeCache(directory: directory)
-        let elapsed = ContinuousClock.now - started
+        let elapsed = MonotonicClock.now - started
 
         XCTAssertLessThan(elapsed, .milliseconds(250), "construction walked \(entriesCount) entry indexes on the calling thread")
         let usage = await reopened.usage()
@@ -366,8 +366,8 @@ final class CachePersistenceTests: XCTestCase {
     /// (not copies), every entry still on disk, played back with the network gone.
     func testMovingTheCacheKeepsEveryEntryWithoutFetchingIt() async throws {
         let root = try makeTemporaryDirectory()
-        let legacy = root.appending(path: "Caches/AudioCache", directoryHint: .isDirectory)
-        let moved = root.appending(path: "Application Support/BitChord/AudioCache", directoryHint: .isDirectory)
+        let legacy = root.appendingPath("Caches/AudioCache", directoryHint: .isDirectory)
+        let moved = root.appendingPath("Application Support/BitChord/AudioCache", directoryHint: .isDirectory)
         let whole = AudioCacheKey.youtube(videoId: "movedWhole")
         let partial = AudioCacheKey.substitute(videoId: "movedPart", atmosAllowed: true)
         let body = patternData(count: 600_000)
@@ -381,13 +381,13 @@ final class CachePersistenceTests: XCTestCase {
         }
         XCTAssertFalse(partialBefore.isEmpty)
         let files = try FileManager.default.contentsOfDirectory(atPath: legacy.path(percentEncoded: false)).sorted()
-        let inodes = try files.map { try fileNumber(legacy.appending(path: $0)) }
+        let inodes = try files.map { try fileNumber(legacy.appendingPath($0)) }
 
         AudioStreamCache.moveCache(from: legacy, to: moved)
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.path(percentEncoded: false)), "nothing is left in Caches")
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: moved.path(percentEncoded: false)).sorted(), files)
-        XCTAssertEqual(try files.map { try fileNumber(moved.appending(path: $0)) }, inodes, "moved, not copied")
+        XCTAssertEqual(try files.map { try fileNumber(moved.appendingPath($0)) }, inodes, "moved, not copied")
         let reopened = try makeCache(directory: moved)
         let replay = try await readThroughCache(reopened, key: whole, source: nil, range: 0..<Int64(body.count))
         XCTAssertEqual(replay, body, "the whole entry plays off disk")
@@ -403,8 +403,8 @@ final class CachePersistenceTests: XCTestCase {
     /// launch: no entry is lost or has to be fetched again.
     func testAMoveCutShortIsFinishedOnTheNextLaunch() async throws {
         let root = try makeTemporaryDirectory()
-        let legacy = root.appending(path: "old", directoryHint: .isDirectory)
-        let moved = root.appending(path: "new", directoryHint: .isDirectory)
+        let legacy = root.appendingPath("old", directoryHint: .isDirectory)
+        let moved = root.appendingPath("new", directoryHint: .isDirectory)
         let keys = [AudioCacheKey.youtube(videoId: "cutShortA"), AudioCacheKey.youtube(videoId: "cutShortB")]
         do {
             let cache = try makeCache(directory: legacy)
@@ -413,7 +413,7 @@ final class CachePersistenceTests: XCTestCase {
         }
         try FileManager.default.createDirectory(at: moved, withIntermediateDirectories: true)
         let audio = try XCTUnwrap(try FileManager.default.contentsOfDirectory(atPath: legacy.path(percentEncoded: false)).first { $0.hasSuffix(".audio") })
-        try FileManager.default.moveItem(at: legacy.appending(path: audio), to: moved.appending(path: audio))
+        try FileManager.default.moveItem(at: legacy.appendingPath(audio), to: moved.appendingPath(audio))
 
         AudioStreamCache.moveCache(from: legacy, to: moved)
 
@@ -427,7 +427,7 @@ final class CachePersistenceTests: XCTestCase {
 
     /// The cache is kept out of the listener's iCloud backup: everything in it can be fetched again.
     func testTheCacheIsExcludedFromBackup() throws {
-        let directory = try makeTemporaryDirectory().appending(path: "AudioCache", directoryHint: .isDirectory)
+        let directory = try makeTemporaryDirectory().appendingPath("AudioCache", directoryHint: .isDirectory)
         _ = try makeCache(directory: directory)
         let values = try directory.resourceValues(forKeys: [.isExcludedFromBackupKey])
         XCTAssertEqual(values.isExcludedFromBackup, true)

@@ -13,36 +13,38 @@ struct SectionHeader: View {
     var action: (() -> Void)?
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            VStack(alignment: .leading, spacing: 2) {
-                if let subtitle, !subtitle.isEmpty {
-                    Text(subtitle)
-                        .font(AppTheme.Typeface.label)
-                        .foregroundStyle(.secondary)
-                        .textCase(.uppercase)
-                }
-                Text(title)
-                    .font(AppTheme.Typeface.headline)
-                    .lineLimit(2)
-                    .accessibilityAddTraits(.isHeader)
-            }
-            Spacer(minLength: 8)
-            if let action {
-                Button {
-                    Haptics.shared.play(.tap)
-                    action()
-                } label: {
-                    HStack(spacing: 2) {
-                        Text(actionTitle ?? L10n.showAll)
-                        Image(systemName: AppSymbol.chevronRight).font(.caption.weight(.bold))
+        WithPerceptionTracking {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    if let subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(AppTheme.Typeface.label)
+                            .foregroundStyle(.secondary)
+                            .textCase(.uppercase)
                     }
-                    .font(AppTheme.Typeface.bodySmall.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    Text(title)
+                        .font(AppTheme.Typeface.headline)
+                        .lineLimit(2)
+                        .accessibilityAddTraits(.isHeader)
                 }
-                .buttonStyle(.plain)
+                Spacer(minLength: 8)
+                if let action {
+                    Button {
+                        Haptics.shared.play(.tap)
+                        action()
+                    } label: {
+                        HStack(spacing: 2) {
+                            Text(actionTitle ?? L10n.showAll)
+                            Image(systemName: AppSymbol.chevronRight).font(.caption.weight(.bold))
+                        }
+                        .font(AppTheme.Typeface.bodySmall.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
+            .padding(.horizontal, AppTheme.gutter)
         }
-        .padding(.horizontal, AppTheme.gutter)
     }
 }
 
@@ -81,23 +83,25 @@ struct ShelfCard: View {
     var width: CGFloat = 150
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ArtworkImage(artwork, pixels: ArtworkSize.card, cornerRadius: isCircular ? width / 2 : 10)
-                .frame(width: width, height: width)
-            Text(title)
-                .font(AppTheme.Typeface.bodySmall.weight(.semibold))
-                .lineLimit(2)
-                .frame(maxWidth: .infinity, alignment: isCircular ? .center : .leading)
-            if let subtitle, !subtitle.isEmpty {
-                Text(subtitle)
-                    .font(AppTheme.Typeface.label.weight(.regular))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+        WithPerceptionTracking {
+            VStack(alignment: .leading, spacing: 6) {
+                ArtworkImage(artwork, pixels: ArtworkSize.card, cornerRadius: isCircular ? width / 2 : 10)
+                    .frame(width: width, height: width)
+                Text(title)
+                    .font(AppTheme.Typeface.bodySmall.weight(.semibold))
+                    .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: isCircular ? .center : .leading)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(AppTheme.Typeface.label.weight(.regular))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: isCircular ? .center : .leading)
+                }
             }
+            .frame(width: width)
+            .multilineTextAlignment(isCircular ? .center : .leading)
         }
-        .frame(width: width)
-        .multilineTextAlignment(isCircular ? .center : .leading)
     }
 }
 
@@ -108,21 +112,23 @@ struct ShelfCarousel: View {
     var source: PlaybackSourceType = .home
     var onShowAll: (() -> Void)?
 
-    @Environment(PlayerController.self) private var player
-    @Environment(AppRouter.self) private var router
+    @EnvironmentModel(PlayerController.self) private var player
+    @EnvironmentModel(AppRouter.self) private var router
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SectionHeader(title: shelf.title, subtitle: shelf.subtitle, action: onShowAll)
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 12) {
-                    ForEach(Array(shelf.items.enumerated()), id: \.offset) { _, item in
-                        card(item)
+        WithPerceptionTracking {
+            VStack(alignment: .leading, spacing: 10) {
+                SectionHeader(title: shelf.title, subtitle: shelf.subtitle, action: onShowAll)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 12) {
+                        ForEach(Array(shelf.items.enumerated()), id: \.offset) { _, item in
+                            card(item)
+                        }
                     }
+                    .padding(.horizontal, AppTheme.gutter)
                 }
-                .padding(.horizontal, AppTheme.gutter)
+                .compatScrollClipDisabled()
             }
-            .scrollClipDisabled()
         }
     }
 

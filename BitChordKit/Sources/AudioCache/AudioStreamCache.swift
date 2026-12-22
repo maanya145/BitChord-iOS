@@ -1,6 +1,6 @@
 @preconcurrency import AVFoundation
 import Foundation
-import Observation
+import Perception
 import BitChordCore
 
 // Ports playback/AudioCache.kt (the object the rest of the app talks to).
@@ -73,16 +73,16 @@ public final class AudioStreamCache: Sendable {
         /// player fills its own buffer and the listener is waiting on sound; read-ahead competing
         /// for bandwidth there would trade the gap between songs for a gap at the start of one. It
         /// also collapses a burst of skips into a single fetch of wherever the listener lands.
-        public var prefetchDelay: Duration
+        public var prefetchDelay: TimeSpan
         /// How long to leave an entry alone before trying the whole-track fetch again.
-        public var retryDelay: Duration
+        public var retryDelay: TimeSpan
         /// Spacing between queued warm-ups, so warming the queue never competes with the track
         /// actually playing.
-        public var queueWarmUpStagger: Duration
+        public var queueWarmUpStagger: TimeSpan
         /// Waits before failing a player's read whose fetch found no network, one per retry (see
         /// ``AudioCacheResourceLoader``). ExoPlayer's default policy retried a failed load three
         /// times with growing gaps; so does this.
-        public var networkRetryDelays: [Duration]
+        public var networkRetryDelays: [TimeSpan]
         /// Bytes available for opportunistic use on the cache's volume; nil when unknown.
         public var availableCapacity: @Sendable (URL) -> Int64?
         public var clock: @Sendable () -> Date
@@ -93,10 +93,10 @@ public final class AudioStreamCache: Sendable {
             minimumFreeBytes: Int64 = 1_024 * 1_024 * 1_024,
             headBytes: Int64 = 4 * 1_024 * 1_024,
             headBudgetBytes: Int64 = 96 * 1_024 * 1_024,
-            prefetchDelay: Duration = .seconds(2),
-            retryDelay: Duration = .seconds(5),
-            queueWarmUpStagger: Duration = .milliseconds(500),
-            networkRetryDelays: [Duration] = [.milliseconds(500), .seconds(1), .seconds(2)],
+            prefetchDelay: TimeSpan = .seconds(2),
+            retryDelay: TimeSpan = .seconds(5),
+            queueWarmUpStagger: TimeSpan = .milliseconds(500),
+            networkRetryDelays: [TimeSpan] = [.milliseconds(500), .seconds(1), .seconds(2)],
             availableCapacity: @escaping @Sendable (URL) -> Int64? = { AudioStreamCache.availableCapacity(at: $0) },
             clock: @escaping @Sendable () -> Date = { Date() }
         ) {
@@ -115,14 +115,14 @@ public final class AudioStreamCache: Sendable {
 
         /// `Library/Application Support/BitChord/AudioCache` with the default limits.
         public static func standard(limitBytes: Int64 = AppSettings.defaultAudioCacheLimitBytes) -> Configuration {
-            Configuration(directory: URL.applicationSupportDirectory.appending(path: "BitChord", directoryHint: .isDirectory)
-                .appending(path: "AudioCache", directoryHint: .isDirectory), limitBytes: limitBytes)
+            Configuration(directory: URL.compatApplicationSupportDirectory.appendingPath("BitChord", directoryHint: .isDirectory)
+                .appendingPath("AudioCache", directoryHint: .isDirectory), limitBytes: limitBytes)
         }
     }
 
     /// `Library/Caches/AudioCache`, where earlier builds kept the cache.
     public static var legacyDirectory: URL {
-        URL.cachesDirectory.appending(path: "AudioCache", directoryHint: .isDirectory)
+        URL.compatCachesDirectory.appendingPath("AudioCache", directoryHint: .isDirectory)
     }
 
     /// Moves a cache from `legacy` to `directory`, once, before anything opens it. Moved, not
@@ -134,18 +134,18 @@ public final class AudioStreamCache: Sendable {
     /// Nothing is fetched again for an entry that moved.
     public static func moveCache(from legacy: URL = legacyDirectory, to directory: URL = Configuration.standard().directory) {
         let manager = FileManager.default
-        guard manager.fileExists(atPath: legacy.path(percentEncoded: false)) else { return }
+        guard manager.fileExists(atPath: legacy.compatPath(percentEncoded: false)) else { return }
         do {
-            if !manager.fileExists(atPath: directory.path(percentEncoded: false)) {
+            if !manager.fileExists(atPath: directory.compatPath(percentEncoded: false)) {
                 try manager.createDirectory(at: directory.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try manager.moveItem(at: legacy, to: directory)
                 TrackLog.d(AudioCacheStore.category, "moved the audio cache out of Caches")
                 return
             }
             var moved = 0
-            for name in try manager.contentsOfDirectory(atPath: legacy.path(percentEncoded: false)) {
-                let from = legacy.appending(path: name), to = directory.appending(path: name)
-                if manager.fileExists(atPath: to.path(percentEncoded: false)) {
+            for name in try manager.contentsOfDirectory(atPath: legacy.compatPath(percentEncoded: false)) {
+                let from = legacy.appendingPath(name), to = directory.appendingPath(name)
+                if manager.fileExists(atPath: to.compatPath(percentEncoded: false)) {
                     // The same entry twice: the copy already in place wins.
                     try manager.removeItem(at: from)
                 } else {
@@ -254,7 +254,7 @@ public final class AudioStreamCache: Sendable {
     /// disk, whatever the player is doing. Returns at once for an asset this cache didn't make or
     /// doesn't store. Throws when the link fails, or brings nothing for `stallLimit`.
     public static func fetchAhead(of asset: AVAsset, at seconds: TimeInterval, of length: TimeInterval,
-                                  ahead: TimeInterval, stallLimit: Duration) async throws {
+                                  ahead: TimeInterval, stallLimit: TimeSpan) async throws {
         try await resourceLoader(of: asset)?.fetchAhead(at: seconds, of: length, ahead: ahead, stallLimit: stallLimit)
     }
 
@@ -303,7 +303,7 @@ public final class AudioStreamCache: Sendable {
     /// The key an asset URL from ``url(for:)`` names.
     public static func key(from url: URL) -> AudioCacheKey? {
         guard url.scheme == urlScheme else { return nil }
-        let path = url.path(percentEncoded: false)
+        let path = url.compatPath(percentEncoded: false)
         guard path.count > 1 else { return nil }
         return AudioCacheKey(rawValue: String(path.dropFirst()))
     }
@@ -429,9 +429,9 @@ public final class AudioStreamCache: Sendable {
     /// cancelled.
     @MainActor
     public func followLimit(of settings: AppSettings) -> Task<Void, Never> {
-        let (changes, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let (changes, continuation) = AsyncStream<Void>.compatMakeStream(bufferingPolicy: .bufferingNewest(1))
         @MainActor func current() -> Int64 {
-            withObservationTracking { settings.audioCacheLimitBytes } onChange: { continuation.yield() }
+            withPerceptionTracking { settings.audioCacheLimitBytes } onChange: { continuation.yield() }
         }
         let first = current()
         return Task { @MainActor [weak self] in
@@ -555,7 +555,7 @@ public final class AudioStreamCache: Sendable {
         for key: AudioCacheKey,
         source: any AudioRangeDataSource,
         fallback: (key: AudioCacheKey, source: any AudioRangeDataSource)? = nil,
-        timeout: Duration = .seconds(20)
+        timeout: TimeSpan = .seconds(20)
     ) async -> Bool {
         await heads.waitForHead(key, source: source, fallback: fallback, timeout: timeout)
     }

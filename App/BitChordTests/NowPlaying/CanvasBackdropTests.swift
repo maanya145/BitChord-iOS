@@ -155,10 +155,10 @@ final class CanvasBackdropTests: XCTestCase {
         var frames = 0
         view.onRendered = { rendered.append($0) }
         view.onFrame = { _ in frames += 1 }
-        let missing = FileManager.default.temporaryDirectory.appending(path: "no-such-clip-\(UUID()).mp4")
+        let missing = FileManager.default.temporaryDirectory.appendingPath("no-such-clip-\(UUID()).mp4")
         view.mount(missing, fallback: nil)
         view.setPlaying(true)
-        try await Task.sleep(for: .seconds(1.5))
+        try await Task.sleep(span: .seconds(1.5))
         XCTAssertFalse(rendered.contains(true), "no frame, no reveal: the still art stays up")
         XCTAssertEqual(frames, 0, "nothing is read off a clip that never displayed")
         view.tearDown()

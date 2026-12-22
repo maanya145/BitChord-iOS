@@ -17,10 +17,12 @@ struct RootView: View {
     }
 
     var body: some View {
-        if let model {
-            AppShell(model: model)
-        } else {
-            Color(.systemBackground)
+        WithPerceptionTracking {
+            if let model {
+                AppShell(model: model)
+            } else {
+                Color(.systemBackground)
+            }
         }
     }
 }
@@ -32,27 +34,29 @@ struct AppShell: View {
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        RootTabView()
-            .id(model.languageRevision)
-            .environment(model)
-            .environment(model.router)
-            .environment(model.player)
-            .environment(model.settings)
-            .environment(model.likeState)
-            .environment(model.searchHistory)
-            // Theme.kt: System follows the device; Light and Dark force it on every screen,
-            // presented sheets included.
-            .preferredColorScheme(model.settings.themeMode.colorScheme)
-            // The in-app language (LanguageBundle): number formats and right-to-left mirroring.
-            .environment(\.locale, LanguageBundle.locale)
-            .environment(\.layoutDirection, LanguageBundle.layoutDirection)
-            .onOpenURL { url in model.open(url) }
-            .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
-                if let url = activity.webpageURL { model.open(url) }
-            }
-            .onChange(of: scenePhase) { _, phase in
-                model.scenePhaseChanged(phase)
-            }
-            .task { model.start() }
+        WithPerceptionTracking {
+            RootTabView()
+                .id(model.languageRevision)
+                .environmentModel(model)
+                .environmentModel(model.router)
+                .environmentModel(model.player)
+                .environmentModel(model.settings)
+                .environmentModel(model.likeState)
+                .environmentModel(model.searchHistory)
+                // Theme.kt: System follows the device; Light and Dark force it on every screen,
+                // presented sheets included.
+                .preferredColorScheme(model.settings.themeMode.colorScheme)
+                // The in-app language (LanguageBundle): number formats and right-to-left mirroring.
+                .environment(\.locale, LanguageBundle.locale)
+                .environment(\.layoutDirection, LanguageBundle.layoutDirection)
+                .onOpenURL { url in model.open(url) }
+                .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+                    if let url = activity.webpageURL { model.open(url) }
+                }
+                .compatOnChange(of: scenePhase) { _, phase in
+                    model.scenePhaseChanged(phase)
+                }
+                .task { model.start() }
+        }
     }
 }

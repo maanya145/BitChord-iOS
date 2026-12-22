@@ -42,11 +42,11 @@ extension View {
     @MainActor
     func settingsTestEnvironment(_ app: AppModel) -> some View {
         environment(app)
-            .environment(app.router)
-            .environment(app.player)
-            .environment(app.settings)
-            .environment(app.likeState)
-            .environment(app.searchHistory)
+            .environmentModel(app.router)
+            .environmentModel(app.player)
+            .environmentModel(app.settings)
+            .environmentModel(app.likeState)
+            .environmentModel(app.searchHistory)
     }
 }
 
@@ -83,7 +83,7 @@ func makeSettingsTestRegistry(_ extra: [SourceConfig] = []) -> SourceRegistry {
         deviceCodecs: .fixed(true),
         dolbyAtmosEnabled: { true },
         manifestFiles: SourceManifestFiles(directory: FileManager.default.temporaryDirectory
-            .appending(path: "settings-manifests-\(UUID().uuidString)", directoryHint: .isDirectory))
+            .appendingPath("settings-manifests-\(UUID().uuidString)", directoryHint: .isDirectory))
     )
     let registry = SourceRegistry(store: nil, environment: environment)
     extra.forEach(registry.add)
@@ -114,7 +114,7 @@ final class SettingsStubURLProtocol: URLProtocol {
 
     override func startLoading() {
         let url = request.url!
-        let key = (url.host() ?? "") + url.path(percentEncoded: true)
+        let key = (url.host() ?? "") + url.compatPath(percentEncoded: true)
         let reply = Self.lock.withLock { Self.replies[key] } ?? Reply(status: 404, body: Data())
         let response = HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: "HTTP/1.1",
                                        headerFields: ["Content-Type": reply.contentType])!
@@ -150,7 +150,7 @@ func settledRenderedValues<V: View>(_ host: UIHostingController<V>, until expect
         host.view.layoutIfNeeded()
         let values = host.view.renderedValues
         if values.contains(expected) { return values }
-        try? await Task.sleep(for: .milliseconds(100))
+        try? await Task.sleep(span: .milliseconds(100))
     }
     return host.view.renderedValues
 }

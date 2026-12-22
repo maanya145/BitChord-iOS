@@ -3,7 +3,7 @@ import BitChordCore
 import Canvas
 import Foundation
 import MediaPlayer
-import Observation
+import Perception
 import UIKit
 import Playback
 
@@ -24,7 +24,7 @@ import Playback
 /// Why the lock screen has (or lacks) an animated cover, for the nerd-stats overlay.
 /// Diagnostic only: one test on a device shows which link in the chain broke.
 @MainActor
-@Observable
+@Perceptible
 final class LockArtDiagnostic {
     var decision = "idle"
 }

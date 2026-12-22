@@ -89,7 +89,7 @@ final class LyricsProviderUITests: XCTestCase {
         session.load(LyricsDemo.track, preferences: .default)
         await waitUntil("lookup") { session.isChecked && session.providerStates[.lrcLib] == .found }
         let translation = LyricsTranslationController()
-        let host = renderLyricsView(LyricsPanel().environment(session).environment(translation), settings: settings)
+        let host = renderLyricsView(LyricsPanel().environmentModel(session).environmentModel(translation), settings: settings)
         XCTAssertEqual(translation.displayedLines, session.lines ?? [])
 
         let before = session.lines ?? []
@@ -110,7 +110,7 @@ final class LyricsProviderUITests: XCTestCase {
         let session = LyricsSession(repository: LyricsDemo.repository())
         session.load(LyricsDemo.track, preferences: .default)
         await waitUntil("lookup") { session.isChecked }
-        renderLyricsView(LyricsProviderSheet().environment(session), settings: settings)
+        renderLyricsView(LyricsProviderSheet().environmentModel(session), settings: settings)
         renderLyricsView(LyricsProviderSheet(), settings: settings)
     }
 }

@@ -124,14 +124,14 @@ final class SegmentedAudioSourceTests: XCTestCase {
                                 item: "\(swapped.trackID)#hifi")
 
         var keptWhole = false
-        let deadline = ContinuousClock.now + .seconds(10)
-        while !keptWhole, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(50))
+        let deadline = MonotonicClock.now + .seconds(10)
+        while !keptWhole, MonotonicClock.now < deadline {
+            try await Task.sleep(span: .milliseconds(50))
             keptWhole = await cache.isFullyCached(kept)
         }
         XCTAssertTrue(keptWhole, "the copy still playing is whole")
         // Both waits ended together; give the swapped copy's fetch, were there one, time to show.
-        try await Task.sleep(for: .milliseconds(300))
+        try await Task.sleep(span: .milliseconds(300))
         let swappedBytes = await cache.cachedPrefixBytes(of: swapped)
         XCTAssertEqual(swappedBytes, 0, "the copy swapped out is left as it was")
         XCTAssertEqual(log.count, laidOut, "and nothing more of it is fetched")
@@ -161,9 +161,9 @@ final class SegmentedAudioSourceTests: XCTestCase {
         factory.completeLater(playing, source: source, videoId: playing.trackID)
 
         var whole = false
-        let deadline = ContinuousClock.now + .seconds(10)
-        while !whole, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(50))
+        let deadline = MonotonicClock.now + .seconds(10)
+        while !whole, MonotonicClock.now < deadline {
+            try await Task.sleep(span: .milliseconds(50))
             whole = await cache.isFullyCached(playing)
         }
         XCTAssertTrue(whole, "the copy playing is whole")
@@ -244,7 +244,7 @@ final class SegmentedAudioSourceTests: XCTestCase {
         harness.factory.segmented = SegmentedSources(playlistText: { _, _ in playlist }, fetch: { url, _, range in
             guard let body = bodies[url.lastPathComponent] else { throw URLError(.fileDoesNotExist) }
             if let range, range != 0..<SegmentedAudioSource.headBytes, url.lastPathComponent != "seg0.m4s" {
-                try await Task.sleep(for: .seconds(600))
+                try await Task.sleep(span: .seconds(600))
             }
             let slice = (range ?? 0..<Int64(body.count)).clamped(to: 0..<Int64(body.count))
             return (body.subdata(in: Int(slice.lowerBound)..<Int(slice.upperBound)), Int64(body.count))
@@ -262,7 +262,7 @@ final class SegmentedAudioSourceTests: XCTestCase {
     /// layout is still there: not made again (it took 1.4 s in a logged run).
     func testALayoutAskedForAgainThreeMinutesLaterIsReused() async throws {
         let log = RequestLog()
-        let clock = Locked(ContinuousClock.now)
+        let clock = Locked(MonotonicClock.now)
         let current = Locked(playlist)
         let sources = SegmentedSources(playlistText: { _, _ in current.value }, fetch: server(bodies, log: log), now: { clock.value })
         var layouts: Int { log.requests(for: "init.mp4").count }
@@ -290,16 +290,16 @@ final class SegmentedAudioSourceTests: XCTestCase {
     /// `open`. Cancelled, a held read throws, as URLSession's does (`-999`).
     private func holdingHeads(_ serve: @escaping SegmentedAudioSource.Fetch, until open: Locked<Bool>) -> SegmentedAudioSource.Fetch {
         { url, headers, range in
-            while range != nil, !open.value { try await Task.sleep(for: .milliseconds(5)) }
+            while range != nil, !open.value { try await Task.sleep(span: .milliseconds(5)) }
             return try await serve(url, headers, range)
         }
     }
 
     /// Asks until the layout is there, each ask under its short deadline.
     private func landed(_ sources: SegmentedSources, _ stream: ResolvedStream) async -> SegmentedAudioSource? {
-        let giveUp = ContinuousClock.now + .seconds(10)
+        let giveUp = MonotonicClock.now + .seconds(10)
         var source: SegmentedAudioSource?
-        while source == nil, ContinuousClock.now < giveUp { source = await sources.source(for: stream) }
+        while source == nil, MonotonicClock.now < giveUp { source = await sources.source(for: stream) }
         return source
     }
 
@@ -340,7 +340,7 @@ final class SegmentedAudioSourceTests: XCTestCase {
     func testALayoutThatLandedLateIsKeptOnlyForItsFreshnessFromWhenItStarted() async throws {
         let log = RequestLog()
         let open = Locked(false)
-        let start = ContinuousClock.now
+        let start = MonotonicClock.now
         let clock = Locked(start)
         let text = playlist
         let stream = self.stream
@@ -417,7 +417,7 @@ final class SegmentedAudioSourceTests: XCTestCase {
             defer { finished.value = true }
             return try await openAhead().asset
         }
-        try await Task.sleep(for: .milliseconds(300))
+        try await Task.sleep(span: .milliseconds(300))
         XCTAssertFalse(finished.value, "still waiting, well past the deadline")
 
         open.value = true
@@ -606,7 +606,7 @@ final class SegmentedAudioSourceTests: XCTestCase {
             deliver(bytes(Int64(sent)))
             if let failure { throw failure }
             // Cut, it ends quietly, as a read of URLSession's events does.
-            try? await Task.sleep(for: .seconds(3_600))
+            try? await Task.sleep(span: .seconds(3_600))
         }
     }
 
@@ -755,7 +755,7 @@ final class SegmentedAudioSourceTests: XCTestCase {
         await waitUntil("the second segment is being read") { !reads.requests(for: "seg1.m4s").isEmpty }
         let two = Task { await cache.cacheCompletely(key, source: source) }
         // Time for the second reader to reach the hung read. A second request would show here.
-        try await Task.sleep(for: .milliseconds(200))
+        try await Task.sleep(span: .milliseconds(200))
         XCTAssertEqual(reads.requests(for: "seg1.m4s").count, 1, "the second reader joins")
         windows.end()
         let (oneWhole, twoWhole) = await (one.value, two.value)
@@ -818,7 +818,7 @@ final class SegmentedAudioSourceTests: XCTestCase {
 
         await waitUntil("the request is stopped") { stopped.value }
         // Time for a wrong second request to show.
-        try await Task.sleep(for: .milliseconds(100))
+        try await Task.sleep(span: .milliseconds(100))
         XCTAssertEqual(reads.requests(for: "seg1.m4s").count, 1)
         XCTAssertTrue(reads.requests(for: "seg2.m4s").isEmpty)
     }
@@ -931,7 +931,7 @@ private final class StallWindows: @unchecked Sendable {
 
     func wait() async throws {
         lock.withLock { startedCount += 1 }
-        while !takeEnd() { try await Task.sleep(for: .milliseconds(1)) }
+        while !takeEnd() { try await Task.sleep(span: .milliseconds(1)) }
     }
 
     private func takeEnd() -> Bool {

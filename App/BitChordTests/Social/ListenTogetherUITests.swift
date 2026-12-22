@@ -289,16 +289,16 @@ final class ListenTogetherRenderTests: XCTestCase {
     func testTheLandingAndThePartyPageRender() {
         let app = makeSocialApp()
         let landing = FakePartyService()
-        assertSocialRendered(hostSocial(NavigationStack { ListenTogetherPage(service: landing) }.socialEnvironment(app)))
+        assertSocialRendered(hostSocial(NBNavigationStack { ListenTogetherPage(service: landing) }.socialEnvironment(app)))
 
         let signedOut = FakePartyService()
         signedOut.signedIn = false
-        assertSocialRendered(hostSocial(NavigationStack { ListenTogetherPage(service: signedOut) }.socialEnvironment(app)))
+        assertSocialRendered(hostSocial(NBNavigationStack { ListenTogetherPage(service: signedOut) }.socialEnvironment(app)))
 
         let host = FakePartyService()
         host.state = FakePartyService.party(code: "ABC123", host: true, members: 3)
         host.activity = [PartyActivity(action: "skip", by: "B", atMs: 0)]
-        assertSocialRendered(hostSocial(NavigationStack { ListenTogetherPage(service: host) }.socialEnvironment(app)
+        assertSocialRendered(hostSocial(NBNavigationStack { ListenTogetherPage(service: host) }.socialEnvironment(app)
             .environment(\.layoutDirection, .rightToLeft).environment(\.dynamicTypeSize, .accessibility2)))
     }
 

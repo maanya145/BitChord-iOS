@@ -2,7 +2,7 @@ import AVFoundation
 import BitChordCore
 import Canvas
 import CoreImage
-import Observation
+import Perception
 import SwiftUI
 import Theming
 import UIKit
@@ -34,7 +34,7 @@ extension CanvasRepository: PlayerCanvasLookup {
 /// The looping clip some releases publish alongside their cover, for the playing track, or nil —
 /// a miss is the normal answer.
 @MainActor
-@Observable
+@Perceptible
 final class PlayerCanvasModel {
     /// How long a lookup waits for the track's album name before going without it: long enough to
     /// cover the album lookup on a normal connection, short enough not to be noticed.
@@ -49,8 +49,8 @@ final class PlayerCanvasModel {
     /// The identity a clip is kept across: title and artist, not the video id. A version switch
     /// swaps the video id for another cut of the same song, and a canvas is searched for by title
     /// and artist — resetting on the id threw a playing clip out mid-loop.
-    @ObservationIgnored private var identity: String?
-    @ObservationIgnored private let albumSettle: TimeInterval
+    @PerceptionIgnored private var identity: String?
+    @PerceptionIgnored private let albumSettle: TimeInterval
 
     init(albumSettle: TimeInterval = PlayerCanvasModel.albumSettle) {
         self.albumSettle = albumSettle
@@ -84,7 +84,7 @@ final class PlayerCanvasModel {
         // searches match. Give it that moment; if it arrives the task restarts, and a track with
         // no album still gets its search a beat later.
         if canvas == nil, song.albumName == nil, albumSettle > 0 {
-            try? await Task.sleep(for: .seconds(albumSettle))
+            try? await Task.sleep(span: .seconds(albumSettle))
             guard !Task.isCancelled else { return }
         }
         let found = await lookup.lookUpCanvas(for: song, spotifyFirst: spotifyFirst)
@@ -110,7 +110,7 @@ final class PlayerCanvasModel {
 /// fifty times, and every loop re-downloading it was Android's "40 MB for one song".
 enum PlayerCanvasClips {
     static let directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        .appending(path: "com.music.bitchord/canvas", directoryHint: .isDirectory)
+        .appendingPath("com.music.bitchord/canvas", directoryHint: .isDirectory)
     static let cache = CanvasClipCache(directory: directory)
 }
 
@@ -169,53 +169,55 @@ struct PlayerCanvasView: View {
     /// re-tints around it; never a black or empty one. Nil when nothing wants one.
     var onFrame: ((ArtworkPixels) -> Void)?
 
-    @Environment(AppModel.self) private var app
+    @EnvironmentModel(AppModel.self) private var app
     @State private var rendered = false
     @State private var source: URL?
     @State private var poster: UIImage?
 
     var body: some View {
-        PlayerCanvasClipView(
-            url: source,
-            fallback: canvas.fallbackUrl.flatMap(URL.init(string:)),
-            playing: isPlaying && app.isInForeground && !pausedForTransition,
-            gravity: contentMode == .fill ? .resizeAspectFill : .resizeAspect,
-            captureFrames: onFrame != nil,
-            onRendered: { value in
-                rendered = value
-                onRenderedChange(value)
-            },
-            onAspect: onAspectChange,
-            onFrame: { onFrame?($0) }
-        )
-        .opacity(rendered ? 1 : 0)
-        .animation(.easeOut(duration: 0.32), value: rendered)
-        .background {
-            if let poster {
-                Image(uiImage: poster)
-                    .resizable()
-                    .aspectRatio(contentMode: contentMode)
-                    .transition(.opacity)
+        WithPerceptionTracking {
+            PlayerCanvasClipView(
+                url: source,
+                fallback: canvas.fallbackUrl.flatMap(URL.init(string:)),
+                playing: isPlaying && app.isInForeground && !pausedForTransition,
+                gravity: contentMode == .fill ? .resizeAspectFill : .resizeAspect,
+                captureFrames: onFrame != nil,
+                onRendered: { value in
+                    rendered = value
+                    onRenderedChange(value)
+                },
+                onAspect: onAspectChange,
+                onFrame: { onFrame?($0) }
+            )
+            .opacity(rendered ? 1 : 0)
+            .animation(.easeOut(duration: 0.32), value: rendered)
+            .background {
+                if let poster {
+                    Image(uiImage: poster)
+                        .resizable()
+                        .aspectRatio(contentMode: contentMode)
+                        .transition(.opacity)
+                }
             }
+            .animation(.easeOut(duration: 0.32), value: poster == nil)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .task(id: canvas.url) {
+                // A new clip starts hidden: the last one's `rendered` would show an empty layer.
+                rendered = false
+                source = nil
+                poster = PlayerCanvasPosters.cached(for: canvas)
+                if poster == nil { await showPoster() }
+                guard !Task.isCancelled else { return }
+                let fetched = await PlayerCanvasClips.cache.fetchClip(for: canvas, session: BitChordHTTP.session)
+                // A cancelled fetch still answers (with the remote URL); the next clip's task owns `source`.
+                guard !Task.isCancelled else { return }
+                source = fetched
+                // A clip this fetch brought down.
+                if poster == nil { await showPoster() }
+            }
+            .onDisappear { onRenderedChange(false) }
         }
-        .animation(.easeOut(duration: 0.32), value: poster == nil)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-        .task(id: canvas.url) {
-            // A new clip starts hidden: the last one's `rendered` would show an empty layer.
-            rendered = false
-            source = nil
-            poster = PlayerCanvasPosters.cached(for: canvas)
-            if poster == nil { await showPoster() }
-            guard !Task.isCancelled else { return }
-            let fetched = await PlayerCanvasClips.cache.fetchClip(for: canvas, session: BitChordHTTP.session)
-            // A cancelled fetch still answers (with the remote URL); the next clip's task owns `source`.
-            guard !Task.isCancelled else { return }
-            source = fetched
-            // A clip this fetch brought down.
-            if poster == nil { await showPoster() }
-        }
-        .onDisappear { onRenderedChange(false) }
     }
 
     private func showPoster() async {

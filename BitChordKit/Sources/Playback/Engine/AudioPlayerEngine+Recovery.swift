@@ -74,7 +74,7 @@ extension AudioPlayerEngine {
         isLoadingItem = true
         updatePlayingState()
         let task = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(wait))
+            try? await Task.sleep(span: .seconds(wait))
             guard !Task.isCancelled, let self else { return }
             self.rebuildAfterMediaServicesReset()
         }
@@ -96,7 +96,7 @@ extension AudioPlayerEngine {
             let reason: RecoveryReason = RecoveryLedger.isSystemFault(error) ? .systemFault : .retry(attempt: attempt, networkFault: networkFault)
             Task { [weak self] in
                 // Long enough for the failed source to let go of its cache entry.
-                try? await Task.sleep(for: .seconds(RecoveryLedger.recoveryDelay))
+                try? await Task.sleep(span: .seconds(RecoveryLedger.recoveryDelay))
                 // Play in the meantime already reopened it (see `play()`): that open stands.
                 guard let self, self.currentItem?.id == item.id, !self.isLoadingItem, !self.active.isPlaying else { return }
                 let replacement = try? await sourceRecovery?(item, reason)
@@ -121,7 +121,7 @@ extension AudioPlayerEngine {
             updatePlayingState()
             guard let skipReason else { return }
             Task { [weak self] in
-                try? await Task.sleep(for: .seconds(RecoveryLedger.recoveryDelay))
+                try? await Task.sleep(span: .seconds(RecoveryLedger.recoveryDelay))
                 guard let self, self.currentItem?.id == item.id else { return }
                 self.skipPastUnplayable(item, reason: skipReason)
             }
@@ -245,7 +245,7 @@ extension AudioPlayerEngine {
 
     static func missingFile(in error: Error, item: PlayableItem) -> URL? {
         if case PlaybackSourceError.missingLocalFile(let url) = error { return url }
-        guard let url = item.fileURL, !FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else { return nil }
+        guard let url = item.fileURL, !FileManager.default.fileExists(atPath: url.compatPath(percentEncoded: false)) else { return nil }
         return url
     }
 

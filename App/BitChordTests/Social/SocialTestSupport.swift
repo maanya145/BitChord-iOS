@@ -1,7 +1,7 @@
 import BitChordCore
 import InnerTube
 import ListenTogether
-import Observation
+import Perception
 import Replay
 import SwiftUI
 import XCTest
@@ -11,7 +11,7 @@ import XCTest
 // Replay data, and a window to lay a screen out in.
 
 @MainActor
-@Observable
+@Perceptible
 final class FakePartyService: ListenTogetherService {
     var state = PartySessionState()
     var activity: [PartyActivity] = []
@@ -44,9 +44,9 @@ final class FakePartyService: ListenTogetherService {
     func hasServer() async -> Bool { true }
     func serverConnection() async -> PartyServerConnectionState { connection }
     /// How long the server lookups take, so tests can overlap two calls.
-    var lookupDelay: Duration?
+    var lookupDelay: TimeSpan?
     func activePartyServer() async -> String? {
-        if let lookupDelay { try? await Task.sleep(for: lookupDelay) }
+        if let lookupDelay { try? await Task.sleep(span: lookupDelay) }
         return active
     }
     func effectiveIdleServer() async -> String { idle }
@@ -55,10 +55,10 @@ final class FakePartyService: ListenTogetherService {
     func partyPositionMs() async -> Int64? { 61_000 }
 
     /// How long a preview takes, so a test can land an invite while one is running.
-    var previewDelay: Duration?
+    var previewDelay: TimeSpan?
     func preview(code: String, server: String?) async -> Result<PartyPreview, PartyClientError> {
         previews.append((code, server))
-        if let previewDelay { try? await Task.sleep(for: previewDelay) }
+        if let previewDelay { try? await Task.sleep(span: previewDelay) }
         return previewResult
     }
 
@@ -133,11 +133,11 @@ extension View {
     @MainActor
     func socialEnvironment(_ app: AppModel) -> some View {
         environment(app)
-            .environment(app.player)
-            .environment(app.router)
-            .environment(app.settings)
-            .environment(app.likeState)
-            .environment(app.searchHistory)
+            .environmentModel(app.player)
+            .environmentModel(app.router)
+            .environmentModel(app.settings)
+            .environmentModel(app.likeState)
+            .environmentModel(app.searchHistory)
     }
 }
 

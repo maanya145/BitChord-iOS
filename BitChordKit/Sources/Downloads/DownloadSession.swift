@@ -1,5 +1,5 @@
 import Foundation
-import Observation
+import Perception
 import BitChordCore
 
 // Ports download/DownloadSession.kt.
@@ -42,7 +42,7 @@ public enum DownloadProgress: Hashable, Sendable {
 /// once. Look in halfway, close the sheet, and the last track landing afterwards puts the indicator
 /// back — because the thing being confirmed is the *outcome*, and the outcome hadn't happened yet.
 @MainActor
-@Observable
+@Perceptible
 public final class DownloadSession {
     public struct Item: Hashable, Sendable, Identifiable {
         /// The id the *tap* used, which is what everything else here is keyed by.
@@ -109,7 +109,7 @@ public final class DownloadSession {
     /// be set backwards by the user or an NTP correction. A counter starting at zero can't.
     /// Main-actor isolation replaces Android's atomics and compare-and-set updates: every writer is
     /// on one actor, so there is no lost update to guard against.
-    @ObservationIgnored private var clock: Int64 = 0
+    @PerceptionIgnored private var clock: Int64 = 0
 
     public init() {}
 

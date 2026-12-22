@@ -1,5 +1,5 @@
 import Foundation
-import Observation
+import Perception
 
 /// The translation and romanization state machine behind the lyric panel: which language,
 /// what has been asked for, what came back, and which version is on screen (Android:
@@ -9,7 +9,7 @@ import Observation
 /// The original lyrics are never overwritten. Tapping the same button again returns to them
 /// immediately, and a repeated toggle after success makes no request.
 @MainActor
-@Observable
+@Perceptible
 public final class LyricsTranslationController {
     public enum State: Hashable, Sendable {
         case idle

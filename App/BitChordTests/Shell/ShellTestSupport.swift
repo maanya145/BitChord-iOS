@@ -28,7 +28,7 @@ func makeTestSettings() -> AppSettings {
 
 /// A fresh directory under the temporary directory, removed when the test ends.
 func makeTemporaryDirectory(_ test: XCTestCase) -> URL {
-    let url = FileManager.default.temporaryDirectory.appending(path: "shell-tests-\(UUID().uuidString)", directoryHint: .isDirectory)
+    let url = FileManager.default.temporaryDirectory.appendingPath("shell-tests-\(UUID().uuidString)", directoryHint: .isDirectory)
     try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     test.addTeardownBlock { try? FileManager.default.removeItem(at: url) }
     return url
@@ -44,7 +44,7 @@ enum TestAudio {
 
     static func tone(seconds: Double, format: Format = .m4a, in directory: URL, name: String = UUID().uuidString) throws -> URL {
         let sampleRate = 44_100.0
-        let url = directory.appending(path: "\(name).\(format == .wav ? "wav" : "m4a")")
+        let url = directory.appendingPath("\(name).\(format == .wav ? "wav" : "m4a")")
         let settings: [String: Any]
         switch format {
         case .wav:
@@ -76,7 +76,7 @@ extension TestAudio {
     /// only in the lead line up at exactly that offset, which is what the version aligner measures.
     static func pattern(seconds: Double, leadingSilence: Double = 0, in directory: URL, name: String) throws -> URL {
         let sampleRate = 22_050.0
-        let url = directory.appending(path: "\(name).wav")
+        let url = directory.appendingPath("\(name).wav")
         let settings: [String: Any] = [
             AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: sampleRate, AVNumberOfChannelsKey: 1,
             AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false,
@@ -113,7 +113,7 @@ final class FakeStreamResolver: StreamResolving, @unchecked Sendable {
     private var formats: [String: StreamFormat] = [:]
     private var origins: [String: StreamOrigin] = [:]
     private var belowRequest: Set<String> = []
-    private var delays: [String: Duration] = [:]
+    private var delays: [String: TimeSpan] = [:]
     private var log: [(videoId: String, request: StreamRequest)] = []
 
     func serve(_ videoId: String, from url: URL, format: StreamFormat = StreamFormat(codec: "aac", kbps: 128),
@@ -132,7 +132,7 @@ final class FakeStreamResolver: StreamResolving, @unchecked Sendable {
     }
 
     /// Makes a later resolve of `videoId` wait, so a test can reach a track before its stream does.
-    func delay(_ videoId: String, by delay: Duration) {
+    func delay(_ videoId: String, by delay: TimeSpan) {
         lock.withLock { delays[videoId] = delay }
     }
 
@@ -152,12 +152,12 @@ final class FakeStreamResolver: StreamResolving, @unchecked Sendable {
     var requestedIds: [String] { requests.map(\.videoId) }
 
     func resolveStream(for song: Song, request: StreamRequest) async throws -> ResolvedStream {
-        let (url, format, origin, below, wait, gate): (URL?, StreamFormat?, StreamOrigin, Bool, Duration, ResolveGate?) = lock.withLock {
+        let (url, format, origin, below, wait, gate): (URL?, StreamFormat?, StreamOrigin, Bool, TimeSpan, ResolveGate?) = lock.withLock {
             log.append((song.videoId, request))
             return (files[song.videoId], formats[song.videoId], origins[song.videoId] ?? .addon, belowRequest.contains(song.videoId), delays[song.videoId] ?? .zero, gates[song.videoId])
         }
         await gate?.awaitOpen()
-        if wait > .zero { try await Task.sleep(for: wait) }
+        if wait > .zero { try await Task.sleep(span: wait) }
         guard let url else { throw URLError(.fileDoesNotExist) }
         return ResolvedStream(url: url, origin: below ? .youtube : origin, mimeType: url.pathExtension == "wav" ? "audio/wav" : "audio/mp4",
                               format: format ?? StreamFormat(), loudnessDb: nil, belowRequest: below)
@@ -313,7 +313,7 @@ extension XCTestCase {
                 XCTFail("timed out waiting for: \(description)")
                 return
             }
-            try? await Task.sleep(for: .milliseconds(50))
+            try? await Task.sleep(span: .milliseconds(50))
         }
     }
 }
@@ -321,9 +321,9 @@ extension XCTestCase {
 /// A cache in its own directory, with no free-space floor so a test can fill an entry regardless of
 /// the machine's disk. The production read-ahead delay is kept by default; read-ahead tests pass
 /// `.zero` so the next track's bytes land as soon as the queue wires them.
-func makeTestCache(in directory: URL, prefetchDelay: Duration = .seconds(8)) throws -> AudioStreamCache {
+func makeTestCache(in directory: URL, prefetchDelay: TimeSpan = .seconds(8)) throws -> AudioStreamCache {
     try AudioStreamCache(configuration: .init(
-        directory: directory.appending(path: "cache", directoryHint: .isDirectory),
+        directory: directory.appendingPath("cache", directoryHint: .isDirectory),
         minimumFreeBytes: 0,
         prefetchDelay: prefetchDelay,
         availableCapacity: { _ in nil }

@@ -223,20 +223,20 @@ public final class URLSessionDownloadTransport: NSObject, DownloadTransport, URL
 
     public func discardResults(keepingPrefixes prefixes: Set<String>) {
         let fileManager = FileManager.default
-        guard let names = try? fileManager.contentsOfDirectory(atPath: stagingDirectory.path(percentEncoded: false)) else { return }
+        guard let names = try? fileManager.contentsOfDirectory(atPath: stagingDirectory.compatPath(percentEncoded: false)) else { return }
         lock.withLock {
             for name in names where name.hasSuffix(".json") {
-                let metaURL = stagingDirectory.appending(path: name)
+                let metaURL = stagingDirectory.appendingPath(name)
                 let key = (try? JSONDecoder().decode(StagedMeta.self, from: Data(contentsOf: metaURL)))?.key
                 if let key, prefixes.contains(where: { key.hasPrefix($0) }) { continue }
                 try? fileManager.removeItem(at: metaURL)
-                try? fileManager.removeItem(at: stagingDirectory.appending(path: String(name.dropLast(5)) + ".body"))
+                try? fileManager.removeItem(at: stagingDirectory.appendingPath(String(name.dropLast(5)) + ".body"))
             }
             // Bodies whose metadata never got written belong to nobody.
             for name in names where name.hasSuffix(".body") {
                 let stem = String(name.dropLast(5))
-                if !fileManager.fileExists(atPath: stagingDirectory.appending(path: stem + ".json").path(percentEncoded: false)) {
-                    try? fileManager.removeItem(at: stagingDirectory.appending(path: name))
+                if !fileManager.fileExists(atPath: stagingDirectory.appendingPath(stem + ".json").compatPath(percentEncoded: false)) {
+                    try? fileManager.removeItem(at: stagingDirectory.appendingPath(name))
                 }
             }
         }
@@ -340,11 +340,11 @@ public final class URLSessionDownloadTransport: NSObject, DownloadTransport, URL
     }
 
     private func bodyURL(_ key: String) -> URL {
-        stagingDirectory.appending(path: stem(key) + ".body", directoryHint: .notDirectory)
+        stagingDirectory.appendingPath(stem(key) + ".body", directoryHint: .notDirectory)
     }
 
     private func metaURL(_ key: String) -> URL {
-        stagingDirectory.appending(path: stem(key) + ".json", directoryHint: .notDirectory)
+        stagingDirectory.appendingPath(stem(key) + ".json", directoryHint: .notDirectory)
     }
 
     /// A result already on disk for `key`, handed over (its metadata is consumed; the body is the
@@ -356,7 +356,7 @@ public final class URLSessionDownloadTransport: NSObject, DownloadTransport, URL
               meta.key == key else { return nil }
         let body = bodyURL(key)
         try? FileManager.default.removeItem(at: metaURL)
-        guard FileManager.default.fileExists(atPath: body.path(percentEncoded: false)) else { return nil }
+        guard FileManager.default.fileExists(atPath: body.compatPath(percentEncoded: false)) else { return nil }
         return TransportResult(fileURL: body, statusCode: meta.statusCode, headers: meta.headers)
     }
 }

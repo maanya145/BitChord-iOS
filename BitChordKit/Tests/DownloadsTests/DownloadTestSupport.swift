@@ -90,7 +90,7 @@ enum TestAudio {
         }
         writer.startSession(atSourceTime: .zero)
         while let sample = output.copyNextSampleBuffer() {
-            while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(5)) }
+            while !input.isReadyForMoreMediaData { try await Task.sleep(span: .milliseconds(5)) }
             input.append(sample)
         }
         input.markAsFinished()
@@ -258,7 +258,7 @@ extension XCTestCase {
                 XCTFail("timed out waiting for \(description)")
                 return
             }
-            try? await Task.sleep(for: .milliseconds(10))
+            try? await Task.sleep(span: .milliseconds(10))
         }
     }
 }
@@ -321,7 +321,7 @@ extension TestAudio {
     /// duration in `mvhd`/`tkhd`/`mdhd` (as googlevideo's does), followed by bare `moof`/`mdat`
     /// fragments.
     static func youtubeShaped(seconds: Double, in directory: URL) async throws -> Data {
-        let source = try m4a(seconds: seconds, at: directory.appending(path: "yt-source-\(UUID().uuidString).m4a"))
+        let source = try m4a(seconds: seconds, at: directory.appendingPath("yt-source-\(UUID().uuidString).m4a"))
         let segments = try await fmp4Segments(from: source)
         var file = declaringDurations(segments.initialization, seconds: seconds)
         for segment in segments.media {

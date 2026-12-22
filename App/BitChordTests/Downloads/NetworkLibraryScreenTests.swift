@@ -88,7 +88,7 @@ final class NetworkLibraryScreenTests: XCTestCase {
         let songs = [DownloadsFixtures.song("a", "One"), DownloadsFixtures.song("b", "Two")]
 
         let upload = Task { await context.upload(songs) }
-        for _ in 0..<50 where context.conflict == nil { try await Task.sleep(for: .milliseconds(20)) }
+        for _ in 0..<50 where context.conflict == nil { try await Task.sleep(span: .milliseconds(20)) }
         let conflict = try XCTUnwrap(context.conflict, "the batch waits on the clash")
         XCTAssertEqual(conflict.fileName, "One.m4a")
         XCTAssertEqual(conflict.remaining, 1, "so the prompt offers Apply to all")
@@ -114,15 +114,15 @@ final class NetworkLibraryScreenTests: XCTestCase {
         let (_, context) = makeDownloadsTestModel(self, service: service)
 
         let first = Task { await context.upload([DownloadsFixtures.song("a", "One")]) }
-        for _ in 0..<50 where context.conflict == nil { try await Task.sleep(for: .milliseconds(20)) }
+        for _ in 0..<50 where context.conflict == nil { try await Task.sleep(span: .milliseconds(20)) }
         XCTAssertEqual(context.conflict?.fileName, "One.m4a")
         let second = Task { await context.upload([DownloadsFixtures.song("b", "Two")]) }
-        try await Task.sleep(for: .milliseconds(100))
+        try await Task.sleep(span: .milliseconds(100))
         XCTAssertEqual(context.conflict?.fileName, "One.m4a", "the first clash is still the one asked about")
 
         context.resolveConflict(.overwrite)
         await first.value
-        for _ in 0..<50 where context.conflict?.fileName != "Two.m4a" { try await Task.sleep(for: .milliseconds(20)) }
+        for _ in 0..<50 where context.conflict?.fileName != "Two.m4a" { try await Task.sleep(span: .milliseconds(20)) }
         XCTAssertEqual(context.conflict?.fileName, "Two.m4a")
         context.resolveConflict(.overwrite)
         await second.value

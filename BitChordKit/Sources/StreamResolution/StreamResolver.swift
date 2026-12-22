@@ -355,7 +355,7 @@ public actor StreamResolver {
         TrackLog.d(Self.logCategory, "no other client could play it; waiting out \(found.profileId)'s URL (up to "
             + "\(Self.embeddedWarmUpRetries) × \(Self.embeddedWarmUpInterval) s)", about: videoId)
         for attempt in 0...Self.embeddedWarmUpRetries {
-            if attempt > 0 { try? await Task.sleep(for: .seconds(Self.embeddedWarmUpInterval)) }
+            if attempt > 0 { try? await Task.sleep(span: .seconds(Self.embeddedWarmUpInterval)) }
             let verdict = await probe.probe(found.url, headers: found.headers)
             // Only a refusal is the warm-up; anything else is the network, and waiting won't help.
             guard verdict == .ok else {

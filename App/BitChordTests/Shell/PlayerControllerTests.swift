@@ -22,7 +22,7 @@ final class PlayerControllerWiringTests: XCTestCase {
         await waitUntil("the engine plays") { harness.engine.isPlaying }
         XCTAssertEqual(harness.resolver.requestedIds.first, first.videoId, "the stream is resolved through the app's resolver")
         let start = harness.player.position
-        try await Task.sleep(for: .seconds(1))
+        try await Task.sleep(span: .seconds(1))
         XCTAssertGreaterThan(harness.player.position, start + 0.5, "the position advances")
         XCTAssertEqual(harness.player.pipelineStatus, .playing)
         await waitUntil("the engine asks what follows") { harness.engine.upcomingItem?.song?.videoId == second.videoId }
@@ -32,9 +32,9 @@ final class PlayerControllerWiringTests: XCTestCase {
     func testADownloadWhoseFileIsGoneStreamsInstead() async throws {
         let harness = PlayerHarness(test: self)
         var song = try harness.song("goneFile001")
-        let gone = harness.directory.appending(path: "deleted-download.m4a")
+        let gone = harness.directory.appendingPath("deleted-download.m4a")
         song.localUri = gone.absoluteString
-        song.localPath = gone.path(percentEncoded: false)
+        song.localPath = gone.compatPath(percentEncoded: false)
 
         harness.player.play([song], startAt: 0)
 
@@ -113,7 +113,7 @@ final class PlayerControllerWiringTests: XCTestCase {
         let deadline = Date().addingTimeInterval(10)
         var held: [Bool] = []
         repeat {
-            try await Task.sleep(for: .milliseconds(100))
+            try await Task.sleep(span: .milliseconds(100))
             held = []
             for key in keys { held.append(!(await cache.cachedRanges(of: key)).isEmpty) }
         } while held.prefix(2).contains(true) && Date() < deadline

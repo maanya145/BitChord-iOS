@@ -1,5 +1,5 @@
 import XCTest
-import Observation
+import Perception
 import BitChordCore
 @testable import PlaybackPolicy
 
@@ -121,7 +121,7 @@ final class NerdStatsTests: XCTestCase {
 
     func testTheBadgeStateIsObservable() {
         let changed = expectation(description: "racing changed")
-        withObservationTracking {
+        withPerceptionTracking {
             _ = stats.racingLossless
         } onChange: {
             changed.fulfill()

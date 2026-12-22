@@ -15,7 +15,7 @@ final class SettingsReviewTests: XCTestCase {
         settings.audioCacheLimitBytes = SongCacheLimit.bytes(ofMegabytes: 1_024)
         let app = makeSettingsTestApp(settings: settings)
         // Tall enough that the list draws the Storage rows without scrolling.
-        let host = settingsHostAndLayOut(NavigationStack { SettingsScreen() }.settingsTestEnvironment(app),
+        let host = settingsHostAndLayOut(NBNavigationStack { SettingsScreen() }.settingsTestEnvironment(app),
                                          size: CGSize(width: 393, height: 3_000))
         let shown = await settledRenderedValues(host, until: "1 GB")
         XCTAssertTrue(shown.contains("1 GB"), "the slider reads the limit it opened with: \(shown)")
@@ -28,11 +28,11 @@ final class SettingsReviewTests: XCTestCase {
 
     func testTheScreensRenderAtAccessibilityTextSizes() {
         let app = makeSettingsTestApp(settings: makeSettingsTestSettings())
-        settingsHostAndLayOut(NavigationStack { SettingsScreen() }
+        settingsHostAndLayOut(NBNavigationStack { SettingsScreen() }
             .settingsTestEnvironment(app).dynamicTypeSize(.accessibility3))
-        settingsHostAndLayOut(NavigationStack { EqualizerScreen() }
+        settingsHostAndLayOut(NBNavigationStack { EqualizerScreen() }
             .settingsTestEnvironment(app).dynamicTypeSize(.accessibility3))
-        settingsHostAndLayOut(NavigationStack { SourcesScreen() }
+        settingsHostAndLayOut(NBNavigationStack { SourcesScreen() }
             .settingsTestEnvironment(app).dynamicTypeSize(.accessibility3))
     }
 

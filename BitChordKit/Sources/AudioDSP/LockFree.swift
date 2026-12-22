@@ -84,7 +84,7 @@ final class FloatTripleBuffer: @unchecked Sendable {
     private let readerSlot: UnsafeMutablePointer<Int>
 
     /// The writers' slot, and the lock that serialises writers against each other.
-    private let writerSlot = OSAllocatedUnfairLock(initialState: 2)
+    private let writerSlot = UnfairLock(initialState: 2)
 
     private static let fresh: Int64 = 4
 

@@ -15,26 +15,28 @@ struct PlayerLyricStrip: View {
     let session: LyricsSession
     var onOpen: () -> Void
 
-    @Environment(PlayerController.self) private var player
-    @Environment(AppSettings.self) private var settings
+    @EnvironmentModel(PlayerController.self) private var player
+    @EnvironmentModel(AppSettings.self) private var settings
 
     var body: some View {
-        Group {
-            if settings.syncedLyrics {
-                content
-            } else {
-                Color.clear
+        WithPerceptionTracking {
+            Group {
+                if settings.syncedLyrics {
+                    content
+                } else {
+                    Color.clear
+                }
             }
+            .font(.headline)
+            .foregroundStyle(.white)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: 26)
+            // The slider's touch target reaches above the drawn bar, so the strip reads as further
+            // off it than it is; nudged down into that dead space (CurrentLyricStrip's offset).
+            .offset(y: 6)
+            .accessibilityIdentifier("nowPlaying.lyricStrip")
         }
-        .font(.headline)
-        .foregroundStyle(.white)
-        .lineLimit(1)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: 26)
-        // The slider's touch target reaches above the drawn bar, so the strip reads as further
-        // off it than it is; nudged down into that dead space (CurrentLyricStrip's offset).
-        .offset(y: 6)
-        .accessibilityIdentifier("nowPlaying.lyricStrip")
     }
 
     @ViewBuilder
@@ -59,7 +61,7 @@ struct PlayerLyricStrip: View {
             Image(systemName: AppSymbol.musicNote)
                 .font(.footnote)
                 .foregroundStyle(.white.opacity(0.4))
-                .symbolEffect(.pulse, options: .repeating)
+                .compatRepeatingPulse()
                 .accessibilityHidden(true)
         }
     }
@@ -76,35 +78,37 @@ struct LyricStripRow<Words: View>: View {
     @ViewBuilder let words: () -> Words
 
     var body: some View {
-        Button {
-            Haptics.shared.play(.tap)
-            onOpen()
-        } label: {
-            HStack(spacing: 0) {
-                if instrumental {
-                    Image(systemName: AppSymbol.musicNote)
-                        .font(.system(size: 14, weight: .semibold))
-                        .frame(width: LyricStripMetrics.noteSize, height: LyricStripMetrics.noteSize)
-                        .accessibilityHidden(true)
+        WithPerceptionTracking {
+            Button {
+                Haptics.shared.play(.tap)
+                onOpen()
+            } label: {
+                HStack(spacing: 0) {
+                    if instrumental {
+                        Image(systemName: AppSymbol.musicNote)
+                            .font(.system(size: 14, weight: .semibold))
+                            .frame(width: LyricStripMetrics.noteSize, height: LyricStripMetrics.noteSize)
+                            .accessibilityHidden(true)
+                        Spacer().frame(width: LyricStripMetrics.spacing)
+                    }
+                    words()
+                        .layoutPriority(1)
                     Spacer().frame(width: LyricStripMetrics.spacing)
+                    Image(systemName: AppSymbol.chevronRight)
+                        .font(.system(size: 12, weight: .semibold))
+                        .frame(width: LyricStripMetrics.chevronSize, height: LyricStripMetrics.chevronSize)
+                        .foregroundStyle(.white.opacity(0.5))
+                        .flipsForRightToLeftLayoutDirection(true)
+                        .accessibilityHidden(true)
+                    Spacer(minLength: 0)
                 }
-                words()
-                    .layoutPriority(1)
-                Spacer().frame(width: LyricStripMetrics.spacing)
-                Image(systemName: AppSymbol.chevronRight)
-                    .font(.system(size: 12, weight: .semibold))
-                    .frame(width: LyricStripMetrics.chevronSize, height: LyricStripMetrics.chevronSize)
-                    .foregroundStyle(.white.opacity(0.5))
-                    .flipsForRightToLeftLayoutDirection(true)
-                    .accessibilityHidden(true)
-                Spacer(minLength: 0)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
+            .buttonStyle(LyricStripPressStyle())
+            .clipShape(RoundedRectangle(cornerRadius: LyricStripMetrics.cornerRadius))
+            .accessibilityHint(L10n.openLyrics)
         }
-        .buttonStyle(LyricStripPressStyle())
-        .clipShape(RoundedRectangle(cornerRadius: LyricStripMetrics.cornerRadius))
-        .accessibilityHint(L10n.openLyrics)
     }
 }
 
@@ -141,10 +145,10 @@ enum LyricStripMetrics {
 /// Which line the strip is on, updated from the frame clock only when it changes — the clock
 /// ticks every frame and must not invalidate the strip's body that often.
 @MainActor
-@Observable
+@Perceptible
 final class LyricStripTracker {
     private(set) var index = -1
-    @ObservationIgnored var lines: [LyricLine] = []
+    @PerceptionIgnored var lines: [LyricLine] = []
 
     func update(positionMs: Int) {
         let next = lines.lastIndex { $0.timeMs <= positionMs } ?? -1
@@ -182,7 +186,7 @@ private struct SyncedLyricStripLine: View {
     let offsetMs: Int
     let onOpen: () -> Void
 
-    @Environment(AppSettings.self) private var settings
+    @EnvironmentModel(AppSettings.self) private var settings
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -190,33 +194,37 @@ private struct SyncedLyricStripLine: View {
     @State private var tracker = LyricStripTracker()
 
     var body: some View {
-        let item = LyricStripItem(lines: lines, index: tracker.index)
-        let reduceMotion = settings.reduceAnimation || systemReduceMotion
-        LyricStripRow(instrumental: item.instrumental, onOpen: onOpen) {
-            LyricStripSlot(current: item.key) {
-                words(item, reduceMotion: reduceMotion)
-                    .layoutValue(key: LyricStripSlot.ItemKey.self, value: item.key)
-                    .id(item.key)
-                    .transition(reduceMotion ? .identity : LyricStripSlot.handover)
+        WithPerceptionTracking {
+            let item = LyricStripItem(lines: lines, index: tracker.index)
+            let reduceMotion = settings.reduceAnimation || systemReduceMotion
+            LyricStripRow(instrumental: item.instrumental, onOpen: onOpen) {
+                // Every line sits at the slot's leading edge; the one going out keeps its own layout.
+                // (Before iOS 16 there is no custom Layout, so the slot is as wide as the widest of
+                // the lines present, and eases to the new line's width once the old one has gone.)
+                ZStack(alignment: .leading) {
+                    words(item, reduceMotion: reduceMotion)
+                        .id(item.key)
+                        .transition(reduceMotion ? .identity : LyricStripSlot.handover)
+                }
             }
+            .animation(LyricStripMetrics.handover(reduceMotion: reduceMotion), value: item.key)
+            .accessibilityLabel(item.text)
+            .background {
+                LyricClockFeed(player: player, clock: clock, offsetMs: offsetMs, trackKey: player.currentSong?.videoId ?? "")
+            }
+            .compatOnChange(of: lines, initial: true) {
+                tracker.lines = lines
+                tracker.update(positionMs: clock.positionMs)
+            }
+            .onAppear {
+                let tracker = tracker
+                clock.onTick = { [weak tracker] position in tracker?.update(positionMs: position) }
+                clock.resume()
+                tracker.update(positionMs: clock.positionMs)
+            }
+            .compatOnChange(of: scenePhase == .active, initial: true) { _, active in clock.isRunnable = active }
+            .onDisappear { clock.stop() }
         }
-        .animation(LyricStripMetrics.handover(reduceMotion: reduceMotion), value: item.key)
-        .accessibilityLabel(item.text)
-        .background {
-            LyricClockFeed(player: player, clock: clock, offsetMs: offsetMs, trackKey: player.currentSong?.videoId ?? "")
-        }
-        .onChange(of: lines, initial: true) {
-            tracker.lines = lines
-            tracker.update(positionMs: clock.positionMs)
-        }
-        .onAppear {
-            let tracker = tracker
-            clock.onTick = { [weak tracker] position in tracker?.update(positionMs: position) }
-            clock.resume()
-            tracker.update(positionMs: clock.positionMs)
-        }
-        .onChange(of: scenePhase == .active, initial: true) { _, active in clock.isRunnable = active }
-        .onDisappear { clock.stop() }
     }
 
     @ViewBuilder
@@ -251,36 +259,13 @@ private struct SyncedLyricStripLine: View {
 /// eases to its new place with the handover), while the line going out keeps its own width and
 /// is drawn unclipped past the slot until it has faded (SizeTransform(clip = false)). Every line
 /// is placed at the slot's leading edge.
-struct LyricStripSlot: Layout {
-    /// Which child is the current line.
-    let current: String
-
-    struct ItemKey: LayoutValueKey {
-        static let defaultValue = ""
-    }
-
+enum LyricStripSlot {
     /// The handover: in from below, out upwards, fading, by 35 % of the line's own height.
     static var handover: AnyTransition {
         .asymmetric(
             insertion: .opacity.combined(with: .modifier(active: LyricStripShift(fraction: LyricStripMetrics.slide), identity: LyricStripShift(fraction: 0))),
             removal: .opacity.combined(with: .modifier(active: LyricStripShift(fraction: -LyricStripMetrics.slide), identity: LyricStripShift(fraction: 0)))
         )
-    }
-
-    private func incoming(_ subviews: Subviews) -> LayoutSubview? {
-        subviews.last { $0[ItemKey.self] == current } ?? subviews.last
-    }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        incoming(subviews)?.sizeThatFits(proposal) ?? .zero
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for subview in subviews {
-            // Offered what the slot was offered, not the slot's (new) width: the line going out
-            // keeps its own layout rather than re-wrapping or re-truncating as it leaves.
-            subview.place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(width: proposal.width, height: proposal.height))
-        }
     }
 }
 
@@ -306,31 +291,33 @@ struct PlayerLyricsStatus: View {
     var onChange: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
-            let status = Self.status(session)
-            if !status.isEmpty {
-                Text(status)
-                    .foregroundStyle(.white.opacity(0.55))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+        WithPerceptionTracking {
+            HStack(spacing: 8) {
+                let status = Self.status(session)
+                if !status.isEmpty {
+                    Text(status)
+                        .foregroundStyle(.white.opacity(0.55))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                Button {
+                    Haptics.shared.play(.select)
+                    onChange()
+                } label: {
+                    Text(L10n.changeLyricsProvider)
+                        .underline()
+                        .foregroundStyle(.white.opacity(0.72))
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("nowPlaying.changeLyricsProvider")
+                Spacer(minLength: 0)
             }
-            Button {
-                Haptics.shared.play(.select)
-                onChange()
-            } label: {
-                Text(L10n.changeLyricsProvider)
-                    .underline()
-                    .foregroundStyle(.white.opacity(0.72))
-                    .lineLimit(1)
-                    .fixedSize()
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("nowPlaying.changeLyricsProvider")
-            Spacer(minLength: 0)
+            .font(.headline)
+            .frame(height: 26)
+            .offset(y: 6)
         }
-        .font(.headline)
-        .frame(height: 26)
-        .offset(y: 6)
     }
 
     /// Android's status line without the translation states (the translation lives with the
@@ -355,15 +342,17 @@ private struct LyricsUnavailableLine: View {
     @State private var visible = true
 
     var body: some View {
-        Text(L10n.lyricsNotAvailable)
-            .foregroundStyle(.white.opacity(0.55))
-            .opacity(visible ? 1 : 0)
-            .task(id: trackKey) {
-                visible = true
-                try? await Task.sleep(for: .seconds(Self.hold))
-                guard !Task.isCancelled else { return }
-                withAnimation(.easeInOut(duration: Self.fade)) { visible = false }
-            }
+        WithPerceptionTracking {
+            Text(L10n.lyricsNotAvailable)
+                .foregroundStyle(.white.opacity(0.55))
+                .opacity(visible ? 1 : 0)
+                .task(id: trackKey) {
+                    visible = true
+                    try? await Task.sleep(span: .seconds(Self.hold))
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.easeInOut(duration: Self.fade)) { visible = false }
+                }
+        }
     }
 }
 

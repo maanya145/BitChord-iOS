@@ -15,7 +15,7 @@ final class CoverPrefetchTests: XCTestCase {
             context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
         }
         return try (0..<60).map { index -> Song in
-            let cover = folder.appending(path: "cover-\(index).png")
+            let cover = folder.appendingPath("cover-\(index).png")
             try picture.write(to: cover)
             return Song(videoId: "\(prefix)\(index)", title: String(format: "Track %02d", index), artist: "Artist",
                         thumbnailUrl: cover.absoluteString)

@@ -62,7 +62,7 @@ enum DeepLink: Hashable {
         func query(_ name: String) -> String? {
             components?.queryItems?.first(where: { $0.name == name })?.value?.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        let path = url.path(percentEncoded: false).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let path = url.compatPath(percentEncoded: false).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         switch host {
         case "open":
             if let raw = query("url"), let inner = URL(string: raw), inner.scheme?.lowercased() != "bitchord" { return parse(inner) }

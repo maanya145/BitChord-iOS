@@ -1,6 +1,6 @@
 import AVFoundation
 import BitChordCore
-import Observation
+import Perception
 
 /// The playback engine: AVFoundation in place of the Android service's ExoPlayer pair.
 ///
@@ -13,10 +13,10 @@ import Observation
 /// ``sourceRecovery``, and samples stream stats.
 ///
 /// It does not own the queue: the app answers ``AudioPlayerEngineDelegate/audioPlayerEngine(_:itemAfter:)``
-/// and moves its queue when told the item changed. All state is `@Observable`; ``position`` is kept
+/// and moves its queue when told the item changed. All state is `@Perceptible`; ``position`` is kept
 /// apart from everything else so only a scrubber that reads it redraws four times a second.
 @MainActor
-@Observable
+@Perceptible
 public final class AudioPlayerEngine {
     /// Past this point, "previous" restarts the track instead of going back one (Android's
     /// `BACK_RESTARTS_AFTER_MS`).
@@ -173,75 +173,75 @@ public final class AudioPlayerEngine {
         }
     }
 
-    @ObservationIgnored public weak var delegate: AudioPlayerEngineDelegate?
-    @ObservationIgnored public weak var transitionPlanner: TransitionPlanning?
+    @PerceptionIgnored public weak var delegate: AudioPlayerEngineDelegate?
+    @PerceptionIgnored public weak var transitionPlanner: TransitionPlanning?
     /// Called when an item fails, to get a fresh source for it (see ``RecoveryReason``).
-    @ObservationIgnored public var sourceRecovery: PlaybackSourceRecovery?
+    @PerceptionIgnored public var sourceRecovery: PlaybackSourceRecovery?
     /// Told of every audio-session event after the engine has acted on it, so a host that follows
     /// something else (Listen Together) can tell a pause the user asked for from one the system did.
-    @ObservationIgnored public var onAudioSessionEvent: ((AudioSessionEvent) -> Void)?
+    @PerceptionIgnored public var onAudioSessionEvent: ((AudioSessionEvent) -> Void)?
 
     // MARK: - Internals
 
-    @ObservationIgnored let configuration: Configuration
-    @ObservationIgnored let clock: PlaybackClock
-    @ObservationIgnored var deckA: PlaybackDeck
-    @ObservationIgnored var deckB: PlaybackDeck
-    @ObservationIgnored var active: PlaybackDeck
-    @ObservationIgnored var standby: PlaybackDeck
-    @ObservationIgnored var crossfade: CrossfadeController!
-    @ObservationIgnored var recovery = RecoveryLedger()
-    @ObservationIgnored let processors: [PlaybackDeckID: PlaybackAudioProcessor]
-    @ObservationIgnored var nowPlaying: NowPlayingPublishing?
-    @ObservationIgnored var remoteCommands: RemoteCommandRegistering?
-    @ObservationIgnored let artwork: NowPlayingArtworkLoader
-    @ObservationIgnored var feedbackStatus: LikeStatus = .indifferent
+    @PerceptionIgnored let configuration: Configuration
+    @PerceptionIgnored let clock: PlaybackClock
+    @PerceptionIgnored var deckA: PlaybackDeck
+    @PerceptionIgnored var deckB: PlaybackDeck
+    @PerceptionIgnored var active: PlaybackDeck
+    @PerceptionIgnored var standby: PlaybackDeck
+    @PerceptionIgnored var crossfade: CrossfadeController!
+    @PerceptionIgnored var recovery = RecoveryLedger()
+    @PerceptionIgnored let processors: [PlaybackDeckID: PlaybackAudioProcessor]
+    @PerceptionIgnored var nowPlaying: NowPlayingPublishing?
+    @PerceptionIgnored var remoteCommands: RemoteCommandRegistering?
+    @PerceptionIgnored let artwork: NowPlayingArtworkLoader
+    @PerceptionIgnored var feedbackStatus: LikeStatus = .indifferent
     #if os(iOS)
-    @ObservationIgnored var audioSession: AudioSessionControlling?
+    @PerceptionIgnored var audioSession: AudioSessionControlling?
     #endif
-    @ObservationIgnored var resumeAfterInterruption = false
+    @PerceptionIgnored var resumeAfterInterruption = false
 
-    @ObservationIgnored var isLoadingItem = false
+    @PerceptionIgnored var isLoadingItem = false
     /// The item opened last and when it was asked for, until its first audio is logged: the one
     /// figure a slow start or a swap's silence is measured by.
-    @ObservationIgnored var awaitingFirstAudio: (itemID: String, since: ContinuousClock.Instant)?
+    @PerceptionIgnored var awaitingFirstAudio: (itemID: String, since: MonotonicClock.Instant)?
     /// The player said it was playing at `from` and its clock hasn't been seen to move since.
-    @ObservationIgnored var clockWatch: (entry: DeckEntry, from: TimeInterval, since: ContinuousClock.Instant, after: String)?
-    @ObservationIgnored var loadGeneration = 0
-    @ObservationIgnored var loadTask: Task<Void, Never>?
+    @PerceptionIgnored var clockWatch: (entry: DeckEntry, from: TimeInterval, since: MonotonicClock.Instant, after: String)?
+    @PerceptionIgnored var loadGeneration = 0
+    @PerceptionIgnored var loadTask: Task<Void, Never>?
     /// The ``loadTask`` waiting to reopen after a media-services reset an item reported, which the
     /// other items reporting the same reset don't start again.
-    @ObservationIgnored var resetWait: Task<Void, Never>?
+    @PerceptionIgnored var resetWait: Task<Void, Never>?
     /// A ``replaceCurrent(with:)`` in flight, and which one (a newer swap supersedes it).
-    @ObservationIgnored var swapTask: Task<Void, Never>?
-    @ObservationIgnored var swapGeneration = 0
+    @PerceptionIgnored var swapTask: Task<Void, Never>?
+    @PerceptionIgnored var swapGeneration = 0
     /// How the last swap's crossover began: how far the better copy was from the playing one, in
     /// the track's seconds (positive is ahead, a span skipped; negative behind, a span heard twice),
     /// and whether it was started in step by the host clock. Nil until the latest swap has crossed over
     /// (not when it was cut over instead).
     /// For the log and the tests.
-    @ObservationIgnored var lastSwap: (skew: TimeInterval, inStep: Bool)?
-    @ObservationIgnored var preloadTask: Task<Void, Never>?
+    @PerceptionIgnored var lastSwap: (skew: TimeInterval, inStep: Bool)?
+    @PerceptionIgnored var preloadTask: Task<Void, Never>?
     /// The item ``preloadTask`` is opening, so a refresh that asks for the same one leaves it be.
-    @ObservationIgnored var preloadingItemID: String?
-    @ObservationIgnored var preloadGeneration = 0
-    @ObservationIgnored var armTask: Task<Void, Never>?
-    @ObservationIgnored var statsTask: Task<Void, Never>?
-    @ObservationIgnored var sleepTask: Task<Void, Never>?
-    @ObservationIgnored var tickerTask: Task<Void, Never>?
-    @ObservationIgnored var samplerTask: Task<Void, Never>?
-    @ObservationIgnored var openedAudio: [String: OpenedAudio] = [:]
+    @PerceptionIgnored var preloadingItemID: String?
+    @PerceptionIgnored var preloadGeneration = 0
+    @PerceptionIgnored var armTask: Task<Void, Never>?
+    @PerceptionIgnored var statsTask: Task<Void, Never>?
+    @PerceptionIgnored var sleepTask: Task<Void, Never>?
+    @PerceptionIgnored var tickerTask: Task<Void, Never>?
+    @PerceptionIgnored var samplerTask: Task<Void, Never>?
+    @PerceptionIgnored var openedAudio: [String: OpenedAudio] = [:]
     /// Opens still running, by item id, so a second caller waits on the first instead of resolving again.
-    @ObservationIgnored var openingAudio: [String: AudioOpenFlight] = [:]
-    @ObservationIgnored var restreamedMissingFiles: Set<String> = []
+    @PerceptionIgnored var openingAudio: [String: AudioOpenFlight] = [:]
+    @PerceptionIgnored var restreamedMissingFiles: Set<String> = []
     /// Where the current item was last reopened for bytes it ran out of, and how many of them were
     /// on disk then (see ``itemEnded(_:genuine:)``).
-    @ObservationIgnored var shortEnd: (itemID: String, at: TimeInterval, bytes: Int64)?
-    @ObservationIgnored var silenceMaps: [String: SilenceMap] = [:]
-    @ObservationIgnored var silenceScans: [String: Task<Void, Never>] = [:]
-    @ObservationIgnored var silenceScanFailures: Set<String> = []
+    @PerceptionIgnored var shortEnd: (itemID: String, at: TimeInterval, bytes: Int64)?
+    @PerceptionIgnored var silenceMaps: [String: SilenceMap] = [:]
+    @PerceptionIgnored var silenceScans: [String: Task<Void, Never>] = [:]
+    @PerceptionIgnored var silenceScanFailures: Set<String> = []
     /// The deck and entry the live skip-silence fallback is fast-forwarding, if it is.
-    @ObservationIgnored var liveSkip: (deck: PlaybackDeck, entry: DeckEntry)?
+    @PerceptionIgnored var liveSkip: (deck: PlaybackDeck, entry: DeckEntry)?
 
     public init(configuration: Configuration = Configuration()) {
         self.configuration = configuration
@@ -309,7 +309,7 @@ public final class AudioPlayerEngine {
                     guard let engine = self else { return }
                     step = engine.crossfade.tick()
                 }
-                try? await Task.sleep(for: .seconds(step))
+                try? await Task.sleep(span: .seconds(step))
             }
         }
     }
@@ -320,7 +320,7 @@ public final class AudioPlayerEngine {
         let interval = configuration.sampleInterval
         samplerTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(interval))
+                try? await Task.sleep(span: .seconds(interval))
                 guard let engine = self else { return }
                 guard engine.isPlaying else { continue }
                 engine.checkpoint()
@@ -350,7 +350,7 @@ public final class AudioPlayerEngine {
                 // not ready, or one that won't render look the same from here otherwise.
                 let deck = active
                 Task {
-                    try? await Task.sleep(for: .seconds(1))
+                    try? await Task.sleep(span: .seconds(1))
                     guard deck.current === entry else { return }
                     PlaybackLog.debug(deck.bufferReport(entry) + " (a second after a preloaded start)", about: entry.item.trackID)
                 }
@@ -411,7 +411,7 @@ public final class AudioPlayerEngine {
             checkpoint()
             return
         }
-        let seeking = ContinuousClock.now
+        let seeking = MonotonicClock.now
         active.seek(to: target) { [weak self] _ in
             guard let self else { return }
             self.position = self.active.position
@@ -521,7 +521,7 @@ public final class AudioPlayerEngine {
         let clock = self.clock
         sleepTask = Task { [weak self] in
             let wait = deadline - clock.now
-            if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+            if wait > 0 { try? await Task.sleep(span: .seconds(wait)) }
             guard !Task.isCancelled, let self, self.sleepTimer?.deadline == deadline else { return }
             PlaybackLog.info("sleep timer ran out; pausing", about: self.currentItem?.trackID)
             self.pause()

@@ -41,14 +41,15 @@ func detailBottomInset(bottomInset: CGFloat, isPlaying: Bool) -> CGFloat {
 /// their last card or row scrolls clear of the mini player and the tab bar too. Reads the scroll
 /// view's reported bottom inset and adds the rest of Android's as a content margin.
 struct CollectionsListBottomInset: ViewModifier {
-    @Environment(PlayerController.self) private var player
+    @EnvironmentModel(PlayerController.self) private var player
     @State private var reported: CGFloat = 0
 
     func body(content: Content) -> some View {
-        content
-            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { reported = $0 }
-            .contentMargins(.bottom, detailBottomInset(bottomInset: reported, isPlaying: player.currentSong != nil),
-                            for: .scrollContent)
+        WithPerceptionTracking {
+            content
+                .compatOnGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { reported = $0 }
+                .compatContentMargins(.bottom, detailBottomInset(bottomInset: reported, isPlaying: player.currentSong != nil))
+        }
     }
 }
 
@@ -64,28 +65,30 @@ struct ArtworkWash: View {
     var washFraction: CGFloat = 0.62
 
     var body: some View {
-        GeometryReader { proxy in
-            let wash = palette.wash
-            let background = palette.background
-            ZStack {
-                LinearGradient(stops: [
-                    .init(color: wash.color, location: 0),
-                    .init(color: wash.color, location: washFraction),
-                    .init(color: wash.mixed(with: background, fraction: 0.12).color, location: washFraction + (1 - washFraction) * 0.35),
-                    .init(color: wash.mixed(with: background, fraction: 0.55).color, location: washFraction + (1 - washFraction) * 0.70),
-                    .init(color: background.color, location: 1),
-                ], startPoint: .top, endPoint: .bottom)
-                // Centred in place rather than offset, so no lobe is cut off by its own frame.
-                RadialGradient(colors: [palette.accent.withAlpha(0.13).color, .clear],
-                               center: UnitPoint(x: 0.12, y: washFraction + 0.08), startRadius: 0,
-                               endRadius: proxy.size.width * 0.8)
-                RadialGradient(colors: [palette.elevated.withAlpha(0.30).color, .clear],
-                               center: UnitPoint(x: 0.96, y: washFraction + 0.30), startRadius: 0,
-                               endRadius: proxy.size.width * 0.95)
+        WithPerceptionTracking {
+            GeometryReader { proxy in
+                let wash = palette.wash
+                let background = palette.background
+                ZStack {
+                    LinearGradient(stops: [
+                        .init(color: wash.color, location: 0),
+                        .init(color: wash.color, location: washFraction),
+                        .init(color: wash.mixed(with: background, fraction: 0.12).color, location: washFraction + (1 - washFraction) * 0.35),
+                        .init(color: wash.mixed(with: background, fraction: 0.55).color, location: washFraction + (1 - washFraction) * 0.70),
+                        .init(color: background.color, location: 1),
+                    ], startPoint: .top, endPoint: .bottom)
+                    // Centred in place rather than offset, so no lobe is cut off by its own frame.
+                    RadialGradient(colors: [palette.accent.withAlpha(0.13).color, .clear],
+                                   center: UnitPoint(x: 0.12, y: washFraction + 0.08), startRadius: 0,
+                                   endRadius: proxy.size.width * 0.8)
+                    RadialGradient(colors: [palette.elevated.withAlpha(0.30).color, .clear],
+                                   center: UnitPoint(x: 0.96, y: washFraction + 0.30), startRadius: 0,
+                                   endRadius: proxy.size.width * 0.95)
+                }
             }
+            .ignoresSafeArea()
+            .accessibilityHidden(true)
         }
-        .ignoresSafeArea()
-        .accessibilityHidden(true)
     }
 }
 
@@ -104,42 +107,44 @@ struct DetailArtworkHeaderBackground: View {
     var canvas: CanvasArtwork?
 
     var body: some View {
-        ZStack(alignment: .top) {
-            art
-                .frame(height: artHeight)
-                .overlay {
-                    if let canvas {
-                        PlayerCanvasView(canvas: canvas, isPlaying: true)
-                            .accessibilityIdentifier("detail.canvas")
-                    }
-                }
-                .overlay {
-                    LinearGradient(stops: [
-                        .init(color: .clear, location: 0.55),
-                        .init(color: palette.wash.withAlpha(0.88).color, location: 1),
-                    ], startPoint: .top, endPoint: .bottom)
-                }
-                .clipped()
-            if !reduceBlur {
-                // The merge band: centred on the artwork's foot, arriving from nothing and leaving
-                // to nothing so it has no edge of its own.
+        WithPerceptionTracking {
+            ZStack(alignment: .top) {
                 art
                     .frame(height: artHeight)
-                    .blur(radius: 40, opaque: true)
-                    .overlay(palette.wash.withAlpha(0.35).color)
-                    .frame(height: 220, alignment: .bottom)
+                    .overlay {
+                        if let canvas {
+                            PlayerCanvasView(canvas: canvas, isPlaying: true)
+                                .accessibilityIdentifier("detail.canvas")
+                        }
+                    }
+                    .overlay {
+                        LinearGradient(stops: [
+                            .init(color: .clear, location: 0.55),
+                            .init(color: palette.wash.withAlpha(0.88).color, location: 1),
+                        ], startPoint: .top, endPoint: .bottom)
+                    }
                     .clipped()
-                    .mask(LinearGradient(stops: [
-                        .init(color: .clear, location: 0),
-                        .init(color: .black, location: 0.5),
-                        .init(color: .clear, location: 1),
-                    ], startPoint: .top, endPoint: .bottom))
-                    .offset(y: artHeight - 110)
-                    .allowsHitTesting(false)
+                if !reduceBlur {
+                    // The merge band: centred on the artwork's foot, arriving from nothing and leaving
+                    // to nothing so it has no edge of its own.
+                    art
+                        .frame(height: artHeight)
+                        .blur(radius: 40, opaque: true)
+                        .overlay(palette.wash.withAlpha(0.35).color)
+                        .frame(height: 220, alignment: .bottom)
+                        .clipped()
+                        .mask(LinearGradient(stops: [
+                            .init(color: .clear, location: 0),
+                            .init(color: .black, location: 0.5),
+                            .init(color: .clear, location: 1),
+                        ], startPoint: .top, endPoint: .bottom))
+                        .offset(y: artHeight - 110)
+                        .allowsHitTesting(false)
+                }
             }
+            .frame(height: artHeight + detailHeaderDrop, alignment: .top)
+            .accessibilityHidden(true)
         }
-        .frame(height: artHeight + detailHeaderDrop, alignment: .top)
-        .accessibilityHidden(true)
     }
 
     private var art: some View {
@@ -163,21 +168,23 @@ struct CircleIconButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button {
-            Haptics.shared.play(haptic)
-            action()
-        } label: {
-            Image(systemName: symbol)
-                .font(.system(size: size * 0.38, weight: .semibold))
-                .foregroundStyle(.primary)
-                .frame(width: size, height: size)
-                .background(.ultraThinMaterial, in: Circle())
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5))
-                .contentShape(Circle())
+        WithPerceptionTracking {
+            Button {
+                Haptics.shared.play(haptic)
+                action()
+            } label: {
+                Image(systemName: symbol)
+                    .font(.system(size: size * 0.38, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .frame(width: size, height: size)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(label)
+            .accessibilityIdentifier(identifier ?? "")
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-        .accessibilityIdentifier(identifier ?? "")
     }
 }
 
@@ -190,26 +197,28 @@ struct PlayPill: View {
     let action: () -> Void
 
     var body: some View {
-        Button {
-            Haptics.shared.play(.resume)
-            action()
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: AppSymbol.play)
-                    .font(.system(size: iconOnly ? size * 0.4 : 17, weight: .bold))
-                if !iconOnly {
-                    Text(L10n.play).font(CollectionsType.title)
+        WithPerceptionTracking {
+            Button {
+                Haptics.shared.play(.resume)
+                action()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: AppSymbol.play)
+                        .font(.system(size: iconOnly ? size * 0.4 : 17, weight: .bold))
+                    if !iconOnly {
+                        Text(L10n.play).font(CollectionsType.title)
+                    }
                 }
+                .foregroundStyle(.black)
+                .frame(width: iconOnly ? size : nil, height: size)
+                .padding(.horizontal, iconOnly ? 0 : 32)
+                .background(Color.white, in: Capsule())
+                .contentShape(Capsule())
             }
-            .foregroundStyle(.black)
-            .frame(width: iconOnly ? size : nil, height: size)
-            .padding(.horizontal, iconOnly ? 0 : 32)
-            .background(Color.white, in: Capsule())
-            .contentShape(Capsule())
+            .buttonStyle(.plain)
+            .accessibilityLabel(L10n.play)
+            .accessibilityIdentifier("detail.play")
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(L10n.play)
-        .accessibilityIdentifier("detail.play")
     }
 }
 
@@ -220,23 +229,25 @@ struct DetailSectionHeading: View {
     var onShowAll: (() -> Void)?
 
     var body: some View {
-        HStack {
-            Text(title)
-                .font(CollectionsType.headline)
-                .foregroundStyle(palette.onBackgroundColor)
-                .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 12)
-            if let onShowAll {
-                Button(L10n.showAll, action: onShowAll)
-                    .font(CollectionsType.titleSmall)
-                    .foregroundStyle(palette.accentColor)
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("showAll")
+        WithPerceptionTracking {
+            HStack {
+                Text(title)
+                    .font(CollectionsType.headline)
+                    .foregroundStyle(palette.onBackgroundColor)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 12)
+                if let onShowAll {
+                    Button(L10n.showAll, action: onShowAll)
+                        .font(CollectionsType.titleSmall)
+                        .foregroundStyle(palette.accentColor)
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("showAll")
+                }
             }
+            .padding(.horizontal, CollectionsMetrics.gutter)
+            .padding(.top, 10)
+            .padding(.bottom, 8)
         }
-        .padding(.horizontal, CollectionsMetrics.gutter)
-        .padding(.top, 10)
-        .padding(.bottom, 8)
     }
 }
 
@@ -255,31 +266,33 @@ struct AboutSection: View {
     private var clipped: Bool { fullHeight > clippedHeight + 1 }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(title)
-                .font(CollectionsType.title)
-                .foregroundStyle(palette.onBackgroundColor)
-                .padding(.top, 2)
-                .padding(.bottom, 6)
-                .accessibilityAddTraits(.isHeader)
-            Text(text)
-                .font(CollectionsType.body.weight(.medium))
-                .foregroundStyle(palette.onBackgroundVariantColor)
-                .lineLimit(expanded ? nil : 3)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(alignment: .topLeading) { measurements }
-                .contentShape(Rectangle())
-                .onTapGesture { if clipped || expanded { toggle() } }
-            if clipped || expanded {
-                Button(expanded ? L10n.less : L10n.more, action: toggle)
-                    .font(CollectionsType.label)
-                    .foregroundStyle(palette.accentColor)
-                    .buttonStyle(.plain)
-                    .padding(.vertical, 4)
+        WithPerceptionTracking {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title)
+                    .font(CollectionsType.title)
+                    .foregroundStyle(palette.onBackgroundColor)
+                    .padding(.top, 2)
+                    .padding(.bottom, 6)
+                    .accessibilityAddTraits(.isHeader)
+                Text(text)
+                    .font(CollectionsType.body.weight(.medium))
+                    .foregroundStyle(palette.onBackgroundVariantColor)
+                    .lineLimit(expanded ? nil : 3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(alignment: .topLeading) { measurements }
+                    .contentShape(Rectangle())
+                    .onTapGesture { if clipped || expanded { toggle() } }
+                if clipped || expanded {
+                    Button(expanded ? L10n.less : L10n.more, action: toggle)
+                        .font(CollectionsType.label)
+                        .foregroundStyle(palette.accentColor)
+                        .buttonStyle(.plain)
+                        .padding(.vertical, 4)
+                }
             }
+            .padding(.horizontal, CollectionsMetrics.aboutGutter)
+            .accessibilityIdentifier("detail.about")
         }
-        .padding(.horizontal, CollectionsMetrics.aboutGutter)
-        .accessibilityIdentifier("detail.about")
     }
 
     private func toggle() {
@@ -328,64 +341,66 @@ struct CollectionsSongRow: View {
     let onTap: () -> Void
     let onMore: () -> Void
 
-    @Environment(PlayerController.self) private var player
+    @EnvironmentModel(PlayerController.self) private var player
 
     var body: some View {
-        let isCurrent = player.currentSong?.isSameTrackAs(song) == true
-        let isPlaying = isCurrent && player.isPlaying
-        HStack(spacing: 0) {
-            leading(isCurrent: isCurrent, isPlaying: isPlaying)
-            VStack(alignment: .leading, spacing: 2) {
-                ExplicitSongTitle(song: song, font: CollectionsType.title, color: isCurrent ? activeTint : titleColor)
-                Text([song.artist.isEmpty ? nil : song.artist, song.downloadFormat].compactMap { $0 }.joined(separator: " · "))
-                    .font(CollectionsType.bodySmall)
-                    .foregroundStyle(subtitleColor)
-                    .lineLimit(1)
+        WithPerceptionTracking {
+            let isCurrent = player.currentSong?.isSameTrackAs(song) == true
+            let isPlaying = isCurrent && player.isPlaying
+            HStack(spacing: 0) {
+                leading(isCurrent: isCurrent, isPlaying: isPlaying)
+                VStack(alignment: .leading, spacing: 2) {
+                    ExplicitSongTitle(song: song, font: CollectionsType.title, color: isCurrent ? activeTint : titleColor)
+                    Text([song.artist.isEmpty ? nil : song.artist, song.downloadFormat].compactMap { $0 }.joined(separator: " · "))
+                        .font(CollectionsType.bodySmall)
+                        .foregroundStyle(subtitleColor)
+                        .lineLimit(1)
+                }
+                .padding(.leading, 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if let downloadedTint {
+                    DownloadedBadge(videoId: song.videoId, tint: downloadedTint)
+                }
+                if isCurrent && trackNumber == nil {
+                    nowPlayingGlyph(isPlaying: isPlaying, size: 20)
+                        .padding(.leading, 8)
+                }
+                if let duration = song.durationText, !duration.isEmpty {
+                    Text(duration)
+                        .font(CollectionsType.label.weight(.medium).monospacedDigit())
+                        .foregroundStyle(subtitleColor)
+                        .padding(.leading, 8)
+                }
+                Button {
+                    Haptics.shared.play(.tap)
+                    onMore()
+                } label: {
+                    Image(systemName: AppSymbol.more)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 36, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L10n.more)
             }
-            .padding(.leading, 14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if let downloadedTint {
-                DownloadedBadge(videoId: song.videoId, tint: downloadedTint)
-            }
-            if isCurrent && trackNumber == nil {
-                nowPlayingGlyph(isPlaying: isPlaying, size: 20)
-                    .padding(.leading, 8)
-            }
-            if let duration = song.durationText, !duration.isEmpty {
-                Text(duration)
-                    .font(CollectionsType.label.weight(.medium).monospacedDigit())
-                    .foregroundStyle(subtitleColor)
-                    .padding(.leading, 8)
-            }
-            Button {
+            .padding(.horizontal, CollectionsMetrics.gutter)
+            .padding(.vertical, 4)
+            .background(isCurrent ? activeTint.opacity(0.14) : .clear)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onTap)
+            .onLongPressGesture(minimumDuration: 0.4) {
                 Haptics.shared.play(.tap)
                 onMore()
-            } label: {
-                Image(systemName: AppSymbol.more)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 36, height: 44)
-                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(L10n.more)
-        }
-        .padding(.horizontal, CollectionsMetrics.gutter)
-        .padding(.vertical, 4)
-        .background(isCurrent ? activeTint.opacity(0.14) : .clear)
-        .contentShape(Rectangle())
-        .onTapGesture(perform: onTap)
-        .onLongPressGesture(minimumDuration: 0.4) {
-            Haptics.shared.play(.tap)
-            onMore()
-        }
-        .modifier(SwipeToQueue(enabled: swipeToQueue, playNext: player.settings.swipeToPlayNext) {
-            player.queueFromSwipe(song)
-        })
-        .animation(.easeInOut(duration: 0.2), value: isCurrent)
-        .modifier(SongRowAccessibility(song: song, isCurrent: isCurrent, onTap: onTap, onMore: onMore))
-        .accessibilityAction(named: Text(player.settings.swipeToPlayNext ? L10n.playNext : L10n.addToQueue)) {
-            player.queueFromSwipe(song)
+            .modifier(SwipeToQueue(enabled: swipeToQueue, playNext: player.settings.swipeToPlayNext) {
+                player.queueFromSwipe(song)
+            })
+            .animation(.easeInOut(duration: 0.2), value: isCurrent)
+            .modifier(SongRowAccessibility(song: song, isCurrent: isCurrent, onTap: onTap, onMore: onMore))
+            .accessibilityAction(named: Text(player.settings.swipeToPlayNext ? L10n.playNext : L10n.addToQueue)) {
+                player.queueFromSwipe(song)
+            }
         }
     }
 
@@ -412,7 +427,7 @@ struct CollectionsSongRow: View {
         Image(systemName: isPlaying ? "waveform" : AppSymbol.play)
             .font(.system(size: size, weight: .semibold))
             .foregroundStyle(activeTint)
-            .symbolEffect(.variableColor.iterative, isActive: isPlaying)
+            .compatVariableColorIterative(isActive: isPlaying)
             .accessibilityLabel(L10n.nowPlaying)
     }
 }
@@ -426,39 +441,41 @@ struct CompactSongRow: View {
     let onMore: () -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
-            ArtworkImage(song: song, pixels: ArtworkSize.row, cornerRadius: 7)
-                .artworkFrame(48, cornerRadius: 7)
-            VStack(alignment: .leading, spacing: 0) {
-                ExplicitSongTitle(song: song, font: CollectionsType.title, color: palette.onBackgroundColor)
-                Text(song.artist)
-                    .font(CollectionsType.bodySmall)
-                    .foregroundStyle(palette.onBackgroundVariantColor)
-                    .lineLimit(1)
+        WithPerceptionTracking {
+            HStack(spacing: 12) {
+                ArtworkImage(song: song, pixels: ArtworkSize.row, cornerRadius: 7)
+                    .artworkFrame(48, cornerRadius: 7)
+                VStack(alignment: .leading, spacing: 0) {
+                    ExplicitSongTitle(song: song, font: CollectionsType.title, color: palette.onBackgroundColor)
+                    Text(song.artist)
+                        .font(CollectionsType.bodySmall)
+                        .foregroundStyle(palette.onBackgroundVariantColor)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                DownloadedBadge(videoId: song.videoId, tint: palette.accentColor)
+                Button {
+                    Haptics.shared.play(.tap)
+                    onMore()
+                } label: {
+                    Image(systemName: AppSymbol.more)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(palette.onBackgroundVariantColor)
+                        .frame(width: 36, height: 36)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L10n.more)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            DownloadedBadge(videoId: song.videoId, tint: palette.accentColor)
-            Button {
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onTap)
+            .onLongPressGesture(minimumDuration: 0.4) {
                 Haptics.shared.play(.tap)
                 onMore()
-            } label: {
-                Image(systemName: AppSymbol.more)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(palette.onBackgroundVariantColor)
-                    .frame(width: 36, height: 36)
-                    .contentShape(Circle())
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(L10n.more)
+            .modifier(SongRowAccessibility(song: song, isCurrent: false, onTap: onTap, onMore: onMore))
         }
-        .padding(.vertical, 4)
-        .contentShape(Rectangle())
-        .onTapGesture(perform: onTap)
-        .onLongPressGesture(minimumDuration: 0.4) {
-            Haptics.shared.play(.tap)
-            onMore()
-        }
-        .modifier(SongRowAccessibility(song: song, isCurrent: false, onTap: onTap, onMore: onMore))
     }
 }
 
@@ -472,14 +489,16 @@ struct SongRowAccessibility: ViewModifier {
     let onMore: () -> Void
 
     func body(content: Content) -> some View {
-        content
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(DetailText.songRowLabel(song))
-            .accessibilityValue(isCurrent ? L10n.nowPlaying : "")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityIdentifier("songRow")
-            .accessibilityAction { onTap() }
-            .accessibilityAction(named: Text(L10n.more), onMore)
+        WithPerceptionTracking {
+            content
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(DetailText.songRowLabel(song))
+                .accessibilityValue(isCurrent ? L10n.nowPlaying : "")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityIdentifier("songRow")
+                .accessibilityAction { onTap() }
+                .accessibilityAction(named: Text(L10n.more), onMore)
+        }
     }
 }
 
@@ -493,47 +512,49 @@ struct SuggestedSongRow: View {
     let onAdd: () -> Void
 
     var body: some View {
-        HStack(spacing: 0) {
-            ArtworkImage(song: song, pixels: ArtworkSize.row, cornerRadius: AppTheme.artCorner)
-                .artworkFrame(52, cornerRadius: AppTheme.artCorner)
-            VStack(alignment: .leading, spacing: 2) {
-                ExplicitSongTitle(song: song, font: CollectionsType.title, color: palette.onBackgroundColor)
-                Text(song.artist)
-                    .font(CollectionsType.bodySmall)
-                    .foregroundStyle(palette.onBackgroundVariantColor)
-                    .lineLimit(1)
+        WithPerceptionTracking {
+            HStack(spacing: 0) {
+                ArtworkImage(song: song, pixels: ArtworkSize.row, cornerRadius: AppTheme.artCorner)
+                    .artworkFrame(52, cornerRadius: AppTheme.artCorner)
+                VStack(alignment: .leading, spacing: 2) {
+                    ExplicitSongTitle(song: song, font: CollectionsType.title, color: palette.onBackgroundColor)
+                    Text(song.artist)
+                        .font(CollectionsType.bodySmall)
+                        .foregroundStyle(palette.onBackgroundVariantColor)
+                        .lineLimit(1)
+                }
+                .padding(.leading, 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                DownloadedBadge(videoId: song.videoId, tint: palette.accentColor)
+                Button {
+                    Haptics.shared.play(.toggleOn)
+                    onAdd()
+                } label: {
+                    Image(systemName: AppSymbol.plus)
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(palette.accentColor)
+                        .frame(width: 36, height: 36)
+                        .background(palette.accent.withAlpha(0.16).color, in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .padding(.leading, 8)
+                .accessibilityLabel(L10n.addToPlaylist)
+                .accessibilityIdentifier("suggested.add")
             }
-            .padding(.leading, 14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            DownloadedBadge(videoId: song.videoId, tint: palette.accentColor)
-            Button {
-                Haptics.shared.play(.toggleOn)
-                onAdd()
-            } label: {
-                Image(systemName: AppSymbol.plus)
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(palette.accentColor)
-                    .frame(width: 36, height: 36)
-                    .background(palette.accent.withAlpha(0.16).color, in: Circle())
-                    .contentShape(Circle())
+            .padding(.horizontal, CollectionsMetrics.gutter)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onTap)
+            .onLongPressGesture(minimumDuration: 0.4) {
+                Haptics.shared.play(.tap)
+                onMore()
             }
-            .buttonStyle(.plain)
-            .padding(.leading, 8)
-            .accessibilityLabel(L10n.addToPlaylist)
-            .accessibilityIdentifier("suggested.add")
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction(named: Text(L10n.addToPlaylist), onAdd)
+            .accessibilityAction(named: Text(L10n.more), onMore)
         }
-        .padding(.horizontal, CollectionsMetrics.gutter)
-        .padding(.vertical, 4)
-        .contentShape(Rectangle())
-        .onTapGesture(perform: onTap)
-        .onLongPressGesture(minimumDuration: 0.4) {
-            Haptics.shared.play(.tap)
-            onMore()
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction(named: Text(L10n.addToPlaylist), onAdd)
-        .accessibilityAction(named: Text(L10n.more), onMore)
     }
 }
 
@@ -544,28 +565,30 @@ struct SectionCard: View {
     var width: CGFloat? = CollectionsMetrics.shelfCardWidth
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Color.clear
-                .aspectRatio(1, contentMode: .fit)
-                .overlay {
-                    ArtworkImage(item.thumbnailUrl, pixels: ArtworkSize.card, cornerRadius: 10)
-                }
-                .background(palette.elevatedColor, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            Text(item.title)
-                .font(CollectionsType.title)
-                .foregroundStyle(palette.onBackgroundColor)
-                .lineLimit(1)
-                .padding(.top, 8)
-            Text(item.subtitle)
-                .font(CollectionsType.bodySmall)
-                .foregroundStyle(palette.onBackgroundVariantColor)
-                .lineLimit(1)
+        WithPerceptionTracking {
+            VStack(alignment: .leading, spacing: 0) {
+                Color.clear
+                    .aspectRatio(1, contentMode: .fit)
+                    .overlay {
+                        ArtworkImage(item.thumbnailUrl, pixels: ArtworkSize.card, cornerRadius: 10)
+                    }
+                    .background(palette.elevatedColor, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                Text(item.title)
+                    .font(CollectionsType.title)
+                    .foregroundStyle(palette.onBackgroundColor)
+                    .lineLimit(1)
+                    .padding(.top, 8)
+                Text(item.subtitle)
+                    .font(CollectionsType.bodySmall)
+                    .foregroundStyle(palette.onBackgroundVariantColor)
+                    .lineLimit(1)
+            }
+            .frame(width: width)
+            .frame(maxWidth: width == nil ? .infinity : nil, alignment: .leading)
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
         }
-        .frame(width: width)
-        .frame(maxWidth: width == nil ? .infinity : nil, alignment: .leading)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
     }
 }
 
@@ -574,11 +597,13 @@ struct RowDivider: View {
     var color: Color = Color(.separator)
 
     var body: some View {
-        Rectangle()
-            .fill(color)
-            .frame(height: 0.5)
-            .padding(.leading, CollectionsMetrics.rowDividerInset)
-            .accessibilityHidden(true)
+        WithPerceptionTracking {
+            Rectangle()
+                .fill(color)
+                .frame(height: 0.5)
+                .padding(.leading, CollectionsMetrics.rowDividerInset)
+                .accessibilityHidden(true)
+        }
     }
 }
 

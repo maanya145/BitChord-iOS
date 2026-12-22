@@ -85,7 +85,7 @@ final class AudioCacheRenditions: AutomixRenditionProvider, @unchecked Sendable 
     /// link can't cross volumes).
     static var defaultLinkDirectory: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appending(path: "AutomixRenditions", directoryHint: .isDirectory)
+            .appendingPath("AutomixRenditions", directoryHint: .isDirectory)
     }
 
     // MARK: AutomixRenditionProvider
@@ -174,11 +174,11 @@ final class AudioCacheRenditions: AutomixRenditionProvider, @unchecked Sendable 
     /// Deletes every link whose cache file is gone or was replaced. Cheap: one directory listing.
     func sweep() {
         let manager = FileManager.default
-        let names = (try? manager.contentsOfDirectory(atPath: linkDirectory.path(percentEncoded: false))) ?? []
+        let names = (try? manager.contentsOfDirectory(atPath: linkDirectory.compatPath(percentEncoded: false))) ?? []
         for name in names {
-            let url = linkDirectory.appending(path: name)
+            let url = linkDirectory.appendingPath(name)
             let base = url.deletingPathExtension().lastPathComponent
-            let data = cache.configuration.directory.appending(path: base + ".audio")
+            let data = cache.configuration.directory.appendingPath(base + ".audio")
             if !Self.sameFile(url, data) { try? manager.removeItem(at: url) }
         }
     }
@@ -187,10 +187,10 @@ final class AudioCacheRenditions: AutomixRenditionProvider, @unchecked Sendable 
     /// file for it.
     private func link(for key: AudioCacheKey) -> URL? {
         let base = Self.fileBase(for: key)
-        let data = cache.configuration.directory.appending(path: base + ".audio")
+        let data = cache.configuration.directory.appendingPath(base + ".audio")
         let manager = FileManager.default
-        guard manager.fileExists(atPath: data.path(percentEncoded: false)) else { return nil }
-        let link = linkDirectory.appending(path: base + "." + fileExtension(forEntryBase: base))
+        guard manager.fileExists(atPath: data.compatPath(percentEncoded: false)) else { return nil }
+        let link = linkDirectory.appendingPath(base + "." + fileExtension(forEntryBase: base))
         if Self.sameFile(link, data) { return link }
         try? manager.removeItem(at: link)
         do {
@@ -210,9 +210,9 @@ final class AudioCacheRenditions: AutomixRenditionProvider, @unchecked Sendable 
         let stale = lock.withLock { (linksByTrack[trackID] ?? []).subtracting(kept) }
         let manager = FileManager.default
         for name in stale {
-            let url = linkDirectory.appending(path: name)
+            let url = linkDirectory.appendingPath(name)
             let base = url.deletingPathExtension().lastPathComponent
-            let data = cache.configuration.directory.appending(path: base + ".audio")
+            let data = cache.configuration.directory.appendingPath(base + ".audio")
             if !Self.sameFile(url, data) { try? manager.removeItem(at: url) }
         }
         // Not capped: forgetting a track's names would leave its links (and their bytes) behind.
@@ -245,7 +245,7 @@ final class AudioCacheRenditions: AutomixRenditionProvider, @unchecked Sendable 
     }
 
     private func readExtension(forEntryBase base: String) -> String {
-        let record = cache.configuration.directory.appending(path: base + ".json")
+        let record = cache.configuration.directory.appendingPath(base + ".json")
         struct Index: Decodable { var mimeType: String? }
         let mime = (try? Data(contentsOf: record)).flatMap { try? JSONDecoder().decode(Index.self, from: $0) }?.mimeType
         return Self.fileExtension(forMimeType: mime)
@@ -281,7 +281,7 @@ final class AudioCacheRenditions: AutomixRenditionProvider, @unchecked Sendable 
     static func sameFile(_ a: URL, _ b: URL) -> Bool {
         var first = stat()
         var second = stat()
-        guard stat(a.path(percentEncoded: false), &first) == 0, stat(b.path(percentEncoded: false), &second) == 0 else { return false }
+        guard stat(a.compatPath(percentEncoded: false), &first) == 0, stat(b.compatPath(percentEncoded: false), &second) == 0 else { return false }
         return first.st_dev == second.st_dev && first.st_ino == second.st_ino
     }
 }

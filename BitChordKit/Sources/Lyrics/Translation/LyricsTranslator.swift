@@ -463,7 +463,7 @@ final class LyricsTranslationMemory: Sendable {
     }
 
     private let capacity: Int
-    private let state = OSAllocatedUnfairLock(initialState: State())
+    private let state = UnfairLock(initialState: State())
 
     init(capacity: Int) { self.capacity = capacity }
 

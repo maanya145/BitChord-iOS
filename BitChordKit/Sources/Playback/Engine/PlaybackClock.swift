@@ -10,10 +10,10 @@ protocol PlaybackClock: Sendable {
 }
 
 struct ContinuousPlaybackClock: PlaybackClock {
-    private static let origin = ContinuousClock.now
+    private static let origin = MonotonicClock.now
 
     var now: TimeInterval {
-        let elapsed = ContinuousClock.now - Self.origin
+        let elapsed = MonotonicClock.now - Self.origin
         return Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
     }
 }

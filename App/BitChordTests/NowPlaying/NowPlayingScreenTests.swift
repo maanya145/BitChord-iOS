@@ -97,7 +97,7 @@ final class NowPlayingScreenTests: XCTestCase {
         // Taken hold of part-way through the wait.
         model.scrub.release()
         let wait = Task { await model.hideLyricsControlsWhenIdle(after: .milliseconds(600)) }
-        try? await Task.sleep(for: .milliseconds(100))
+        try? await Task.sleep(span: .milliseconds(100))
         let released = model.lyricsControlsIdleKey
         model.volumeDragging = true
         XCTAssertNotEqual(model.lyricsControlsIdleKey, released, "taking hold of the volume does not start the wait over")
@@ -126,7 +126,7 @@ final class NowPlayingScreenTests: XCTestCase {
         await waitUntil("the deck is up under the lyrics") { host.view.accessibilityElement(labeled: L10n.widgetNext) != nil }
         attach(windowFrame(window, "np-lyrics-deck-up"), "lyrics, deck up")
         await waitUntil("the deck stood down", timeout: 8) { host.view.accessibilityElement(labeled: L10n.widgetNext) == nil }
-        try await Task.sleep(for: .milliseconds(600))
+        try await Task.sleep(span: .milliseconds(600))
         attach(windowFrame(window, "np-lyrics-deck-away"), "lyrics, deck away")
     }
 
@@ -279,7 +279,7 @@ final class NowPlayingScreenTests: XCTestCase {
         app.router.nowPlaying.open()
         AppSettings.shared.lastPlayerScreen = .main
         let host = hostInScene(NowPlayingScreen().nowPlayingEnvironment(app: app, harness: harness), test: self)
-        try await Task.sleep(for: .milliseconds(300))
+        try await Task.sleep(span: .milliseconds(300))
 
         app.router.present(.lyricsOffset)
         await waitUntil("the player took the request") { app.router.sheet == nil }
@@ -325,7 +325,7 @@ final class NowPlayingScreenTests: XCTestCase {
                     midway = windowFrame(window, "np-close-midway")
                 }
             }
-            try await Task.sleep(for: .milliseconds(8))
+            try await Task.sleep(span: .milliseconds(8))
         }
 
         XCTAssertNil(host.presentedViewController, "the player never went")

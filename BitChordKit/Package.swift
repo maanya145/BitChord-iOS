@@ -27,12 +27,21 @@ import PackageDescription
 
 let core: Target.Dependency = "BitChordCore"
 
+// iOS 15 backport layer. Every module depends on BitChordCompat (shims for APIs that arrived after
+// iOS 15: Duration/clocks, UnfairLock, URL helpers) and, through it, on swift-perception,
+// the backport of @Perceptible. BitChordCompat re-exports Perception, so `@Perceptible` is
+// available wherever a module is imported.
+let compat: Target.Dependency = "BitChordCompat"
+let perception: Target.Dependency = .product(name: "Perception", package: "swift-perception")
+let navigationBackport: Target.Dependency = .product(name: "NavigationBackport", package: "NavigationBackport")
+
 // ONNX Runtime runs Automix's two models (Beat This! beats, open-unmix vocals).
 // A static xcframework with iOS, iOS Simulator and macOS slices, so the package
 // tests still run on the Mac host.
 let onnxRuntime: Target.Dependency = .product(name: "onnxruntime", package: "onnxruntime-swift-package-manager")
 
 let modules: [(name: String, dependencies: [Target.Dependency])] = [
+    ("BitChordCompat", [perception, navigationBackport]),
     ("BitChordCore", []),
     ("InnerTube", [core]),
     ("StreamResolution", [core]),
@@ -76,7 +85,7 @@ let moduleResources: [String: [Resource]] = [
 let package = Package(
     name: "BitChordKit",
     defaultLocalization: "en",
-    platforms: [.iOS(.v17), .macOS(.v14)],
+    platforms: [.iOS(.v15), .macOS(.v12)],
     products: [
         .library(name: "BitChordKit", targets: modules.map(\.name)),
     ],
@@ -85,9 +94,17 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/amosavian/AMSMB2.git", from: "4.0.0"),
         .package(url: "https://github.com/microsoft/onnxruntime-swift-package-manager", exact: "1.24.2"),
+        // @Perceptible backport for iOS 13-16 (the app targets iOS 15).
+        .package(url: "https://github.com/pointfreeco/swift-perception", from: "2.0.0"),
+        // NavigationStack backport for iOS 15 (uses the system NavigationStack from iOS 16).
+        .package(url: "https://github.com/johnpatrickmorgan/NavigationBackport", from: "0.11.6"),
     ],
     targets: modules.map { module in
-        .target(name: module.name, dependencies: module.dependencies, resources: moduleResources[module.name])
+        .target(
+            name: module.name,
+            dependencies: module.dependencies + (module.name == "BitChordCompat" ? [] : [compat]),
+            resources: moduleResources[module.name]
+        )
     } + [
         // The Automix native analyzer (native/analyzer/*.cpp, C++17, AGPLv3) behind a
         // plain C header, so Swift imports it without C++ interop on any dependent.
@@ -97,12 +114,16 @@ let package = Package(
         .target(name: "AutomixAnalyzer", cxxSettings: [.unsafeFlags(["-O3"])]),
         // Shared test helpers (URLProtocol stubs, in-memory stores, fixture loading).
         // Only test targets depend on it; it never ships in the app.
-        .target(name: "BitChordTestSupport", dependencies: [core]),
+        .target(name: "BitChordTestSupport", dependencies: [core, compat]),
     ] + modules.map { module in
         let extra = extraTestDependencies[module.name] ?? []
+        // Every module's test target needs the compat layer alongside the module itself and
+        // BitChordTestSupport — except BitChordCompat's own test target, where `module.name` already
+        // is `compat`, and listing it twice more is just noise.
+        let compatDependency: [Target.Dependency] = module.name == "BitChordCompat" ? [] : [compat]
         return .testTarget(
             name: "\(module.name)Tests",
-            dependencies: [.target(name: module.name), "BitChordTestSupport"] + extra.map { Target.Dependency.target(name: $0) },
+            dependencies: [.target(name: module.name), "BitChordTestSupport"] + compatDependency + extra.map { Target.Dependency.target(name: $0) },
             resources: [.copy("Fixtures")],
             swiftSettings: extra.map { SwiftSetting.define("TEST_DEPENDENCY_\($0.uppercased())") }
         )

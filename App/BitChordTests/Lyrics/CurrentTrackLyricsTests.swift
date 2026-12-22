@@ -27,7 +27,7 @@ final class CurrentTrackLyricsTests: XCTestCase {
 
         func lyrics(for request: LyricsProviderRequest) async throws -> LyricsProviderAnswer? {
             counter.record(request.videoId)
-            try await Task.sleep(for: .milliseconds(20))
+            try await Task.sleep(span: .milliseconds(20))
             return lines.map { LyricsProviderAnswer(lines: $0) }
         }
     }
@@ -51,7 +51,7 @@ final class CurrentTrackLyricsTests: XCTestCase {
     }
 
     private func settle() async {
-        try? await Task.sleep(for: .milliseconds(300))
+        try? await Task.sleep(span: .milliseconds(300))
     }
 
     /// A track starts with the player closed: its lyrics are looked up then, once — the duration
@@ -79,7 +79,7 @@ final class CurrentTrackLyricsTests: XCTestCase {
         let app = makeNowPlayingApp(settings: settings)
         let host = renderLyricsView(
             LyricsPanel()
-                .environment(model.lyrics)
+                .environmentModel(model.lyrics)
                 .nowPlayingEnvironment(app: app, harness: harness),
             settings: settings
         )

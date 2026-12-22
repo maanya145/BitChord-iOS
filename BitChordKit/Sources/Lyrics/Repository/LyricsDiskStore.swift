@@ -17,8 +17,8 @@ public final class LyricsDiskStore: Sendable {
     /// `Application Support/BitChord/Lyrics`, kept out of device backups: everything in it can be
     /// fetched again.
     public static var standard: LyricsDiskStore {
-        LyricsDiskStore(directory: URL.applicationSupportDirectory.appending(path: "BitChord", directoryHint: .isDirectory)
-            .appending(path: "Lyrics", directoryHint: .isDirectory))
+        LyricsDiskStore(directory: URL.compatApplicationSupportDirectory.appendingPath("BitChord", directoryHint: .isDirectory)
+            .appendingPath("Lyrics", directoryHint: .isDirectory))
     }
 
     /// Bumped when the saved shape changes; a file of another version is treated as not saved.
@@ -34,7 +34,7 @@ public final class LyricsDiskStore: Sendable {
     private func file(for videoId: String) -> URL? {
         guard !videoId.isEmpty else { return nil }
         let name = SHA256.hash(data: Data(videoId.utf8)).map { String(format: "%02x", $0) }.joined()
-        return directory.appending(path: name + ".json")
+        return directory.appendingPath(name + ".json")
     }
 
     public func save(_ result: LyricsResult, for videoId: String) {

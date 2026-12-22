@@ -36,7 +36,7 @@ final class LandscapeLayoutTests: XCTestCase {
         let size = CGSize(width: 852, height: 393)
         let host = hostAndLayOut(
             LandscapePlayer(song: try XCTUnwrap(harness.player.currentSong), model: model, size: size)
-                .environment(model.lyrics)
+                .environmentModel(model.lyrics)
                 .nowPlayingEnvironment(app: app, harness: harness),
             size: size
         )
@@ -186,7 +186,7 @@ final class LandscapeArtworkFitTests: XCTestCase {
                     LandscapePlayer(song: song, model: model, size: size)
                         .environment(\.horizontalSizeClass, .regular)
                         .environment(\.verticalSizeClass, .regular)
-                        .environment(model.lyrics)
+                        .environmentModel(model.lyrics)
                         .nowPlayingEnvironment(app: app, harness: harness),
                     size: size
                 )
@@ -244,7 +244,7 @@ final class LandscapeArtworkFitTests: XCTestCase {
             UIColor(red: 1, green: 0, blue: 1, alpha: 1).setFill()
             context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         }
-        let url = directory.appending(path: "cover-\(width)x\(height).png")
+        let url = directory.appendingPath("cover-\(width)x\(height).png")
         try XCTUnwrap(image.pngData()).write(to: url)
         return url
     }

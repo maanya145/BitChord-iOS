@@ -107,7 +107,7 @@ final class LyricsShareSheetTests: XCTestCase {
     /// A save in flight owns the picture it was handed: reshaping the card underneath it would
     /// take that save's answer for the new one.
     func testTheStoryWaitsForASaveToFinish() async {
-        let (gate, gateContinuation) = AsyncStream<Void>.makeStream()
+        let (gate, gateContinuation) = AsyncStream<Void>.compatMakeStream()
         let model = LyricsShareModel(draw: { _ in UIImage() }, saver: { _ in
             for await _ in gate { break }
             return true

@@ -29,35 +29,37 @@ struct PlayerTopStrip: View {
     var onClose: () -> Void
 
     var body: some View {
-        ZStack(alignment: .top) {
-            Button(action: onClose) {
-                Capsule()
-                    .fill(Color.white.opacity(0.7))
-                    .frame(width: 38, height: 5)
-                    .shadow(color: .black.opacity(0.25), radius: 2)
-                    .frame(width: 88, height: 18)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(L10n.close)
-            .accessibilityIdentifier("nowPlaying.close")
-            if let caption, captionVisible {
-                Button(action: onCaption) {
-                    Text(caption)
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .shadow(color: .black.opacity(0.55), radius: 2, y: 1)
-                        .lineLimit(1)
-                        .padding(.horizontal, NowPlayingLayout.gutter)
+        WithPerceptionTracking {
+            ZStack(alignment: .top) {
+                Button(action: onClose) {
+                    Capsule()
+                        .fill(Color.white.opacity(0.7))
+                        .frame(width: 38, height: 5)
+                        .shadow(color: .black.opacity(0.25), radius: 2)
+                        .frame(width: 88, height: 18)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .padding(.top, 15)
-                .transition(.opacity)
-                .accessibilityIdentifier("nowPlaying.playingFrom")
+                .accessibilityLabel(L10n.close)
+                .accessibilityIdentifier("nowPlaying.close")
+                if let caption, captionVisible {
+                    Button(action: onCaption) {
+                        Text(caption)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .shadow(color: .black.opacity(0.55), radius: 2, y: 1)
+                            .lineLimit(1)
+                            .padding(.horizontal, NowPlayingLayout.gutter)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 15)
+                    .transition(.opacity)
+                    .accessibilityIdentifier("nowPlaying.playingFrom")
+                }
             }
+            .frame(maxWidth: .infinity)
+            .frame(height: 34, alignment: .top)
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: 34, alignment: .top)
     }
 }
 
@@ -90,54 +92,56 @@ struct PlayerCredits: View {
     /// The collapsed header over the lyrics or the queue: smaller, and it doesn't crawl.
     var compact = false
 
-    @Environment(PlayerController.self) private var player
-    @Environment(AppModel.self) private var app
-    @Environment(AppRouter.self) private var router
+    @EnvironmentModel(PlayerController.self) private var player
+    @EnvironmentModel(AppModel.self) private var app
+    @EnvironmentModel(AppRouter.self) private var router
     @State private var titleOverflowing = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: compact ? 0 : 1) {
-                HStack(spacing: 6) {
-                    PlayerMarqueeText(text: song.title, font: compact ? .headline : .title3.weight(.bold), enabled: !compact,
-                                onOverflowChange: { titleOverflowing = $0 })
-                        .accessibilityIdentifier("nowPlaying.title")
-                    if song.isExplicit == true {
-                        Image(systemName: AppSymbol.explicit)
-                            .font(.caption)
-                            .foregroundStyle(.white.opacity(0.8))
-                            .accessibilityHidden(true)
+        WithPerceptionTracking {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: compact ? 0 : 1) {
+                    HStack(spacing: 6) {
+                        PlayerMarqueeText(text: song.title, font: compact ? .headline : .title3.weight(.bold), enabled: !compact,
+                                    onOverflowChange: { titleOverflowing = $0 })
+                            .accessibilityIdentifier("nowPlaying.title")
+                        if song.isExplicit == true {
+                            Image(systemName: AppSymbol.explicit)
+                                .font(.caption)
+                                .foregroundStyle(.white.opacity(0.8))
+                                .accessibilityHidden(true)
+                        }
                     }
-                }
-                .contentShape(Rectangle())
-                .onTapGesture { open(song.albumId) }
-                .accessibilityAddTraits(song.albumId == nil ? [] : .isLink)
-                PlayerMarqueeText(text: song.artist, font: compact ? .subheadline.weight(.medium) : .title3.weight(.medium),
-                            color: .white.opacity(0.55), enabled: !compact,
-                            startDelay: titleOverflowing ? PlayerMarqueeText.artistStagger : 0)
                     .contentShape(Rectangle())
-                    .onTapGesture { open(song.artistId) }
-                    .accessibilityAddTraits(song.artistId == nil ? [] : .isLink)
-                    .accessibilityIdentifier("nowPlaying.artist")
-            }
-            .id("\(song.title)\u{1F}\(song.artist)")
-            .transition(.opacity)
-            .animation(.easeInOut(duration: 0.3), value: "\(song.title)\u{1F}\(song.artist)")
-            if app.accounts.isSignedIn && song.localUri == nil {
-                let liked = player.likeStatus(of: song) == .like
-                Button {
-                    Haptics.shared.play(liked ? .toggleOff : .toggleOn)
-                    player.toggleLike(song)
-                } label: {
-                    PlayerCircleGlyph(symbol: liked ? AppSymbol.heartFilled : AppSymbol.heart, active: liked)
+                    .onTapGesture { open(song.albumId) }
+                    .accessibilityAddTraits(song.albumId == nil ? [] : .isLink)
+                    PlayerMarqueeText(text: song.artist, font: compact ? .subheadline.weight(.medium) : .title3.weight(.medium),
+                                color: .white.opacity(0.55), enabled: !compact,
+                                startDelay: titleOverflowing ? PlayerMarqueeText.artistStagger : 0)
+                        .contentShape(Rectangle())
+                        .onTapGesture { open(song.artistId) }
+                        .accessibilityAddTraits(song.artistId == nil ? [] : .isLink)
+                        .accessibilityIdentifier("nowPlaying.artist")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(liked ? L10n.removeFromLiked : L10n.like)
-                .accessibilityIdentifier("nowPlaying.like")
+                .id("\(song.title)\u{1F}\(song.artist)")
+                .transition(.opacity)
+                .animation(.easeInOut(duration: 0.3), value: "\(song.title)\u{1F}\(song.artist)")
+                if app.accounts.isSignedIn && song.localUri == nil {
+                    let liked = player.likeStatus(of: song) == .like
+                    Button {
+                        Haptics.shared.play(liked ? .toggleOff : .toggleOn)
+                        player.toggleLike(song)
+                    } label: {
+                        PlayerCircleGlyph(symbol: liked ? AppSymbol.heartFilled : AppSymbol.heart, active: liked)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(liked ? L10n.removeFromLiked : L10n.like)
+                    .accessibilityIdentifier("nowPlaying.like")
+                }
+                PlayerMenuButton(model: model)
             }
-            PlayerMenuButton(model: model)
+            .frame(height: compact ? NowPlayingLayout.thumbSize : NowPlayingLayout.headerHeight)
         }
-        .frame(height: compact ? NowPlayingLayout.thumbSize : NowPlayingLayout.headerHeight)
     }
 
     private func open(_ browseId: String?) {
@@ -194,7 +198,7 @@ struct PlayerMenuEntry: Equatable {
 /// with `menuFromPlayer` — and, while the lyrics are up, the way into and out of the pick mode.
 struct PlayerMenuButton: View {
     let model: NowPlayingModel
-    @Environment(LyricsShareController.self) private var share: LyricsShareController?
+    @EnvironmentModelIfPresent(LyricsShareController.self) private var share: LyricsShareController?
 
     /// Android's `lyricsShareGlyphVisible`: the page has to be the lyrics, there has to be a card
     /// to make here, and the panel has to hold something to pick.
@@ -210,22 +214,24 @@ struct PlayerMenuButton: View {
     }
 
     var body: some View {
-        let entry = self.entry
-        Button {
-            Haptics.shared.play(entry.haptic)
-            switch entry.action {
-            case .menu: model.sheet = .songActions
-            case .startPick: share?.beginPicking()
-            case .cancelPick: share?.cancel()
+        WithPerceptionTracking {
+            let entry = self.entry
+            Button {
+                Haptics.shared.play(entry.haptic)
+                switch entry.action {
+                case .menu: model.sheet = .songActions
+                case .startPick: share?.beginPicking()
+                case .cancelPick: share?.cancel()
+                }
+            } label: {
+                PlayerCircleGlyph(symbol: entry.symbol)
             }
-        } label: {
-            PlayerCircleGlyph(symbol: entry.symbol)
+            .buttonStyle(.plain)
+            // The identifier stays the same handle for the disc wherever it leads; the label is what
+            // says which of the three it is.
+            .accessibilityLabel(entry.label)
+            .accessibilityIdentifier("nowPlaying.more")
         }
-        .buttonStyle(.plain)
-        // The identifier stays the same handle for the disc wherever it leads; the label is what
-        // says which of the three it is.
-        .accessibilityLabel(entry.label)
-        .accessibilityIdentifier("nowPlaying.more")
     }
 }
 
@@ -242,33 +248,35 @@ struct PlayerDeck: View {
     var showsActions = true
     var compact = false
 
-    @Environment(PlayerController.self) private var player
-    @Environment(AppModel.self) private var app
-    @Environment(AppSettings.self) private var settings
-    @Environment(AppRouter.self) private var router
+    @EnvironmentModel(PlayerController.self) private var player
+    @EnvironmentModel(AppModel.self) private var app
+    @EnvironmentModel(AppSettings.self) private var settings
+    @EnvironmentModel(AppRouter.self) private var router
 
     var body: some View {
-        VStack(spacing: 0) {
-            if model.panes.lyricsOpen {
-                PlayerLyricsStatus(session: model.lyrics) { model.sheet = .lyricsProvider }
-            } else {
-                PlayerLyricStrip(session: model.lyrics) {
-                    withAnimation(NowPlayingMotion.collapse) { model.panes.openLyrics() }
+        WithPerceptionTracking {
+            VStack(spacing: 0) {
+                if model.panes.lyricsOpen {
+                    PlayerLyricsStatus(session: model.lyrics) { model.sheet = .lyricsProvider }
+                } else {
+                    PlayerLyricStrip(session: model.lyrics) {
+                        withAnimation(NowPlayingMotion.collapse) { model.panes.openLyrics() }
+                    }
                 }
-            }
-            PlayerScrubberView(scrub: model.scrub, loading: player.isSwappingVersion, badge: PlayerQuality.badge(player: player, app: app))
-            Spacer().frame(height: (compact ? 0 : 8) + spread / 2)
-            PlayerTransport(compact: compact)
-            Spacer().frame(height: (compact ? 0 : 12) + spread / 2)
-            if settings.hideVolumeBar {
-                // The slot keeps its footprint: a display preference shouldn't move the controls.
-                Color.clear.frame(height: 32)
-            } else {
-                PlayerVolumeRow { model.volumeDragging = $0 }
-            }
-            if showsActions {
-                Spacer().frame(height: 6)
-                PlayerActions(song: song, model: model)
+                PlayerScrubberView(scrub: model.scrub, loading: player.isSwappingVersion, badge: PlayerQuality.badge(player: player, app: app))
+                Spacer().frame(height: (compact ? 0 : 8) + spread / 2)
+                PlayerTransport(compact: compact)
+                Spacer().frame(height: (compact ? 0 : 12) + spread / 2)
+                if settings.hideVolumeBar {
+                    // The slot keeps its footprint: a display preference shouldn't move the controls.
+                    Color.clear.frame(height: 32)
+                } else {
+                    PlayerVolumeRow { model.volumeDragging = $0 }
+                }
+                if showsActions {
+                    Spacer().frame(height: 6)
+                    PlayerActions(song: song, model: model)
+                }
             }
         }
     }
@@ -279,20 +287,22 @@ struct PlayerDeck: View {
 struct PlayerTransport: View {
     var compact = false
 
-    @Environment(PlayerController.self) private var player
+    @EnvironmentModel(PlayerController.self) private var player
 
     var body: some View {
-        let locked = player.controlsLocked
-        PlayerTransportRow(
-            isPlaying: player.playWhenReady,
-            isLoading: player.pipelineStatus == .resolving || player.isSwappingVersion,
-            previousEnabled: PlayerTransportState.previousEnabled(controlsLocked: locked, hasPrevious: player.hasPrevious, position: player.position),
-            nextEnabled: PlayerTransportState.nextEnabled(controlsLocked: locked, hasNext: player.hasNext),
-            compact: compact,
-            onPrevious: { player.previous() },
-            onPlayPause: { player.togglePlayPause() },
-            onNext: { player.next() }
-        )
+        WithPerceptionTracking {
+            let locked = player.controlsLocked
+            PlayerTransportRow(
+                isPlaying: player.playWhenReady,
+                isLoading: player.pipelineStatus == .resolving || player.isSwappingVersion,
+                previousEnabled: PlayerTransportState.previousEnabled(controlsLocked: locked, hasPrevious: player.hasPrevious, position: player.position),
+                nextEnabled: PlayerTransportState.nextEnabled(controlsLocked: locked, hasNext: player.hasNext),
+                compact: compact,
+                onPrevious: { player.previous() },
+                onPlayPause: { player.togglePlayPause() },
+                onNext: { player.next() }
+            )
+        }
     }
 }
 
@@ -301,38 +311,40 @@ struct PlayerActions: View {
     let song: Song
     let model: NowPlayingModel
 
-    @Environment(PlayerController.self) private var player
-    @Environment(AppModel.self) private var app
-    @Environment(AppRouter.self) private var router
+    @EnvironmentModel(PlayerController.self) private var player
+    @EnvironmentModel(AppModel.self) private var app
+    @EnvironmentModel(AppRouter.self) private var router
 
     var body: some View {
-        let output = AudioOutputStatus.shared.current
-        let accountName = app.accounts.activeProfile?.name
-        VStack(spacing: 12) {
-            PlayerActionRow(
-                panes: model.panes,
-                shuffleEnabled: player.shuffleEnabled,
-                repeatMode: player.repeatMode,
-                autoplayEnabled: player.isAutoplayEnabled,
-                party: model.party,
-                onToggleLyrics: { withAnimation(NowPlayingMotion.collapse) { model.panes.toggleLyrics() } },
-                onToggleQueue: { withAnimation(NowPlayingMotion.collapse) { model.panes.toggleQueue() } },
-                onToggleShuffle: { player.toggleShuffle() },
-                onCycleRepeat: { player.cycleRepeatMode() },
-                onToggleAutoplay: { player.toggleAutoplay() },
-                onOpenOutput: { model.sheet = .output },
-                onParty: openListenTogether
-            )
-            PlayerOutputCaption(
-                outputName: PlayerOutputLabel.activeName(of: output.outputs, accountName: accountName),
-                party: model.party,
-                shines: PlaybackQualityBadge.outputCaptionShines(
-                    stats: PlayerQuality.snapshot(player: player),
-                    output: output,
-                    inParty: model.party.inParty
-                ),
-                action: { if model.party.inParty { openListenTogether() } else { model.sheet = .output } }
-            )
+        WithPerceptionTracking {
+            let output = AudioOutputStatus.shared.current
+            let accountName = app.accounts.activeProfile?.name
+            VStack(spacing: 12) {
+                PlayerActionRow(
+                    panes: model.panes,
+                    shuffleEnabled: player.shuffleEnabled,
+                    repeatMode: player.repeatMode,
+                    autoplayEnabled: player.isAutoplayEnabled,
+                    party: model.party,
+                    onToggleLyrics: { withAnimation(NowPlayingMotion.collapse) { model.panes.toggleLyrics() } },
+                    onToggleQueue: { withAnimation(NowPlayingMotion.collapse) { model.panes.toggleQueue() } },
+                    onToggleShuffle: { player.toggleShuffle() },
+                    onCycleRepeat: { player.cycleRepeatMode() },
+                    onToggleAutoplay: { player.toggleAutoplay() },
+                    onOpenOutput: { model.sheet = .output },
+                    onParty: openListenTogether
+                )
+                PlayerOutputCaption(
+                    outputName: PlayerOutputLabel.activeName(of: output.outputs, accountName: accountName),
+                    party: model.party,
+                    shines: PlaybackQualityBadge.outputCaptionShines(
+                        stats: PlayerQuality.snapshot(player: player),
+                        output: output,
+                        inParty: model.party.inParty
+                    ),
+                    action: { if model.party.inParty { openListenTogether() } else { model.sheet = .output } }
+                )
+            }
         }
     }
 

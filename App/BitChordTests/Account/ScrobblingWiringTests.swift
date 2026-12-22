@@ -16,7 +16,7 @@ final class ScrobblingWiringTests: XCTestCase {
         let settings = makeTestSettings()
         settings.lastfmApiKey = "api-key"
         settings.lastfmSecret = "api-secret"
-        settings.lastfmEndpoint = server.baseURL.appending(path: "2.0/").absoluteString
+        settings.lastfmEndpoint = server.baseURL.appendingPath("2.0/").absoluteString
 
         let session = try await AccountScrobbling.liveLastfmSignIn(settings: settings)("maya", "hunter2")
 
@@ -106,7 +106,7 @@ final class ScrobblingWiringTests: XCTestCase {
         let second = Song(videoId: "brainz00004", title: "Next", artist: "B", durationText: "3:00")
 
         observer.playback(didStart: first, durationMs: 180_000, isPlaying: false, previous: nil, previousListened: false, previousPositionMs: 0)
-        try await Task.sleep(for: .milliseconds(300))
+        try await Task.sleep(span: .milliseconds(300))
         let pressedPlayMs = Int64(Date().timeIntervalSince1970 * 1_000)
         observer.playback(didChangePlaying: true, song: first, positionMs: 0, durationMs: 180_000)
         observer.playback(didStart: second, durationMs: 180_000, isPlaying: true, previous: first, previousListened: true, previousPositionMs: 180_000)

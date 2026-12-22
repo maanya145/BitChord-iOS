@@ -63,7 +63,7 @@ final class SearchTests: XCTestCase {
 
         search.rowAppeared(at: 9, of: 20)
         // Asserting that nothing is asked: give a request the time it would take to go out.
-        try await Task.sleep(for: .milliseconds(200))
+        try await Task.sleep(span: .milliseconds(200))
         XCTAssertFalse(catalog.calls.contains("continuation:page-2"), "eleven rows from the end is too soon")
 
         search.rowAppeared(at: 10, of: 20)
@@ -134,15 +134,15 @@ final class SearchTests: XCTestCase {
     func testCompletionsForTextThatWasTypedPastAreDropped() async throws {
         let catalog = ScriptedCatalog()
         catalog.suggestionsAnswer = { input in
-            if input == "bl" { try await Task.sleep(for: .milliseconds(80)) }
+            if input == "bl" { try await Task.sleep(span: .milliseconds(80)) }
             return ["\(input)!"]
         }
         let search = model(catalog)
         search.onQueryChange("bl")
-        try await Task.sleep(for: .milliseconds(20))
+        try await Task.sleep(span: .milliseconds(20))
         search.onQueryChange("blu")
         await waitUntil("suggestions for blu") { search.suggestions.first == "blu" }
-        try await Task.sleep(for: .milliseconds(120))
+        try await Task.sleep(span: .milliseconds(120))
         XCTAssertEqual(search.suggestions, ["blu", "blu!"])
     }
 
@@ -237,7 +237,7 @@ final class SearchTests: XCTestCase {
     func testOnlyTheNewestSearchLands() async throws {
         let catalog = ScriptedCatalog()
         catalog.searchAnswer = { query, _ in
-            if query == "slow" { try await Task.sleep(for: .milliseconds(120)) }
+            if query == "slow" { try await Task.sleep(span: .milliseconds(120)) }
             return .init(rows: [track(query)], continuation: nil)
         }
         let search = model(catalog)
@@ -246,7 +246,7 @@ final class SearchTests: XCTestCase {
         search.onQueryChange("quick")
         search.submit()
         await waitUntil("quick") { search.results?.value?.first?.song?.videoId == "quick" }
-        try await Task.sleep(for: .milliseconds(200))
+        try await Task.sleep(span: .milliseconds(200))
         XCTAssertEqual(search.results?.value?.first?.song?.videoId, "quick")
     }
 

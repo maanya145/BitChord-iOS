@@ -83,7 +83,7 @@ public enum LyricsTranslationTarget {
     /// zh-TW.
     public static func resolve(preferred: String, appLanguageTag: String) -> String {
         if !preferred.kIsBlank { return preferred }
-        let base = Locale(identifier: appLanguageTag).language.languageCode?.identifier ?? ""
+        let base = Locale(identifier: appLanguageTag).languageCode ?? ""
         return base.isEmpty ? "en" : base
     }
 

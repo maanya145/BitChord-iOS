@@ -36,7 +36,7 @@ final class LiveStreamMeasurementTests: XCTestCase {
                 last = measured
                 if measured.mimeType != nil && measured.bitrateKbps != nil { return measured }
             }
-            try await Task.sleep(for: .milliseconds(250))
+            try await Task.sleep(span: .milliseconds(250))
         }
         return try XCTUnwrap(last, "nothing measured within \(timeout) s")
     }

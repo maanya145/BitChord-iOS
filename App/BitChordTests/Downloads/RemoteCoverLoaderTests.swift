@@ -103,8 +103,11 @@ final class RemoteCoverLoaderTests: XCTestCase {
     /// A remote track's row scrolled back into view is a new view. Its first frame draws the cover
     /// the track already resolved, rather than the placeholder while the loader is asked again.
     /// ImageRenderer draws one frame and never runs the view's task.
+    ///
+    /// `ImageRenderer` is iOS 16+.
+    @available(iOS 16.0, *)
     func testARemoteRowDrawnAgainShowsItsResolvedCoverOnTheFirstFrame() async throws {
-        let file = makeTemporaryDirectory(self).appending(path: "cover.png")
+        let file = makeTemporaryDirectory(self).appendingPath("cover.png")
         let red = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { context in
             UIColor.red.setFill()
             context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))

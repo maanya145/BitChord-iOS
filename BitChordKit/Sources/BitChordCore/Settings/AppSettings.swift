@@ -1,5 +1,5 @@
 import Foundation
-import Observation
+import Perception
 
 // Ports data/settings/AppSettings.kt.
 //
@@ -14,7 +14,7 @@ import Observation
 ///
 /// Use ``shared`` in the app; tests build their own over an ephemeral suite and an
 /// ``InMemoryCredentialStore``. Assigning a property persists it immediately (write-through), and
-/// SwiftUI can bind to it directly (`@Bindable var settings`; `Toggle(isOn: $settings.autoplay)`).
+/// SwiftUI can bind to it directly (`@Perception.Bindable var settings`; `Toggle(isOn: $settings.autoplay)`).
 /// Values are normalised on assignment (clamped ranges, dependent switches), so read the property
 /// back rather than assuming what you wrote stuck.
 ///
@@ -24,7 +24,7 @@ import Observation
 ///
 /// Main-actor isolated: other actors read with `await settings.x`.
 @MainActor
-@Observable
+@Perceptible
 public final class AppSettings {
     /// The app's instance: `UserDefaults.standard` and the Keychain.
     public static let shared = AppSettings()
@@ -53,12 +53,12 @@ public final class AppSettings {
 
     // MARK: Storage
 
-    @ObservationIgnored private let defaults: UserDefaults
-    @ObservationIgnored private let credentials: CredentialStoring
-    @ObservationIgnored private let bundledLastfmAPIKey: String
-    @ObservationIgnored private let bundledLastfmSecret: String
+    @PerceptionIgnored private let defaults: UserDefaults
+    @PerceptionIgnored private let credentials: CredentialStoring
+    @PerceptionIgnored private let bundledLastfmAPIKey: String
+    @PerceptionIgnored private let bundledLastfmSecret: String
     /// True while reading from storage, so the read doesn't write every value straight back.
-    @ObservationIgnored private var isLoading = false
+    @PerceptionIgnored private var isLoading = false
 
     // MARK: Audio quality
 

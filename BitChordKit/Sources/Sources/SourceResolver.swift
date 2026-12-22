@@ -110,7 +110,7 @@ public final class SourceResolver: StreamResolving, @unchecked Sendable {
             case youTube(Result<ResolvedStream, Error>)
             case waitedLongEnough
         }
-        let started = ContinuousClock.now
+        let started = MonotonicClock.now
         func note(_ what: String) {
             SourcesLog.d("race for '\(target.title)': \(what) at \(TrackLog.ms(since: started))ms")
         }
@@ -493,7 +493,7 @@ public final class SourceResolver: StreamResolving, @unchecked Sendable {
                 group.addTask {
                     // One line per source asked, answer or not: a source that had nothing, or was
                     // cut off by another's answer, otherwise leaves no trace at all.
-                    let asked = ContinuousClock.now
+                    let asked = MonotonicClock.now
                     do {
                         var stream = try await self.matchAndStream(
                             source, target, tier,

@@ -94,6 +94,10 @@ struct WidgetCoverBackdrop: View {
 
 /// One transport glyph: a live App Intent button with a track, a plain dimmed glyph without one (so
 /// the tap falls through to the widget's URL and opens the app, like MediaWidget's `open` intent).
+///
+/// `AppIntent`-conforming types here are iOS 17+ (``SystemIntents``'s `AudioPlaybackIntent`s); see
+/// ``PlainWidgetControl`` for the iOS 15–16 fallback, which is always the plain dimmed glyph.
+@available(iOS 17.0, *)
 struct WidgetControl<Intent: AppIntent>: View {
     var intent: Intent
     var symbol: String
@@ -106,7 +110,39 @@ struct WidgetControl<Intent: AppIntent>: View {
     var isOn = false
 
     var body: some View {
-        let icon = Image(systemName: symbol)
+        let icon = PlainWidgetControl.glyph(
+            symbol: symbol, opacity: opacity, fillsWidth: fillsWidth, isOn: isOn, glyph: glyph, height: height
+        )
+        if isLive {
+            Button(intent: intent) { icon }
+                .buttonStyle(.plain)
+                .accessibilityLabel(label)
+        } else {
+            icon.accessibilityLabel(label)
+        }
+    }
+}
+
+/// ``WidgetControl`` below iOS 17: interactive widget buttons need iOS 17, so every glyph is the
+/// plain dimmed form and the tap falls through to the widget's URL, opening the app.
+struct PlainWidgetControl: View {
+    var symbol: String
+    var label: String
+    var opacity: Double
+    var glyph: CGFloat
+    var height: CGFloat
+    var fillsWidth = true
+    var isOn = false
+
+    var body: some View {
+        Self.glyph(symbol: symbol, opacity: opacity, fillsWidth: fillsWidth, isOn: isOn, glyph: glyph, height: height)
+            .accessibilityLabel(label)
+    }
+
+    fileprivate static func glyph(
+        symbol: String, opacity: Double, fillsWidth: Bool, isOn: Bool, glyph: CGFloat, height: CGFloat
+    ) -> some View {
+        Image(systemName: symbol)
             .font(.system(size: glyph, weight: .semibold))
             .foregroundStyle(.white)
             .opacity(opacity)
@@ -117,13 +153,6 @@ struct WidgetControl<Intent: AppIntent>: View {
                 if isOn { Circle().fill(.white.opacity(0.2)).frame(width: height, height: height) }
             }
             .contentShape(Rectangle())
-        if isLive {
-            Button(intent: intent) { icon }
-                .buttonStyle(.plain)
-                .accessibilityLabel(label)
-        } else {
-            icon.accessibilityLabel(label)
-        }
     }
 }
 
@@ -160,12 +189,21 @@ struct CompactWidgetView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 4)
             HStack(spacing: 0) {
-                WidgetControl(intent: PreviousTrackIntent(), symbol: "backward.fill", label: SharedStrings.widgetPrevious,
-                              opacity: face.opacity(.previous), isLive: face.hasTrack, glyph: 17, height: 40)
-                WidgetControl(intent: TogglePlaybackIntent(), symbol: face.toggleSymbol, label: face.toggleLabel,
-                              opacity: face.opacity(.togglePlayPause), isLive: face.hasTrack, glyph: 20, height: 40)
-                WidgetControl(intent: NextTrackIntent(), symbol: "forward.fill", label: SharedStrings.widgetNext,
-                              opacity: face.opacity(.next), isLive: face.hasTrack, glyph: 17, height: 40)
+                if #available(iOS 17.0, *) {
+                    WidgetControl(intent: PreviousTrackIntent(), symbol: "backward.fill", label: SharedStrings.widgetPrevious,
+                                  opacity: face.opacity(.previous), isLive: face.hasTrack, glyph: 17, height: 40)
+                    WidgetControl(intent: TogglePlaybackIntent(), symbol: face.toggleSymbol, label: face.toggleLabel,
+                                  opacity: face.opacity(.togglePlayPause), isLive: face.hasTrack, glyph: 20, height: 40)
+                    WidgetControl(intent: NextTrackIntent(), symbol: "forward.fill", label: SharedStrings.widgetNext,
+                                  opacity: face.opacity(.next), isLive: face.hasTrack, glyph: 17, height: 40)
+                } else {
+                    PlainWidgetControl(symbol: "backward.fill", label: SharedStrings.widgetPrevious,
+                                        opacity: face.opacity(.previous), glyph: 17, height: 40)
+                    PlainWidgetControl(symbol: face.toggleSymbol, label: face.toggleLabel,
+                                        opacity: face.opacity(.togglePlayPause), glyph: 20, height: 40)
+                    PlainWidgetControl(symbol: "forward.fill", label: SharedStrings.widgetNext,
+                                        opacity: face.opacity(.next), glyph: 17, height: 40)
+                }
             }
         }
         .padding(.horizontal, 8)
@@ -203,12 +241,21 @@ struct WideWidgetView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.trailing, 8)
-                WidgetControl(intent: PreviousTrackIntent(), symbol: "backward.fill", label: SharedStrings.widgetPrevious,
-                              opacity: face.opacity(.previous), isLive: face.hasTrack, glyph: 18, height: 44, fillsWidth: false)
-                WidgetControl(intent: TogglePlaybackIntent(), symbol: face.toggleSymbol, label: face.toggleLabel,
-                              opacity: face.opacity(.togglePlayPause), isLive: face.hasTrack, glyph: 22, height: 44, fillsWidth: false)
-                WidgetControl(intent: NextTrackIntent(), symbol: "forward.fill", label: SharedStrings.widgetNext,
-                              opacity: face.opacity(.next), isLive: face.hasTrack, glyph: 18, height: 44, fillsWidth: false)
+                if #available(iOS 17.0, *) {
+                    WidgetControl(intent: PreviousTrackIntent(), symbol: "backward.fill", label: SharedStrings.widgetPrevious,
+                                  opacity: face.opacity(.previous), isLive: face.hasTrack, glyph: 18, height: 44, fillsWidth: false)
+                    WidgetControl(intent: TogglePlaybackIntent(), symbol: face.toggleSymbol, label: face.toggleLabel,
+                                  opacity: face.opacity(.togglePlayPause), isLive: face.hasTrack, glyph: 22, height: 44, fillsWidth: false)
+                    WidgetControl(intent: NextTrackIntent(), symbol: "forward.fill", label: SharedStrings.widgetNext,
+                                  opacity: face.opacity(.next), isLive: face.hasTrack, glyph: 18, height: 44, fillsWidth: false)
+                } else {
+                    PlainWidgetControl(symbol: "backward.fill", label: SharedStrings.widgetPrevious,
+                                        opacity: face.opacity(.previous), glyph: 18, height: 44, fillsWidth: false)
+                    PlainWidgetControl(symbol: face.toggleSymbol, label: face.toggleLabel,
+                                        opacity: face.opacity(.togglePlayPause), glyph: 22, height: 44, fillsWidth: false)
+                    PlainWidgetControl(symbol: "forward.fill", label: SharedStrings.widgetNext,
+                                        opacity: face.opacity(.next), glyph: 18, height: 44, fillsWidth: false)
+                }
             }
             .frame(height: Self.band)
             .padding(.leading, 14)
@@ -250,21 +297,39 @@ struct PillWidgetView: View {
                     .lineLimit(1)
                     .padding(.horizontal, 10)
                 HStack(spacing: 0) {
-                    WidgetControl(intent: ToggleLikeIntent(), symbol: face.likeSymbol, label: face.likeLabel,
-                                  opacity: face.opacity(.like), isLive: face.hasTrack, glyph: 18, height: 38, fillsWidth: false)
-                    Spacer(minLength: 0)
-                    WidgetControl(intent: PreviousTrackIntent(), symbol: "backward.fill", label: SharedStrings.widgetPrevious,
-                                  opacity: face.opacity(.previous), isLive: face.hasTrack, glyph: 17, height: 38, fillsWidth: false)
-                    Spacer(minLength: 0)
-                    WidgetControl(intent: TogglePlaybackIntent(), symbol: face.toggleSymbol, label: face.toggleLabel,
-                                  opacity: face.opacity(.togglePlayPause), isLive: face.hasTrack, glyph: 21, height: 38, fillsWidth: false)
-                    Spacer(minLength: 0)
-                    WidgetControl(intent: NextTrackIntent(), symbol: "forward.fill", label: SharedStrings.widgetNext,
-                                  opacity: face.opacity(.next), isLive: face.hasTrack, glyph: 17, height: 38, fillsWidth: false)
-                    Spacer(minLength: 0)
-                    WidgetControl(intent: ToggleShuffleIntent(), symbol: "shuffle", label: face.shuffleLabel,
-                                  opacity: face.opacity(.shuffle), isLive: face.hasTrack, glyph: 16, height: 38, fillsWidth: false,
-                                  isOn: face.hasTrack && face.shuffleEnabled)
+                    if #available(iOS 17.0, *) {
+                        WidgetControl(intent: ToggleLikeIntent(), symbol: face.likeSymbol, label: face.likeLabel,
+                                      opacity: face.opacity(.like), isLive: face.hasTrack, glyph: 18, height: 38, fillsWidth: false)
+                        Spacer(minLength: 0)
+                        WidgetControl(intent: PreviousTrackIntent(), symbol: "backward.fill", label: SharedStrings.widgetPrevious,
+                                      opacity: face.opacity(.previous), isLive: face.hasTrack, glyph: 17, height: 38, fillsWidth: false)
+                        Spacer(minLength: 0)
+                        WidgetControl(intent: TogglePlaybackIntent(), symbol: face.toggleSymbol, label: face.toggleLabel,
+                                      opacity: face.opacity(.togglePlayPause), isLive: face.hasTrack, glyph: 21, height: 38, fillsWidth: false)
+                        Spacer(minLength: 0)
+                        WidgetControl(intent: NextTrackIntent(), symbol: "forward.fill", label: SharedStrings.widgetNext,
+                                      opacity: face.opacity(.next), isLive: face.hasTrack, glyph: 17, height: 38, fillsWidth: false)
+                        Spacer(minLength: 0)
+                        WidgetControl(intent: ToggleShuffleIntent(), symbol: "shuffle", label: face.shuffleLabel,
+                                      opacity: face.opacity(.shuffle), isLive: face.hasTrack, glyph: 16, height: 38, fillsWidth: false,
+                                      isOn: face.hasTrack && face.shuffleEnabled)
+                    } else {
+                        PlainWidgetControl(symbol: face.likeSymbol, label: face.likeLabel,
+                                            opacity: face.opacity(.like), glyph: 18, height: 38, fillsWidth: false)
+                        Spacer(minLength: 0)
+                        PlainWidgetControl(symbol: "backward.fill", label: SharedStrings.widgetPrevious,
+                                            opacity: face.opacity(.previous), glyph: 17, height: 38, fillsWidth: false)
+                        Spacer(minLength: 0)
+                        PlainWidgetControl(symbol: face.toggleSymbol, label: face.toggleLabel,
+                                            opacity: face.opacity(.togglePlayPause), glyph: 21, height: 38, fillsWidth: false)
+                        Spacer(minLength: 0)
+                        PlainWidgetControl(symbol: "forward.fill", label: SharedStrings.widgetNext,
+                                            opacity: face.opacity(.next), glyph: 17, height: 38, fillsWidth: false)
+                        Spacer(minLength: 0)
+                        PlainWidgetControl(symbol: "shuffle", label: face.shuffleLabel,
+                                            opacity: face.opacity(.shuffle), glyph: 16, height: 38, fillsWidth: false,
+                                            isOn: face.hasTrack && face.shuffleEnabled)
+                    }
                 }
                 .frame(height: 38)
             }

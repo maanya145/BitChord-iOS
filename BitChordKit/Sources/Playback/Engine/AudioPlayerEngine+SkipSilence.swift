@@ -94,7 +94,7 @@ extension AudioPlayerEngine {
         guard configuration.scansAheadForSilence else { return nil }
         let deadline = clock.now + timeout
         while silenceMaps[id] == nil, silenceScans[id] != nil, !silenceScanFailures.contains(id), clock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(15))
+            try? await Task.sleep(span: .milliseconds(15))
         }
         return silenceMaps[id]?.startPosition(policy: silencePolicy)
     }

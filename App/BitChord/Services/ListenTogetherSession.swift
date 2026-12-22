@@ -1,7 +1,7 @@
 import BitChordCore
 import Foundation
 import ListenTogether
-import Observation
+import Perception
 import Playback
 import PlaybackQueue
 
@@ -17,7 +17,7 @@ import PlaybackQueue
 /// and stopping the sync, the personal-queue stash — follows from the state stream by itself, so a
 /// party ended by the server (kicked, the party closed) cleans up exactly like a leave.
 @MainActor
-@Observable
+@Perceptible
 final class ListenTogetherSession {
     /// The party as the client last reported it.
     private(set) var state = PartySessionState()
@@ -28,14 +28,14 @@ final class ListenTogetherSession {
     /// The last create/join failure, for the screen to show; cleared by the next attempt.
     private(set) var lastError: PartyClientError?
 
-    @ObservationIgnored let client: PartyClient
-    @ObservationIgnored let sync: PartySyncCoordinator
-    @ObservationIgnored private weak var player: PlayerController?
-    @ObservationIgnored private var queue: PlaybackQueueController? { player?.queue }
-    @ObservationIgnored private var stateTask: Task<Void, Never>?
-    @ObservationIgnored private var lastCode: String?
+    @PerceptionIgnored let client: PartyClient
+    @PerceptionIgnored let sync: PartySyncCoordinator
+    @PerceptionIgnored private weak var player: PlayerController?
+    @PerceptionIgnored private var queue: PlaybackQueueController? { player?.queue }
+    @PerceptionIgnored private var stateTask: Task<Void, Never>?
+    @PerceptionIgnored private var lastCode: String?
     /// Whether the sync coordinator is running (tests).
-    @ObservationIgnored private(set) var isSyncing = false
+    @PerceptionIgnored private(set) var isSyncing = false
 
     init(client: PartyClient, sync: PartySyncCoordinator, player: PlayerController) {
         self.client = client
@@ -136,7 +136,7 @@ final class ListenTogetherSession {
     // MARK: State → queue and player
 
     /// The state being applied, so the next waits for it (see ``apply(_:)``).
-    @ObservationIgnored private var applying: Task<Void, Never>?
+    @PerceptionIgnored private var applying: Task<Void, Never>?
 
     /// Applies one party state: the queue's party context, the player's party mode, and on a
     /// change of party the stash hand-off and the sync coordinator's start or stop.

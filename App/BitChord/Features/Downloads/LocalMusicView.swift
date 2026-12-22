@@ -32,10 +32,10 @@ struct LocalMusicView: View {
     /// The three tabs, kept until the songs, the sort or the filter change: a selection toggled or
     /// the playing row moving on re-runs the body, and must not sort and group the folder again.
     @State private var listings = ViewMemo<LocalMusicListing.Input, LocalMusicListing>()
-    @Environment(AppModel.self) private var model
-    @Environment(PlayerController.self) private var player
-    @Environment(AppRouter.self) private var router
-    @Environment(AppSettings.self) private var settings
+    @EnvironmentModel(AppModel.self) private var model
+    @EnvironmentModel(PlayerController.self) private var player
+    @EnvironmentModel(AppRouter.self) private var router
+    @EnvironmentModel(AppSettings.self) private var settings
     @Environment(\.dismiss) private var dismiss
 
     init(title: String, browseId: String, songs: [Song], collections: [DownloadedCollection] = [],
@@ -63,48 +63,50 @@ struct LocalMusicView: View {
     }
 
     var body: some View {
-        let listing = listings.value(for: LocalMusicListing.Input(songs: songs, collections: collections, sort: sort,
-                                                                  query: state.query),
-                                     LocalMusicListing.init(_:))
-        VStack(spacing: 0) {
-            Group {
-                if state.isSelecting {
-                    selectionBar(listing)
-                } else {
-                    searchBar
-                }
-            }
-            .padding(.horizontal, AppTheme.gutter)
-            .padding(.top, 6)
-            .padding(.bottom, 4)
-            LocalTabRow(selection: state.tab) { tab in
-                if tab != state.tab { Haptics.shared.play(.select) }
-                withAnimation(.snappy(duration: 0.3)) { state.select(tab) }
-            }
-            content(listing)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
-        }
-        .animation(.snappy(duration: 0.25), value: state.isSelecting)
-        .background(Color(.systemBackground))
-        #if DEBUG
-        .task(id: songs.count) { applyDebugTargets(listing) }
-        #endif
-        // Android's BackHandlers: Back clears a selection, then leaves a drill-down, before it
-        // leaves the page. The system back button can't be intercepted, so it is swapped for one
-        // that asks the page first while there is something to undo.
-        .navigationBarBackButtonHidden(state.isSelecting || state.inDrillDown)
-        .toolbar {
-            if state.isSelecting || state.inDrillDown {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        withAnimation(.snappy(duration: 0.3)) { _ = state.back() }
-                    } label: {
-                        Image(systemName: "chevron.backward")
-                            .fontWeight(.semibold)
+        WithPerceptionTracking {
+            let listing = listings.value(for: LocalMusicListing.Input(songs: songs, collections: collections, sort: sort,
+                                                                      query: state.query),
+                                         LocalMusicListing.init(_:))
+            VStack(spacing: 0) {
+                Group {
+                    if state.isSelecting {
+                        selectionBar(listing)
+                    } else {
+                        searchBar
                     }
-                    .accessibilityLabel(L10n.back)
-                    .accessibilityIdentifier("downloads.back")
+                }
+                .padding(.horizontal, AppTheme.gutter)
+                .padding(.top, 6)
+                .padding(.bottom, 4)
+                LocalTabRow(selection: state.tab) { tab in
+                    if tab != state.tab { Haptics.shared.play(.select) }
+                    withAnimation(.compatSnappy(duration: 0.3)) { state.select(tab) }
+                }
+                content(listing)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+            }
+            .animation(.compatSnappy(duration: 0.25), value: state.isSelecting)
+            .background(Color(.systemBackground))
+            #if DEBUG
+            .task(id: songs.count) { applyDebugTargets(listing) }
+            #endif
+            // Android's BackHandlers: Back clears a selection, then leaves a drill-down, before it
+            // leaves the page. The system back button can't be intercepted, so it is swapped for one
+            // that asks the page first while there is something to undo.
+            .navigationBarBackButtonHidden(state.isSelecting || state.inDrillDown)
+            .toolbar {
+                if state.isSelecting || state.inDrillDown {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button {
+                            withAnimation(.compatSnappy(duration: 0.3)) { _ = state.back() }
+                        } label: {
+                            Image(systemName: "chevron.backward")
+                                .compatFontWeight(.semibold)
+                        }
+                        .accessibilityLabel(L10n.back)
+                        .accessibilityIdentifier("downloads.back")
+                    }
                 }
             }
         }
@@ -155,7 +157,7 @@ struct LocalMusicView: View {
             Button {
                 Haptics.shared.play(.select)
                 let next: LibraryViewType = viewType == .grid ? .list : .grid
-                withAnimation(.snappy(duration: 0.3)) {
+                withAnimation(.compatSnappy(duration: 0.3)) {
                     if state.isDownloads { settings.downloadedMusicViewType = next } else { settings.localMusicViewType = next }
                 }
             } label: {
@@ -169,13 +171,15 @@ struct LocalMusicView: View {
             .accessibilityIdentifier("downloads.viewType")
             Menu {
                 ForEach(LocalMusicSort.allCases, id: \.self) { option in
-                    Button {
-                        if state.isDownloads { settings.downloadedMusicSort = option } else { settings.localMusicSort = option }
-                    } label: {
-                        if option == sort {
-                            Label(option.label, systemImage: AppSymbol.check)
-                        } else {
-                            Text(option.label)
+                    WithPerceptionTracking {
+                        Button {
+                            if state.isDownloads { settings.downloadedMusicSort = option } else { settings.localMusicSort = option }
+                        } label: {
+                            if option == sort {
+                                Label(option.label, systemImage: AppSymbol.check)
+                            } else {
+                                Text(option.label)
+                            }
                         }
                     }
                 }
@@ -203,7 +207,7 @@ struct LocalMusicView: View {
                 withAnimation { state.selectAll(listing.sorted) }
             } label: {
                 Image(systemName: AppSymbol.check)
-                    .fontWeight(.semibold)
+                    .compatFontWeight(.semibold)
                     .frame(width: 40, height: 40)
                     .contentShape(Rectangle())
             }
@@ -221,16 +225,8 @@ struct LocalMusicView: View {
                 } label: {
                     // Android's text button, falling back to its icon alone when "Upload to WebDAV"
                     // and "Delete" don't both fit (large text sizes); VoiceOver reads the label.
-                    ViewThatFits(in: .horizontal) {
-                        Label(L10n.uploadToWebdav, systemImage: "square.and.arrow.up")
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(1)
-                            .fixedSize()
-                        Label(L10n.uploadToWebdav, systemImage: "square.and.arrow.up")
-                            .labelStyle(.iconOnly)
-                            .frame(width: 36, height: 40)
-                    }
-                    .contentShape(Rectangle())
+                    UploadActionLabel()
+                        .contentShape(Rectangle())
                 }
                 .disabled(count == 0)
                 .accessibilityIdentifier("downloads.upload")
@@ -266,7 +262,7 @@ struct LocalMusicView: View {
                 // Android drew "0 songs" until the listing arrived; placeholder rows say "loading"
                 // without claiming the folder is empty.
                 ScrollView { ListSkeleton(rows: 10).padding(.top, 8) }
-                    .scrollDisabled(true)
+                    .compatScrollDisabled(true)
             } else if listing.sorted.isEmpty, let emptyMessage {
                 // The tab row stays put rather than being swapped out, so the page still reads as
                 // itself while it says why it's empty.
@@ -322,7 +318,7 @@ struct LocalMusicView: View {
                 }
             }
         }
-        .scrollDismissesKeyboard(.immediately)
+        .compatScrollDismissesKeyboard(.immediately)
         .accessibilityIdentifier("downloads.songs")
     }
 
@@ -353,7 +349,7 @@ struct LocalMusicView: View {
                 }
             }
         }
-        .scrollDismissesKeyboard(.immediately)
+        .compatScrollDismissesKeyboard(.immediately)
         .accessibilityIdentifier("downloads.artists")
     }
 
@@ -366,8 +362,10 @@ struct LocalMusicView: View {
                     if albums.isEmpty { LocalMessageState(message: L10n.noLocalAlbums) }
                     LazyVGrid(columns: grid(minimum: 140), spacing: 16) {
                         ForEach(albums) { album in
-                            LocalAlbumCard(album: album, selected: state.isSelected(album),
-                                           onTap: { tap(album) }, onHold: { hold(album) })
+                            WithPerceptionTracking {
+                                LocalAlbumCard(album: album, selected: state.isSelected(album),
+                                               onTap: { tap(album) }, onHold: { hold(album) })
+                            }
                         }
                     }
                 }
@@ -381,14 +379,16 @@ struct LocalMusicView: View {
                         .padding(.vertical, 14)
                     if albums.isEmpty { LocalMessageState(message: L10n.noLocalAlbums) }
                     ForEach(albums) { album in
-                        LocalAlbumRow(album: album, selected: state.isSelected(album),
-                                      onTap: { tap(album) }, onHold: { hold(album) })
-                        LocalRowDivider()
+                        WithPerceptionTracking {
+                            LocalAlbumRow(album: album, selected: state.isSelected(album),
+                                          onTap: { tap(album) }, onHold: { hold(album) })
+                            LocalRowDivider()
+                        }
                     }
                 }
             }
         }
-        .scrollDismissesKeyboard(.immediately)
+        .compatScrollDismissesKeyboard(.immediately)
         .accessibilityIdentifier("downloads.albums")
     }
 
@@ -396,15 +396,17 @@ struct LocalMusicView: View {
         ScrollView {
             VStack(spacing: 0) {
                 DrillDownHeader(drill: drill,
-                                onBack: { withAnimation(.snappy(duration: 0.3)) { state.leaveDrillDown() } },
+                                onBack: { withAnimation(.compatSnappy(duration: 0.3)) { state.leaveDrillDown() } },
                                 onMore: { openMenu(drill.label, drill.songs) })
                 DrillDownActions(onShuffle: { shuffle(drill.songs) }, onPlay: { play(drill.songs, at: 0) })
                 if isGrid {
                     LazyVGrid(columns: grid(minimum: 140), spacing: 16) {
                         ForEach(IndexedSong.list(drill.songs)) { row in
-                            let index = row.index, song = row.song
-                            songCard(song, in: drill.songs, at: index, fromDrillDown: true)
-                                .prefetchingCovers(after: index, in: drill.songs, pixels: ArtworkSize.card, covers: Self.cover)
+                            WithPerceptionTracking {
+                                let index = row.index, song = row.song
+                                songCard(song, in: drill.songs, at: index, fromDrillDown: true)
+                                    .prefetchingCovers(after: index, in: drill.songs, pixels: ArtworkSize.card, covers: Self.cover)
+                            }
                         }
                     }
                     .padding(.horizontal, AppTheme.gutter)
@@ -412,9 +414,11 @@ struct LocalMusicView: View {
                 } else {
                     LazyVStack(spacing: 0) {
                         ForEach(IndexedSong.list(drill.songs)) { row in
-                            let index = row.index, song = row.song
-                            songRow(song, in: drill.songs, at: index, number: index + 1, fromDrillDown: true)
-                            if index < drill.songs.count - 1 { LocalRowDivider() }
+                            WithPerceptionTracking {
+                                let index = row.index, song = row.song
+                                songRow(song, in: drill.songs, at: index, number: index + 1, fromDrillDown: true)
+                                if index < drill.songs.count - 1 { LocalRowDivider() }
+                            }
                         }
                     }
                 }
@@ -470,21 +474,21 @@ struct LocalMusicView: View {
     }
 
     private func hold(_ song: Song, fromDrillDown: Bool) {
-        let selected = withAnimation(.snappy(duration: 0.25)) { state.hold(song, fromDrillDown: fromDrillDown) }
+        let selected = withAnimation(.compatSnappy(duration: 0.25)) { state.hold(song, fromDrillDown: fromDrillDown) }
         if !selected { router.present(.songActions(song)) }
     }
 
     private func tap(_ album: LocalAlbumGroup) {
-        withAnimation(.snappy(duration: 0.3)) { state.tap(album) }
+        withAnimation(.compatSnappy(duration: 0.3)) { state.tap(album) }
     }
 
     private func hold(_ album: LocalAlbumGroup) {
-        let selected = withAnimation(.snappy(duration: 0.25)) { state.hold(album) }
+        let selected = withAnimation(.compatSnappy(duration: 0.25)) { state.hold(album) }
         if !selected { openMenu(album.title, album.songs) }
     }
 
     private func open(_ artist: LocalArtistGroup) {
-        withAnimation(.snappy(duration: 0.3)) { state.open(artist) }
+        withAnimation(.compatSnappy(duration: 0.3)) { state.open(artist) }
     }
 
     private func play(_ list: [Song], at index: Int) {
@@ -524,39 +528,43 @@ struct LocalTabRow: View {
     @Namespace private var indicator
 
     var body: some View {
-        HStack(spacing: 0) {
-            ForEach(LocalMusicState.Tab.allCases) { tab in
-                let selected = tab == selection
-                Button {
-                    onSelect(tab)
-                } label: {
-                    VStack(spacing: 0) {
-                        Label(tab.title, systemImage: tab.symbol)
-                            .font(.subheadline.weight(.semibold))
-                            .labelStyle(TabLabelStyle())
-                            .foregroundStyle(selected ? Color.accentColor : .secondary)
-                            .padding(.vertical, 12)
-                            .padding(.horizontal, 4)
-                            .frame(maxWidth: .infinity)
-                        ZStack {
-                            if selected {
-                                Capsule()
-                                    .fill(Color.accentColor)
-                                    .frame(height: 3)
-                                    .matchedGeometryEffect(id: "indicator", in: indicator)
+        WithPerceptionTracking {
+            HStack(spacing: 0) {
+                ForEach(LocalMusicState.Tab.allCases) { tab in
+                    WithPerceptionTracking {
+                        let selected = tab == selection
+                        Button {
+                            onSelect(tab)
+                        } label: {
+                            VStack(spacing: 0) {
+                                Label(tab.title, systemImage: tab.symbol)
+                                    .font(.subheadline.weight(.semibold))
+                                    .labelStyle(TabLabelStyle())
+                                    .foregroundStyle(selected ? Color.accentColor : .secondary)
+                                    .padding(.vertical, 12)
+                                    .padding(.horizontal, 4)
+                                    .frame(maxWidth: .infinity)
+                                ZStack {
+                                    if selected {
+                                        Capsule()
+                                            .fill(Color.accentColor)
+                                            .frame(height: 3)
+                                            .matchedGeometryEffect(id: "indicator", in: indicator)
+                                    }
+                                }
+                                .frame(height: 3)
                             }
+                            .contentShape(Rectangle())
                         }
-                        .frame(height: 3)
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? [.isSelected] : [])
+                        .accessibilityIdentifier("downloads.tab.\(tab)")
                     }
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? [.isSelected] : [])
-                .accessibilityIdentifier("downloads.tab.\(tab)")
             }
-        }
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(Color(.separator)).frame(height: 0.5)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(Color(.separator)).frame(height: 0.5)
+            }
         }
     }
 
@@ -594,11 +602,13 @@ struct IndexedSong: Identifiable {
 /// The hairline between rows, inset to the text (ROW_DIVIDER_INSET).
 private struct LocalRowDivider: View {
     var body: some View {
-        Rectangle()
-            .fill(Color(.separator).opacity(0.5))
-            .frame(height: 0.5)
-            .padding(.leading, AppTheme.gutter + 52 + 14)
-            .accessibilityHidden(true)
+        WithPerceptionTracking {
+            Rectangle()
+                .fill(Color(.separator).opacity(0.5))
+                .frame(height: 0.5)
+                .padding(.leading, AppTheme.gutter + 52 + 14)
+                .accessibilityHidden(true)
+        }
     }
 }
 
@@ -610,60 +620,62 @@ private struct DrillDownHeader: View {
     let onMore: () -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Button(action: onBack) {
-                    Image(systemName: "arrow.backward")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Circle())
+        WithPerceptionTracking {
+            VStack(spacing: 0) {
+                HStack {
+                    Button(action: onBack) {
+                        Image(systemName: "arrow.backward")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L10n.back)
+                    .accessibilityIdentifier("downloads.drillDown.back")
+                    Spacer()
+                    Button(action: onMore) {
+                        Image(systemName: AppSymbol.more)
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L10n.more)
+                    .accessibilityIdentifier("downloads.drillDown.more")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L10n.back)
-                .accessibilityIdentifier("downloads.drillDown.back")
-                Spacer()
-                Button(action: onMore) {
-                    Image(systemName: AppSymbol.more)
-                        .font(.system(size: 18, weight: .semibold))
+                .padding(.leading, 6)
+                .padding(.trailing, AppTheme.gutter)
+                ZStack {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.secondary.opacity(0.18))
+                    Image(systemName: drill.artworkUrl == nil ? "person.fill" : "square.stack.fill")
+                        .font(.system(size: 56))
                         .foregroundStyle(.secondary)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Circle())
+                    if let artwork = drill.artworkUrl {
+                        ArtworkImage(artwork, pixels: ArtworkSize.card, cornerRadius: 16)
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L10n.more)
-                .accessibilityIdentifier("downloads.drillDown.more")
-            }
-            .padding(.leading, 6)
-            .padding(.trailing, AppTheme.gutter)
-            ZStack {
-                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.secondary.opacity(0.18))
-                Image(systemName: drill.artworkUrl == nil ? "person.fill" : "square.stack.fill")
-                    .font(.system(size: 56))
+                .frame(width: 188, height: 188)
+                .padding(.top, 4)
+                .accessibilityHidden(true)
+                Text(drill.label)
+                    .font(.title.bold())
+                    .lineLimit(1)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, AppTheme.gutter)
+                    .padding(.top, 14)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("downloads.drillDown.title")
+                Text(subtitle)
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
-                if let artwork = drill.artworkUrl {
-                    ArtworkImage(artwork, pixels: ArtworkSize.card, cornerRadius: 16)
-                }
+                    .multilineTextAlignment(.center)
             }
-            .frame(width: 188, height: 188)
-            .padding(.top, 4)
-            .accessibilityHidden(true)
-            Text(drill.label)
-                .font(.title.bold())
-                .lineLimit(1)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, AppTheme.gutter)
-                .padding(.top, 14)
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("downloads.drillDown.title")
-            Text(subtitle)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 6)
+            .padding(.bottom, 12)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 6)
-        .padding(.bottom, 12)
     }
 
     /// "Artist · 12 tracks" for an artist (no cover), "12 tracks" for a release.
@@ -679,33 +691,54 @@ private struct DrillDownActions: View {
     let onPlay: () -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
-            Button(action: onShuffle) {
-                Image(systemName: AppSymbol.shuffle)
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .frame(width: 50, height: 50)
-                    .background(.regularMaterial, in: Circle())
-                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5))
+        WithPerceptionTracking {
+            HStack(spacing: 10) {
+                Button(action: onShuffle) {
+                    Image(systemName: AppSymbol.shuffle)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 50, height: 50)
+                        .background(.regularMaterial, in: Circle())
+                        .overlay(Circle().strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L10n.shuffle)
+                .accessibilityIdentifier("downloads.drillDown.shuffle")
+                Button(action: onPlay) {
+                    Label(L10n.play, systemImage: AppSymbol.play)
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 32)
+                        .frame(minHeight: 50)
+                        .background(.regularMaterial, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("downloads.drillDown.play")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(L10n.shuffle)
-            .accessibilityIdentifier("downloads.drillDown.shuffle")
-            Button(action: onPlay) {
-                Label(L10n.play, systemImage: AppSymbol.play)
-                    .font(.callout.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 32)
-                    .frame(minHeight: 50)
-                    .background(.regularMaterial, in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5))
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("downloads.drillDown.play")
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, AppTheme.gutter)
+            .padding(.vertical, 10)
+            .padding(.bottom, 4)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, AppTheme.gutter)
-        .padding(.vertical, 10)
-        .padding(.bottom, 4)
+    }
+}
+
+/// The upload button's label: text and icon, or the icon alone at large text sizes. (`ViewThatFits`
+/// measures this; iOS 15 has no such container, so the type size decides.)
+private struct UploadActionLabel: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        if dynamicTypeSize >= .xxLarge {
+            Label(L10n.uploadToWebdav, systemImage: "square.and.arrow.up")
+                .labelStyle(.iconOnly)
+                .frame(width: 36, height: 40)
+        } else {
+            Label(L10n.uploadToWebdav, systemImage: "square.and.arrow.up")
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .fixedSize()
+        }
     }
 }

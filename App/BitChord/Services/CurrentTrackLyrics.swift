@@ -1,7 +1,7 @@
 import BitChordCore
 import Foundation
 import Lyrics
-import Observation
+import Perception
 
 /// The lyrics for whatever is playing, owned by the app rather than by the player screen
 /// (Android: the lyrics state in `MainViewModel`, fed by the `LaunchedEffect` in MainActivity's
@@ -15,15 +15,15 @@ import Observation
 /// as long as the track is current. The Now Playing strip, the lyrics panel and the provider sheet
 /// all read ``session``.
 @MainActor
-@Observable
+@Perceptible
 final class CurrentTrackLyrics {
     /// The current track's lyrics.
     private(set) var session: LyricsSession
     /// Which track ``session`` belongs to.
-    @ObservationIgnored private(set) var trackId: String?
+    @PerceptionIgnored private(set) var trackId: String?
 
-    @ObservationIgnored private let makeSession: @MainActor () -> LyricsSession
-    @ObservationIgnored private var tracker: ChangeTracker?
+    @PerceptionIgnored private let makeSession: @MainActor () -> LyricsSession
+    @PerceptionIgnored private var tracker: ChangeTracker?
 
     /// What re-runs the lookup, as in Android's `LaunchedEffect(song.videoId, player.durationMs,
     /// syncedLyrics, lyricsSources)`: the track, the player's own length (it lands a beat after

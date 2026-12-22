@@ -12,7 +12,7 @@ final class SourceRecoveryWiringTests: XCTestCase {
     func testADownloadWhoseFileIsGoneStreamsInstead() async throws {
         let harness = PlayerHarness(test: self)
         let song = try harness.song("goneDownload", seconds: 8)
-        let gone = harness.directory.appending(path: "gone.m4a")
+        let gone = harness.directory.appendingPath("gone.m4a")
         // The library said the file was there when the queue was built; it is not when it opens.
         var forgotten: [String] = []
         harness.factory.savedFile = { _ in forgotten.isEmpty ? SavedAudioFile(url: gone, isYouTubeOrigin: false) : nil }
@@ -36,7 +36,7 @@ final class SourceRecoveryWiringTests: XCTestCase {
 
     func testARowWhoseIdIsTheMissingPathHasNoStreamToFallBackOn() async {
         let harness = PlayerHarness(test: self)
-        let path = harness.directory.appending(path: "device-track.m4a").path
+        let path = harness.directory.appendingPath("device-track.m4a").path
         let song = Song(videoId: path, title: "Device", artist: "A")
         let item = harness.factory.item(for: song)
 
@@ -49,7 +49,7 @@ final class SourceRecoveryWiringTests: XCTestCase {
         let cache = try makeTestCache(in: makeTemporaryDirectory(self))
         let harness = PlayerHarness(test: self, cache: cache)
         let song = try harness.song("dyingStream", seconds: 6)
-        let filled = await cache.fillFullyCachedYouTube(song.videoId, from: harness.directory.appending(path: "dyingStream.m4a"))
+        let filled = await cache.fillFullyCachedYouTube(song.videoId, from: harness.directory.appendingPath("dyingStream.m4a"))
         XCTAssertTrue(filled)
         let item = harness.factory.item(for: song)
 
@@ -66,7 +66,7 @@ final class SourceRecoveryWiringTests: XCTestCase {
         let cache = try makeTestCache(in: makeTemporaryDirectory(self))
         let harness = PlayerHarness(test: self, cache: cache)
         let song = try harness.song("networkFault", seconds: 6)
-        let file = harness.directory.appending(path: "networkFault.m4a")
+        let file = harness.directory.appendingPath("networkFault.m4a")
         let filled = await cache.fillFullyCachedYouTube(song.videoId, from: file)
         XCTAssertTrue(filled)
         let partial = AudioCacheKey.substitute(videoId: song.videoId, atmosAllowed: true)
@@ -86,7 +86,7 @@ final class SourceRecoveryWiringTests: XCTestCase {
         let youTube = FakeStreamResolver()
         let harness = PlayerHarness(test: self, youTube: youTube)
         let id = "deadSubstitute"
-        let dead = harness.directory.appending(path: "\(id).m4a")
+        let dead = harness.directory.appendingPath("\(id).m4a")
         try Data(repeating: 0x5A, count: 4_096).write(to: dead)
         harness.resolver.serve(id, from: dead, origin: .addon)
         youTube.serve(id, from: try TestAudio.tone(seconds: 8, in: harness.directory, name: "\(id)-youtube"), origin: .youtube)
@@ -107,8 +107,8 @@ final class SourceRecoveryWiringTests: XCTestCase {
         let youTube = FakeStreamResolver()
         let harness = PlayerHarness(test: self, youTube: youTube)
         let song = try harness.song("deadUpgrade", seconds: 20, origin: .youtube)
-        youTube.serve(song.videoId, from: harness.directory.appending(path: "deadUpgrade.m4a"), origin: .youtube)
-        let dead = harness.directory.appending(path: "deadUpgrade-flac.m4a")
+        youTube.serve(song.videoId, from: harness.directory.appendingPath("deadUpgrade.m4a"), origin: .youtube)
+        let dead = harness.directory.appendingPath("deadUpgrade-flac.m4a")
         try Data(repeating: 0x5A, count: 4_096).write(to: dead)
         harness.player.play([song], startAt: 0)
         await waitUntil("playing") { harness.engine.isPlaying && harness.engine.position >= 1 }
@@ -134,7 +134,7 @@ final class SourceRecoveryWiringTests: XCTestCase {
         let youTube = FakeStreamResolver()
         let harness = PlayerHarness(test: self, cache: cache, request: { StreamRequest(tier: .best) }, streams: streams, youTube: youTube)
         let song = try harness.song("resetWhole", seconds: 6)
-        let file = harness.directory.appending(path: "resetWhole.m4a")
+        let file = harness.directory.appendingPath("resetWhole.m4a")
         streams.answer = ResolvedStream(url: file, origin: .addon, mimeType: "audio/mp4", format: StreamFormat(codec: "flac"))
         let whole = AudioCacheKey.substitute(videoId: song.videoId, atmosAllowed: true)
         let filled = await cache.cacheCompletely(whole, source: InMemoryAudioSource(data: try Data(contentsOf: file), mimeType: "audio/mp4"))

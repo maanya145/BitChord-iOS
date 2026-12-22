@@ -146,6 +146,13 @@
         "identifier": "PlaybackPolicyTests",
         "name": "PlaybackPolicyTests"
       }
+    },
+    {
+      "target": {
+        "containerPath": "container:../BitChordKit",
+        "identifier": "BitChordCompatTests",
+        "name": "BitChordCompatTests"
+      }
     }
   ],
   "version": 1

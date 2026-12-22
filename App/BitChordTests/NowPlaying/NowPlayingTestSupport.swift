@@ -32,11 +32,11 @@ extension View {
     @MainActor
     func nowPlayingEnvironment(app: AppModel, harness: PlayerHarness) -> some View {
         environment(app)
-            .environment(harness.player)
-            .environment(app.router)
-            .environment(harness.settings)
-            .environment(app.likeState)
-            .environment(app.searchHistory)
+            .environmentModel(harness.player)
+            .environmentModel(app.router)
+            .environmentModel(harness.settings)
+            .environmentModel(app.likeState)
+            .environmentModel(app.searchHistory)
     }
 }
 
@@ -85,7 +85,7 @@ func enableAccessibilityTree() async {
     accessibilityTreeEnabled = true
     enableAutomation()
     // The switch is delivered through the main queue: let it through before hosting anything.
-    try? await Task.sleep(for: .milliseconds(500))
+    try? await Task.sleep(span: .milliseconds(500))
 }
 
 @MainActor
@@ -154,7 +154,7 @@ func renderedLabelsSettling<V: View>(_ host: UIHostingController<V>) async -> [S
     for _ in 0..<20 {
         let labels = host.view.renderedLabels
         if !labels.isEmpty { return labels }
-        try? await Task.sleep(for: .milliseconds(100))
+        try? await Task.sleep(span: .milliseconds(100))
     }
     return host.view.renderedLabels
 }

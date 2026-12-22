@@ -113,7 +113,7 @@ final class ReadAheadTests: XCTestCase {
         await eventually { calls.all == ["a"] }
 
         await cache.prefetch(items)
-        try await Task.sleep(for: .milliseconds(100))
+        try await Task.sleep(span: .milliseconds(100))
 
         XCTAssertEqual(calls.all, ["a"])
     }
@@ -165,7 +165,7 @@ final class ReadAheadTests: XCTestCase {
 
         await cache.prefetch([])
         await cache.prefetch(items)
-        try await Task.sleep(for: .milliseconds(300))
+        try await Task.sleep(span: .milliseconds(300))
 
         XCTAssertEqual(calls.all, ["a", "b"])
     }
@@ -201,7 +201,7 @@ final class ReadAheadTests: XCTestCase {
         await eventually { await cache.isFullyCached(second) }
         await eventually { !(await cache.store.isFetching(first)) }
         let stoppedAt = slow.delivered
-        try await Task.sleep(for: .milliseconds(100))
+        try await Task.sleep(span: .milliseconds(100))
         XCTAssertEqual(slow.delivered, stoppedAt, "the skipped-past track stops downloading")
         let firstComplete = await cache.isFullyCached(first)
         XCTAssertFalse(firstComplete)
@@ -218,7 +218,7 @@ final class ReadAheadTests: XCTestCase {
         await cache.cancelPrefetch()
         await eventually { !(await cache.store.isFetching(key)) }
         let stoppedAt = slow.delivered
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(span: .milliseconds(50))
         XCTAssertEqual(slow.delivered, stoppedAt)
 
         await cache.prefetch(items)
@@ -237,7 +237,7 @@ final class ReadAheadTests: XCTestCase {
 
         // The opening plus one read per whole-track attempt.
         await eventually { source.reads.count >= 1 + AudioCacheReadAhead.maxAttempts }
-        try await Task.sleep(for: .milliseconds(200))
+        try await Task.sleep(span: .milliseconds(200))
         XCTAssertEqual(source.reads.count, 1 + AudioCacheReadAhead.maxAttempts)
     }
 
@@ -303,7 +303,7 @@ final class SlowMemorySource: AudioRangeDataSource, @unchecked Sendable {
             let task = Task {
                 var position = range.lowerBound
                 while position < min(range.upperBound, Int64(self.data.count)), !Task.isCancelled {
-                    try? await Task.sleep(for: .milliseconds(10))
+                    try? await Task.sleep(span: .milliseconds(10))
                     let end = min(position + 65_536, range.upperBound, Int64(self.data.count))
                     let piece = self.data.subdata(in: Int(position)..<Int(end))
                     self.lock.withLock { self._delivered += piece.count }

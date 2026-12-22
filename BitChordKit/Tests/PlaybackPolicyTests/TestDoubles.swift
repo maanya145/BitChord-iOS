@@ -14,7 +14,7 @@ final class FakeUpgradeSearch: QualityUpgradeSearching, @unchecked Sendable {
     private var _canSubstitute: Bool
     private var _candidates: [ResolvedStream]
     private var _error: Error?
-    private var _delay: Duration?
+    private var _delay: TimeSpan?
     private var _calls: [Call] = []
     private var _refused: [ResolvedStream] = []
 
@@ -39,7 +39,7 @@ final class FakeUpgradeSearch: QualityUpgradeSearching, @unchecked Sendable {
     }
 
     /// How long a search takes; cancellation during it throws `CancellationError`.
-    var delay: Duration? {
+    var delay: TimeSpan? {
         get { lock.withLock { _delay } }
         set { lock.withLock { _delay = newValue } }
     }
@@ -62,11 +62,11 @@ final class FakeUpgradeSearch: QualityUpgradeSearching, @unchecked Sendable {
         excluding servedBy: String?,
         isWorthSwapping: @escaping @Sendable (ResolvedStream) -> Bool
     ) async throws -> ResolvedStream? {
-        let (delay, error, candidates) = lock.withLock { () -> (Duration?, Error?, [ResolvedStream]) in
+        let (delay, error, candidates) = lock.withLock { () -> (TimeSpan?, Error?, [ResolvedStream]) in
             _calls.append(Call(target: target, servedBy: servedBy, playing: playing))
             return (_delay, _error, _candidates)
         }
-        if let delay { try await Task.sleep(for: delay) }
+        if let delay { try await Task.sleep(span: delay) }
         if let error { throw error }
         for candidate in candidates where candidate.sourceConfigId != servedBy {
             if isWorthSwapping(candidate) { return candidate }

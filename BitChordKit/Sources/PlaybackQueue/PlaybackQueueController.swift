@@ -1,5 +1,5 @@
 import Foundation
-import Observation
+import Perception
 import BitChordCore
 
 // Ports the queue half of playback/PlaybackService.kt (transition bookkeeping, AutoPlay, repeat,
@@ -28,7 +28,7 @@ import BitChordCore
 /// Set ``onCurrentItemChange`` before calling ``restore()``, and call
 /// ``flushPersistence(positionMs:isPlaying:)`` when the app leaves the foreground.
 @MainActor
-@Observable
+@Perceptible
 public final class PlaybackQueueController {
 
     /// The queue. Replaced as a whole on every change.
@@ -53,21 +53,21 @@ public final class PlaybackQueueController {
     public var queueLabel = "Queue"
 
     /// The engine's hook: load and play (or not) the entry named. See ``QueueItemChange``.
-    @ObservationIgnored public var onCurrentItemChange: (@MainActor (QueueItemChange) -> Void)?
+    @PerceptionIgnored public var onCurrentItemChange: (@MainActor (QueueItemChange) -> Void)?
 
     /// Called for every queue edit the user asked for, so a party can publish it (Android's
     /// `onUserIntent`). Programmatic edits and AutoPlay's own appends don't call it.
-    @ObservationIgnored public var onLocalIntent: (@MainActor () -> Void)?
+    @PerceptionIgnored public var onLocalIntent: (@MainActor () -> Void)?
 
     /// In a party, AutoPlay's tracks go to the party rather than straight into this queue: the
     /// server's state broadcast then reconciles every device, this one included, so the AutoPlay
     /// section is identical for all listeners. Return true once the party's queue shows the tracks
     /// (Android waits up to ``AutoplayPolicy/partyQueueEchoTimeout``); false means refused, and the
     /// seed is released so AutoPlay can try again.
-    @ObservationIgnored public var partyAutoplaySupplier: (@MainActor ([Song]) async -> Bool)?
+    @PerceptionIgnored public var partyAutoplaySupplier: (@MainActor ([Song]) async -> Bool)?
 
     /// In a party the AutoPlay switch is the party's: this forwards a toggle to it.
-    @ObservationIgnored public var partyAutoplayToggle: (@MainActor (Bool) -> Void)?
+    @PerceptionIgnored public var partyAutoplayToggle: (@MainActor (Bool) -> Void)?
 
     public let settings: AppSettings
     public let sleepTimer: SleepTimer?
@@ -76,25 +76,25 @@ public final class PlaybackQueueController {
     private let autoplayLoader: AutoplayLoader?
 
     // Test seams.
-    @ObservationIgnored var shuffler: QueueShuffle.Shuffler = QueueShuffle.randomShuffler
-    @ObservationIgnored var autoplayEmptyRefreshDelay: Duration = AutoplayPolicy.emptyRefreshDelay
+    @PerceptionIgnored var shuffler: QueueShuffle.Shuffler = QueueShuffle.randomShuffler
+    @PerceptionIgnored var autoplayEmptyRefreshDelay: TimeSpan = AutoplayPolicy.emptyRefreshDelay
 
     /// Entry ids in their pre-shuffle order. Empty while shuffle is off.
-    @ObservationIgnored private var shuffleOriginal: [String] = []
+    @PerceptionIgnored private var shuffleOriginal: [String] = []
     /// Index in the live queue that entry zero of the persisted window stands for.
-    @ObservationIgnored private var persistedQueueStart = 0
-    @ObservationIgnored private var playheadMs: Int64 = 0
-    @ObservationIgnored private var isPlaying = false
+    @PerceptionIgnored private var persistedQueueStart = 0
+    @PerceptionIgnored private var playheadMs: Int64 = 0
+    @PerceptionIgnored private var isPlaying = false
     /// The last track finished with nothing after it. Tracks appended now play on by themselves.
-    @ObservationIgnored private var queueEnded = false
+    @PerceptionIgnored private var queueEnded = false
     /// Invalidates an in-flight "Start radio" when a later play request wins.
-    @ObservationIgnored private var playRequestGeneration = 0
+    @PerceptionIgnored private var playRequestGeneration = 0
 
-    @ObservationIgnored private var autoplayTask: Task<Void, Never>?
-    @ObservationIgnored private var autoplayGeneration = 0
-    @ObservationIgnored private var autoplayLoading = false
+    @PerceptionIgnored private var autoplayTask: Task<Void, Never>?
+    @PerceptionIgnored private var autoplayGeneration = 0
+    @PerceptionIgnored private var autoplayLoading = false
     /// The track AutoPlay last loaded for, so the several callbacks one edit causes load once.
-    @ObservationIgnored private var autoplaySeed: String?
+    @PerceptionIgnored private var autoplaySeed: String?
     /// What AutoPlay had queued when repeat-all was switched on, and the track it followed.
     ///
     /// Repeat-all loops the queue as it stands, so AutoPlay's endless supply of new tracks comes out
@@ -102,11 +102,11 @@ public final class PlaybackQueueController {
     /// the wrong one: the track queued next has usually been analysed for the transition into it by
     /// then, and a different track there spends that analysis again. Turning repeat on and back off
     /// should leave the queue where it found it.
-    @ObservationIgnored private var repeatAllStash: [Song] = []
-    @ObservationIgnored private var repeatAllStashSeed: String?
+    @PerceptionIgnored private var repeatAllStash: [Song] = []
+    @PerceptionIgnored private var repeatAllStashSeed: String?
     /// Every song AutoPlay has offered or played this session, for "Don't repeat suggestions" once
     /// a song scrolls out of the live queue. Never persisted: a fresh launch is a fresh session.
-    @ObservationIgnored private var sessionSongHistory: [Song] = []
+    @PerceptionIgnored private var sessionSongHistory: [Song] = []
 
     /// - Parameters:
     ///   - settings: shuffle, repeat and AutoPlay are read from and written back to it.
@@ -977,7 +977,7 @@ public final class PlaybackQueueController {
             guard at == state.songs.count - 1, emptyRefreshesRemaining > 0 else { return }
             emptyRefreshesRemaining -= 1
             do {
-                try await Task.sleep(for: autoplayEmptyRefreshDelay)
+                try await Task.sleep(span: autoplayEmptyRefreshDelay)
             } catch {
                 return
             }

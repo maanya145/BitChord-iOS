@@ -1,0 +1,54 @@
+# Builds an ad-hoc/unsigned sideload IPA (scripts/make-ipa.sh) and uploads it as a workflow
+# artifact, so a tester can download a ready-to-sideload build (AltStore, SideStore, Sideloadly,
+# …) without an Apple Developer account or a local Xcode. See docs/IOS15-PORT.md for how to use it.
+name: Build IPA
+
+on:
+  push:
+    branches: [ios15-port, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Keep in step with tests.yml's Xcode pin so a release build sees the same toolchain the test
+  # suite passed on.
+  DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
+
+jobs:
+  build:
+    name: Build and package
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Show tools
+        run: |
+          xcodebuild -version
+          sysctl -n hw.ncpu
+
+      - name: Cache Swift package checkouts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .spm
+          key: spm-release-${{ runner.os }}-${{ hashFiles('BitChordKit/Package.resolved', 'BitChord.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+          restore-keys: spm-release-${{ runner.os }}-
+
+      - name: Build and package the IPA
+        run: scripts/make-ipa.sh
+        env:
+          JOBS: 3
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: BitChord-ios15-ipa
+          path: build/*.ipa
+          if-no-files-found: error
+          retention-days: 30

@@ -51,7 +51,7 @@ final class ThemeWiringTests: XCTestCase {
         var last = -1
         var steady = 0
         for _ in 0..<40 {
-            try? await Task.sleep(for: .milliseconds(50))
+            try? await Task.sleep(span: .milliseconds(50))
             let count = host.view.allSubviews.count
             steady = count == last && host.view.traitCollection.userInterfaceStyle == style ? steady + 1 : 0
             last = count
@@ -74,7 +74,7 @@ final class ThemeWiringTests: XCTestCase {
                                    translation: LyricsTranslationController(), onSeek: { _ in }),
                 settings: settings
             )
-            try? await Task.sleep(for: .milliseconds(600))
+            try? await Task.sleep(span: .milliseconds(600))
             defer { host.view.window?.isHidden = true }
             let lines = host.view.lyricsDescendants(of: LyricLineUIView.self)
             return (lines.filter(hasBlurAbove).count, lines.count)

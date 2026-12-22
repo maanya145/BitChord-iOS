@@ -46,21 +46,23 @@ struct LocalArtwork: View {
     }
 
     var body: some View {
-        Group {
-            if let song, Self.needsResolver(song) {
-                ArtworkImage(url: resolved ?? Self.known[song.videoId], pixels: pixels, cornerRadius: cornerRadius,
-                             placeholderSymbol: placeholderSymbol)
-                    .task(id: song.videoId) {
-                        guard let resolver else { return }
-                        let url = await resolver(song)
-                        resolved = url
-                        Self.known[song.videoId] = url
-                    }
-            } else {
-                ArtworkImage(song?.thumbnailUrl, pixels: pixels, cornerRadius: cornerRadius, placeholderSymbol: placeholderSymbol)
+        WithPerceptionTracking {
+            Group {
+                if let song, Self.needsResolver(song) {
+                    ArtworkImage(url: resolved ?? Self.known[song.videoId], pixels: pixels, cornerRadius: cornerRadius,
+                                 placeholderSymbol: placeholderSymbol)
+                        .task(id: song.videoId) {
+                            guard let resolver else { return }
+                            let url = await resolver(song)
+                            resolved = url
+                            Self.known[song.videoId] = url
+                        }
+                } else {
+                    ArtworkImage(song?.thumbnailUrl, pixels: pixels, cornerRadius: cornerRadius, placeholderSymbol: placeholderSymbol)
+                }
             }
+            .accessibilityHidden(true)
         }
-        .accessibilityHidden(true)
     }
 }
 
@@ -72,17 +74,19 @@ struct LocalSectionHeader: View {
     let title: String
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: symbol)
-                .font(.caption.weight(.semibold))
-                .imageScale(.small)
-            Text(title)
-                .font(.caption.weight(.semibold))
+        WithPerceptionTracking {
+            HStack(spacing: 8) {
+                Image(systemName: symbol)
+                    .font(.caption.weight(.semibold))
+                    .imageScale(.small)
+                Text(title)
+                    .font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
         }
-        .foregroundStyle(.secondary)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -91,14 +95,16 @@ struct LocalMessageState: View {
     let message: String
 
     var body: some View {
-        Text(message)
-            .font(.body)
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, AppTheme.gutter + 12)
-            .padding(.vertical, 48)
-            .frame(maxWidth: .infinity)
-            .accessibilityIdentifier("downloads.message")
+        WithPerceptionTracking {
+            Text(message)
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, AppTheme.gutter + 12)
+                .padding(.vertical, 48)
+                .frame(maxWidth: .infinity)
+                .accessibilityIdentifier("downloads.message")
+        }
     }
 }
 
@@ -108,11 +114,13 @@ private struct NowPlayingGlyph: View {
     var size: CGFloat = 20
 
     var body: some View {
-        Image(systemName: isPlaying ? "waveform" : "play.fill")
-            .font(.system(size: size * 0.8, weight: .semibold))
-            .symbolEffect(.variableColor.iterative, isActive: isPlaying)
-            .foregroundStyle(Color.accentColor)
-            .accessibilityLabel(L10n.nowPlaying)
+        WithPerceptionTracking {
+            Image(systemName: isPlaying ? "waveform" : "play.fill")
+                .font(.system(size: size * 0.8, weight: .semibold))
+                .compatVariableColorIterative(isActive: isPlaying)
+                .foregroundStyle(Color.accentColor)
+                .accessibilityLabel(L10n.nowPlaying)
+        }
     }
 }
 
@@ -122,14 +130,16 @@ private struct TapAndHold: ViewModifier {
     let onHold: (() -> Void)?
 
     func body(content: Content) -> some View {
-        content
-            .contentShape(Rectangle())
-            .onTapGesture(perform: onTap)
-            .onLongPressGesture(minimumDuration: 0.4) {
-                guard let onHold else { return }
-                Haptics.shared.play(.tap)
-                onHold()
-            }
+        WithPerceptionTracking {
+            content
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onTap)
+                .onLongPressGesture(minimumDuration: 0.4) {
+                    guard let onHold else { return }
+                    Haptics.shared.play(.tap)
+                    onHold()
+                }
+        }
     }
 }
 
@@ -148,32 +158,34 @@ struct LocalSongRow: View {
     let onMore: () -> Void
     let onSwipe: () -> Void
 
-    @Environment(AppSettings.self) private var settings
+    @EnvironmentModel(AppSettings.self) private var settings
 
     var body: some View {
-        HStack(spacing: 14) {
-            leading
-            VStack(alignment: .leading, spacing: 2) {
-                ExplicitSongTitle(song: song, font: .callout.weight(.semibold), color: isCurrent ? .accentColor : .primary)
-                Text(subtitle)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+        WithPerceptionTracking {
+            HStack(spacing: 14) {
+                leading
+                VStack(alignment: .leading, spacing: 2) {
+                    ExplicitSongTitle(song: song, font: .callout.weight(.semibold), color: isCurrent ? .accentColor : .primary)
+                    Text(subtitle)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                trailing
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            trailing
+            .padding(.horizontal, AppTheme.gutter)
+            .padding(.vertical, 4)
+            .background((isCurrent || selected) ? Color.accentColor.opacity(0.14) : .clear)
+            .animation(.easeOut(duration: 0.2), value: selected)
+            .modifier(TapAndHold(onTap: onTap, onHold: onHold))
+            .modifier(SwipeToQueue(enabled: true, playNext: settings.swipeToPlayNext, action: onSwipe))
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction(named: Text(L10n.more), onMore)
+            .accessibilityAction(named: Text(settings.swipeToPlayNext ? L10n.playNext : L10n.addToQueue), onSwipe)
+            .accessibilityIdentifier("songRow")
         }
-        .padding(.horizontal, AppTheme.gutter)
-        .padding(.vertical, 4)
-        .background((isCurrent || selected) ? Color.accentColor.opacity(0.14) : .clear)
-        .animation(.easeOut(duration: 0.2), value: selected)
-        .modifier(TapAndHold(onTap: onTap, onHold: onHold))
-        .modifier(SwipeToQueue(enabled: true, playNext: settings.swipeToPlayNext, action: onSwipe))
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-        .accessibilityAction(named: Text(L10n.more), onMore)
-        .accessibilityAction(named: Text(settings.swipeToPlayNext ? L10n.playNext : L10n.addToQueue), onSwipe)
-        .accessibilityIdentifier("songRow")
     }
 
     /// "Artist · FLAC" — the credit, then the saved file's format badge.
@@ -249,29 +261,31 @@ struct LocalSongCard: View {
     let onHold: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            LocalArtwork(song: song, pixels: ArtworkSize.card, cornerRadius: 12)
-                .aspectRatio(1, contentMode: .fit)
-                .overlay {
-                    if isCurrent {
-                        NowPlayingGlyph(isPlaying: isPlaying, size: 28)
-                            .padding(10)
-                            .background(.ultraThinMaterial, in: Circle())
+        WithPerceptionTracking {
+            VStack(alignment: .leading, spacing: 0) {
+                LocalArtwork(song: song, pixels: ArtworkSize.card, cornerRadius: 12)
+                    .aspectRatio(1, contentMode: .fit)
+                    .overlay {
+                        if isCurrent {
+                            NowPlayingGlyph(isPlaying: isPlaying, size: 28)
+                                .padding(10)
+                                .background(.ultraThinMaterial, in: Circle())
+                        }
                     }
-                }
-            ExplicitSongTitle(song: song, font: .callout.weight(.semibold))
-                .padding(.top, 8)
-            Text(song.artist.isEmpty ? L10n.unknownArtist : song.artist)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+                ExplicitSongTitle(song: song, font: .callout.weight(.semibold))
+                    .padding(.top, 8)
+                Text(song.artist.isEmpty ? L10n.unknownArtist : song.artist)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .padding(4)
+            .background(selected ? Color.accentColor.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .modifier(TapAndHold(onTap: onTap, onHold: onHold))
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityIdentifier("songCard")
         }
-        .padding(4)
-        .background(selected ? Color.accentColor.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .modifier(TapAndHold(onTap: onTap, onHold: onHold))
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-        .accessibilityIdentifier("songCard")
     }
 }
 
@@ -283,18 +297,20 @@ private struct ArtistAvatar: View {
     var glyphSize: CGFloat
 
     var body: some View {
-        ZStack {
-            Circle().fill(Color.accentColor.opacity(0.18))
-            Image(systemName: "person.fill")
-                .font(.system(size: glyphSize))
-                .foregroundStyle(Color.accentColor)
-            if song?.thumbnailUrl != nil {
-                LocalArtwork(song: song, pixels: ArtworkSize.card, cornerRadius: 0)
-                    .clipShape(Circle())
-                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+        WithPerceptionTracking {
+            ZStack {
+                Circle().fill(Color.accentColor.opacity(0.18))
+                Image(systemName: "person.fill")
+                    .font(.system(size: glyphSize))
+                    .foregroundStyle(Color.accentColor)
+                if song?.thumbnailUrl != nil {
+                    LocalArtwork(song: song, pixels: ArtworkSize.card, cornerRadius: 0)
+                        .clipShape(Circle())
+                        .overlay(Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+                }
             }
+            .accessibilityHidden(true)
         }
-        .accessibilityHidden(true)
     }
 }
 
@@ -304,29 +320,31 @@ struct LocalArtistRow: View {
     let onHold: () -> Void
 
     var body: some View {
-        HStack(spacing: 14) {
-            ArtistAvatar(song: artist.songs.first { $0.thumbnailUrl != nil }, glyphSize: 22)
-                .frame(width: 48, height: 48)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(artist.name)
-                    .font(.callout.weight(.semibold))
-                    .lineLimit(1)
-                Text(L10n.songCountPlural(artist.songs.count))
-                    .font(.footnote)
+        WithPerceptionTracking {
+            HStack(spacing: 14) {
+                ArtistAvatar(song: artist.songs.first { $0.thumbnailUrl != nil }, glyphSize: 22)
+                    .frame(width: 48, height: 48)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(artist.name)
+                        .font(.callout.weight(.semibold))
+                        .lineLimit(1)
+                    Text(L10n.songCountPlural(artist.songs.count))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "play.fill")
+                    .font(.system(size: 14))
                     .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Image(systemName: "play.fill")
-                .font(.system(size: 14))
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
+            .padding(.horizontal, AppTheme.gutter)
+            .padding(.vertical, 10)
+            .modifier(TapAndHold(onTap: onTap, onHold: onHold))
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("artistRow")
         }
-        .padding(.horizontal, AppTheme.gutter)
-        .padding(.vertical, 10)
-        .modifier(TapAndHold(onTap: onTap, onHold: onHold))
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityIdentifier("artistRow")
     }
 }
 
@@ -336,25 +354,27 @@ struct LocalArtistCard: View {
     let onHold: () -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
-            ArtistAvatar(song: artist.songs.first { $0.thumbnailUrl != nil }, glyphSize: 40)
-                .aspectRatio(1, contentMode: .fit)
-                .padding(.horizontal, 8)
-            Text(artist.name)
-                .font(.callout.weight(.semibold))
-                .lineLimit(1)
-                .padding(.top, 8)
-            Text(L10n.songCountPlural(artist.songs.count))
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+        WithPerceptionTracking {
+            VStack(spacing: 0) {
+                ArtistAvatar(song: artist.songs.first { $0.thumbnailUrl != nil }, glyphSize: 40)
+                    .aspectRatio(1, contentMode: .fit)
+                    .padding(.horizontal, 8)
+                Text(artist.name)
+                    .font(.callout.weight(.semibold))
+                    .lineLimit(1)
+                    .padding(.top, 8)
+                Text(L10n.songCountPlural(artist.songs.count))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .multilineTextAlignment(.center)
+            .padding(4)
+            .modifier(TapAndHold(onTap: onTap, onHold: onHold))
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("artistCard")
         }
-        .multilineTextAlignment(.center)
-        .padding(4)
-        .modifier(TapAndHold(onTap: onTap, onHold: onHold))
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityIdentifier("artistCard")
     }
 }
 
@@ -379,21 +399,23 @@ struct CollectionArtwork: View {
     var pixels = ArtworkSize.row
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .fill(Color.secondary.opacity(0.18))
-            Image(systemName: album.playlist ? "music.note.list" : "square.stack.fill")
-                .font(.system(size: glyphSize))
-                .foregroundStyle(.secondary)
-            if let cover = album.thumbnailUrl {
-                ArtworkImage(cover, pixels: pixels, cornerRadius: cornerRadius)
-            } else if let first = album.songs.first, first.thumbnailUrl != nil || isRemote(first) {
-                // Albums grouped off tags have no cover of their own; the first track's picture
-                // stands in until the real one exists.
-                LocalArtwork(song: first, pixels: pixels, cornerRadius: cornerRadius)
+        WithPerceptionTracking {
+            ZStack {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(Color.secondary.opacity(0.18))
+                Image(systemName: album.playlist ? "music.note.list" : "square.stack.fill")
+                    .font(.system(size: glyphSize))
+                    .foregroundStyle(.secondary)
+                if let cover = album.thumbnailUrl {
+                    ArtworkImage(cover, pixels: pixels, cornerRadius: cornerRadius)
+                } else if let first = album.songs.first, first.thumbnailUrl != nil || isRemote(first) {
+                    // Albums grouped off tags have no cover of their own; the first track's picture
+                    // stands in until the real one exists.
+                    LocalArtwork(song: first, pixels: pixels, cornerRadius: cornerRadius)
+                }
             }
+            .accessibilityHidden(true)
         }
-        .accessibilityHidden(true)
     }
 
     private func isRemote(_ song: Song) -> Bool {
@@ -408,32 +430,34 @@ struct LocalAlbumRow: View {
     let onHold: () -> Void
 
     var body: some View {
-        HStack(spacing: 14) {
-            CollectionArtwork(album: album)
-                .frame(width: 48, height: 48)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(album.title)
-                    .font(.callout.weight(.semibold))
-                    .lineLimit(1)
-                Text(albumCredit(album))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+        WithPerceptionTracking {
+            HStack(spacing: 14) {
+                CollectionArtwork(album: album)
+                    .frame(width: 48, height: 48)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(album.title)
+                        .font(.callout.weight(.semibold))
+                        .lineLimit(1)
+                    Text(albumCredit(album))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: selected ? "checkmark.circle.fill" : "play.fill")
+                    .font(.system(size: selected ? 18 : 14))
+                    .foregroundStyle(selected ? Color.accentColor : .secondary)
+                    .accessibilityLabel(selected ? L10n.selected : "")
+                    .accessibilityHidden(!selected)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Image(systemName: selected ? "checkmark.circle.fill" : "play.fill")
-                .font(.system(size: selected ? 18 : 14))
-                .foregroundStyle(selected ? Color.accentColor : .secondary)
-                .accessibilityLabel(selected ? L10n.selected : "")
-                .accessibilityHidden(!selected)
+            .padding(.horizontal, AppTheme.gutter)
+            .padding(.vertical, 10)
+            .background(selected ? Color.accentColor.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .modifier(TapAndHold(onTap: onTap, onHold: onHold))
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityIdentifier("albumRow")
         }
-        .padding(.horizontal, AppTheme.gutter)
-        .padding(.vertical, 10)
-        .background(selected ? Color.accentColor.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .modifier(TapAndHold(onTap: onTap, onHold: onHold))
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-        .accessibilityIdentifier("albumRow")
     }
 }
 
@@ -444,23 +468,25 @@ struct LocalAlbumCard: View {
     let onHold: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            CollectionArtwork(album: album, cornerRadius: 12, glyphSize: 36, pixels: ArtworkSize.card)
-                .aspectRatio(1, contentMode: .fit)
-            Text(album.title)
-                .font(.callout.weight(.semibold))
-                .lineLimit(1)
-                .padding(.top, 8)
-            Text(albumCredit(album))
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+        WithPerceptionTracking {
+            VStack(alignment: .leading, spacing: 0) {
+                CollectionArtwork(album: album, cornerRadius: 12, glyphSize: 36, pixels: ArtworkSize.card)
+                    .aspectRatio(1, contentMode: .fit)
+                Text(album.title)
+                    .font(.callout.weight(.semibold))
+                    .lineLimit(1)
+                    .padding(.top, 8)
+                Text(albumCredit(album))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .padding(4)
+            .background(selected ? Color.accentColor.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .modifier(TapAndHold(onTap: onTap, onHold: onHold))
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityIdentifier("albumCard")
         }
-        .padding(4)
-        .background(selected ? Color.accentColor.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .modifier(TapAndHold(onTap: onTap, onHold: onHold))
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-        .accessibilityIdentifier("albumCard")
     }
 }

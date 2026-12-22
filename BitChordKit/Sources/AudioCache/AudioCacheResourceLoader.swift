@@ -24,7 +24,7 @@ final class AudioCacheResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @
     let source: (any AudioRangeDataSource)?
     let store: AudioCacheStore
     let queue: DispatchQueue
-    let retryDelays: [Duration]
+    let retryDelays: [TimeSpan]
 
     private let lock = NSLock()
     private var tasks: [ObjectIdentifier: Task<Void, Never>] = [:]
@@ -34,7 +34,7 @@ final class AudioCacheResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @
     private var openReads: [ObjectIdentifier: Range<Int64>] = [:]
     private var hasOpened = false
 
-    init(key: AudioCacheKey, source: (any AudioRangeDataSource)?, store: AudioCacheStore, retryDelays: [Duration] = []) {
+    init(key: AudioCacheKey, source: (any AudioRangeDataSource)?, store: AudioCacheStore, retryDelays: [TimeSpan] = []) {
         self.key = key
         self.source = source
         self.store = store
@@ -179,7 +179,7 @@ final class AudioCacheResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @
                     guard Self.isTransientNetworkError(error), let delay = retries.popFirst() else { throw error }
                     retried += 1
                     TrackLog.d(AudioCacheStore.category, "\(request) at \(position): \(error.localizedDescription); retry \(retried) of \(retried + retries.count) in \(delay)", about: key.trackID)
-                    try await Task.sleep(for: delay)
+                    try await Task.sleep(span: delay)
                 }
             }
         } catch {
@@ -203,7 +203,7 @@ final class AudioCacheResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @
     ///
     /// Throws what the reads throw once their retries are spent, and `URLError(.timedOut)` when
     /// nothing has arrived for `stallLimit`: a link that hangs ends rather than leaving a wait open.
-    func fetchAhead(at seconds: TimeInterval, of length: TimeInterval, ahead: TimeInterval, stallLimit: Duration) async throws {
+    func fetchAhead(at seconds: TimeInterval, of length: TimeInterval, ahead: TimeInterval, stallLimit: TimeSpan) async throws {
         guard let source, source.isCacheable, length > 0 else { return }
         let info = try await store.contentInfo(for: key, source: source)
         let total = info.contentLength
@@ -218,7 +218,7 @@ final class AudioCacheResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @
             group.addTask { try await self.serveBytes(range, info: info) { _ in arrival.mark() } }
             group.addTask {
                 while true {
-                    try await Task.sleep(for: min(stallLimit, .seconds(1)))
+                    try await Task.sleep(span: min(stallLimit, .seconds(1)))
                     if arrival.elapsed >= stallLimit { throw URLError(.timedOut) }
                 }
             }
@@ -306,10 +306,10 @@ final class AudioCacheResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @
 /// When bytes last arrived for a ``AudioCacheResourceLoader/fetchAhead(at:of:ahead:stallLimit:)``.
 private final class LastArrival: @unchecked Sendable {
     private let lock = NSLock()
-    private var last = ContinuousClock.now
+    private var last = MonotonicClock.now
 
     func mark() { lock.withLock { last = .now } }
-    var elapsed: Duration { lock.withLock { last.duration(to: .now) } }
+    var elapsed: TimeSpan { lock.withLock { last.duration(to: .now) } }
 }
 
 /// An `AVAssetResourceLoadingRequest` handed across tasks. Every call on it is made on the

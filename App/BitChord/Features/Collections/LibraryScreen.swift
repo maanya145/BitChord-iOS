@@ -15,59 +15,61 @@ import SwiftUI
 /// menu; pull to refresh fetches the feed again. The History button, the download manager and the
 /// account photo are the shared top bar's (Features/Account).
 struct LibraryScreen: View {
-    @Environment(AppModel.self) private var model
-    @Environment(AppSettings.self) private var settings
+    @EnvironmentModel(AppModel.self) private var model
+    @EnvironmentModel(AppSettings.self) private var settings
 
     private var store: CollectionsStore { CollectionsStore.shared(for: model) }
 
     var body: some View {
-        let store = store
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ReplayEntry(cards: store.replayCards, holder: store.service.accountName,
-                            memberSince: store.replayMemberSince) { _ in
-                    // Android opens Replay at the tapped card's chart (the banner: the intro). The
-                    // shell's route carries no landing page yet — requested change in the
-                    // Collections report: `.replay(landing: page)`.
-                    model.router.open(.replay)
-                }
-                let onDevice = LibraryShelves.onDevice(settings: settings, downloadedPlaylists: store.service.downloadedPlaylists)
-                LibraryGridShelf(shelf: onDevice, onOpen: open, onLongPress: longPress) {
-                    showAll(onDevice)
-                }
-                if !store.service.isSignedIn {
-                    MessageState(message: L10n.librarySignInDescription, actionLabel: L10n.signIn) {
-                        model.router.present(.googleSignIn)
+        WithPerceptionTracking {
+            let store = store
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ReplayEntry(cards: store.replayCards, holder: store.service.accountName,
+                                memberSince: store.replayMemberSince) { _ in
+                        // Android opens Replay at the tapped card's chart (the banner: the intro). The
+                        // shell's route carries no landing page yet — requested change in the
+                        // Collections report: `.replay(landing: page)`.
+                        model.router.open(.replay)
                     }
-                } else {
-                    switch store.library {
-                    case .loading:
-                        ForEach(0..<3, id: \.self) { _ in ShelfSkeleton().padding(.bottom, 26) }
-                    case .error(let message):
-                        MessageState(message: message, actionLabel: L10n.retry) {
-                            Task { await store.loadLibrary() }
+                    let onDevice = LibraryShelves.onDevice(settings: settings, downloadedPlaylists: store.service.downloadedPlaylists)
+                    LibraryGridShelf(shelf: onDevice, onOpen: open, onLongPress: longPress) {
+                        showAll(onDevice)
+                    }
+                    if !store.service.isSignedIn {
+                        MessageState(message: L10n.librarySignInDescription, actionLabel: L10n.signIn) {
+                            model.router.present(.googleSignIn)
                         }
-                    case .success(let page):
-                        accountShelves(page)
+                    } else {
+                        switch store.library {
+                        case .loading:
+                            ForEach(0..<3, id: \.self) { _ in ShelfSkeleton().padding(.bottom, 26) }
+                        case .error(let message):
+                            MessageState(message: message, actionLabel: L10n.retry) {
+                                Task { await store.loadLibrary() }
+                            }
+                        case .success(let page):
+                            accountShelves(page)
+                        }
                     }
                 }
             }
+            .collectionsListBottomInset()
+            .navigationTitle(L10n.library)
+            .navigationBarTitleDisplayMode(.large)
+            .refreshable {
+                async let replay: Void = store.loadReplay()
+                if store.service.isSignedIn { await store.refreshLibrary() }
+                await replay
+            }
+            .task(id: store.service.listenerKey) {
+                await store.loadLibraryIfNeeded()
+                await store.libraryShown()
+            }
+            .task { await store.loadReplay() }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("screen.library")
         }
-        .collectionsListBottomInset()
-        .navigationTitle(L10n.library)
-        .navigationBarTitleDisplayMode(.large)
-        .refreshable {
-            async let replay: Void = store.loadReplay()
-            if store.service.isSignedIn { await store.refreshLibrary() }
-            await replay
-        }
-        .task(id: store.service.listenerKey) {
-            await store.loadLibraryIfNeeded()
-            await store.libraryShown()
-        }
-        .task { await store.loadReplay() }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("screen.library")
     }
 
     @ViewBuilder
@@ -170,29 +172,31 @@ struct LibraryGridShelf<Leading: View>: View {
     }
 
     var body: some View {
-        let row = shelf.libraryRow(hasLeadingCard: leading != nil)
-        VStack(alignment: .leading, spacing: 0) {
-            CollectionsSectionHeader(title: localizedLibraryShelfTitle(shelf.title), subtitle: shelf.subtitle,
-                                     onShowAll: row.showsShowAll ? onShowAll : nil)
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: CollectionsMetrics.gridSpacing) {
-                    if let leading { leading }
-                    ForEach(Array(row.items.enumerated()), id: \.offset) { _, item in
-                        LibraryShelfCard(item: item, isPinned: item.browseId.map(pinned.contains) ?? false)
-                            .onTapGesture { onOpen(item) }
-                            .onLongPressGesture(minimumDuration: 0.4) { onLongPress(item) }
-                            .accessibilityAddTraits(.isButton)
-                            .accessibilityIdentifier("libraryCard")
+        WithPerceptionTracking {
+            let row = shelf.libraryRow(hasLeadingCard: leading != nil)
+            VStack(alignment: .leading, spacing: 0) {
+                CollectionsSectionHeader(title: localizedLibraryShelfTitle(shelf.title), subtitle: shelf.subtitle,
+                                         onShowAll: row.showsShowAll ? onShowAll : nil)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: CollectionsMetrics.gridSpacing) {
+                        if let leading { leading }
+                        ForEach(Array(row.items.enumerated()), id: \.offset) { _, item in
+                            LibraryShelfCard(item: item, isPinned: item.browseId.map(pinned.contains) ?? false)
+                                .onTapGesture { onOpen(item) }
+                                .onLongPressGesture(minimumDuration: 0.4) { onLongPress(item) }
+                                .accessibilityAddTraits(.isButton)
+                                .accessibilityIdentifier("libraryCard")
+                        }
                     }
+                    .padding(.horizontal, CollectionsMetrics.gutter)
                 }
-                .padding(.horizontal, CollectionsMetrics.gutter)
+                .compatScrollClipDisabled()
             }
-            .scrollClipDisabled()
+            .padding(.bottom, 26)
+            // A container, so the heading's Show all and the cards keep their own identifiers.
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("libraryShelf")
         }
-        .padding(.bottom, 26)
-        // A container, so the heading's Show all and the cards keep their own identifiers.
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("libraryShelf")
     }
 }
 

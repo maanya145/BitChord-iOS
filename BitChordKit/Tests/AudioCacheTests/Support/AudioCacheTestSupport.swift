@@ -199,7 +199,7 @@ extension XCTestCase {
         headBytes: Int64 = 4 * 1_024 * 1_024,
         headBudget: Int64 = 96 * 1_024 * 1_024,
         clock: TestClock? = nil,
-        prefetchDelay: Duration = .zero
+        prefetchDelay: TimeSpan = .zero
     ) throws -> AudioStreamCache {
         let dir = try directory ?? makeTemporaryDirectory()
         return try AudioStreamCache(configuration: .init(
@@ -222,7 +222,7 @@ extension XCTestCase {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if await condition() { return }
-            try? await Task.sleep(for: .milliseconds(10))
+            try? await Task.sleep(span: .milliseconds(10))
         }
         XCTFail(message, file: file, line: line)
     }

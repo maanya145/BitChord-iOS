@@ -64,17 +64,17 @@ enum VersionUpdateWipe {
     static func run(settings: AppSettings, versionCode: Int = AppBuild.versionCode,
                     directories: [URL] = cacheDirectories) -> Bool {
         let manager = FileManager.default
-        let stale = manager.temporaryDirectory.appending(path: "stale-caches", directoryHint: .isDirectory)
+        let stale = manager.temporaryDirectory.appendingPath("stale-caches", directoryHint: .isDirectory)
         defer {
-            if manager.fileExists(atPath: stale.path(percentEncoded: false)) {
+            if manager.fileExists(atPath: stale.compatPath(percentEncoded: false)) {
                 Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: stale) }
             }
         }
         guard settings.isVersionUpdate(currentVersionCode: versionCode) else { return false }
         var cleared = 0
         var failed = 0
-        for directory in directories where manager.fileExists(atPath: directory.path(percentEncoded: false)) {
-            let aside = stale.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        for directory in directories where manager.fileExists(atPath: directory.compatPath(percentEncoded: false)) {
+            let aside = stale.appendingPath(UUID().uuidString, directoryHint: .isDirectory)
             do {
                 try manager.createDirectory(at: stale, withIntermediateDirectories: true)
                 try manager.moveItem(at: directory, to: aside)

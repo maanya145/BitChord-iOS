@@ -165,7 +165,7 @@ final class ReplayAggregationTests: XCTestCase {
 
     func testCorruptMonthDiscardedNotFatal() throws {
         let dir = try makeTemporaryDirectory()
-        try "not json".write(to: dir.appending(path: "2026-08.json"), atomically: true, encoding: .utf8)
+        try "not json".write(to: dir.appendingPath("2026-08.json"), atomically: true, encoding: .utf8)
         let stats = ReplayListeningStats(store: JSONFileStore(directory: dir), calendar: replayUTCCalendar())
         XCTAssertTrue(stats.summary(for: .thisMonth, today: replayUTCDate(2026, 8, 14)).isEmpty)
     }

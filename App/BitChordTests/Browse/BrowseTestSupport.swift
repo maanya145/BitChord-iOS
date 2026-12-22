@@ -13,7 +13,7 @@ import XCTest
 enum BrowseFixtures {
     static func data(_ name: String) throws -> Data {
         let url = Bundle(for: BrowseFixtureToken.self).url(forResource: name, withExtension: nil)
-            ?? URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "Fixtures/\(name)")
+            ?? URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPath("Fixtures/\(name)")
         return try Data(contentsOf: url)
     }
 }
@@ -213,13 +213,13 @@ extension XCTestCase {
                        size: CGSize = CGSize(width: 393, height: 852),
                        timeout: TimeInterval = 5, until: @escaping @MainActor () -> Bool = { true }) async -> UIHostingController<AnyView> {
         let root = AnyView(
-            NavigationStack { view }
-                .environment(app)
-                .environment(app.router)
-                .environment(app.player)
-                .environment(app.settings)
-                .environment(app.likeState)
-                .environment(app.searchHistory)
+            NBNavigationStack { view }
+                .environmentModel(app)
+                .environmentModel(app.router)
+                .environmentModel(app.player)
+                .environmentModel(app.settings)
+                .environmentModel(app.likeState)
+                .environmentModel(app.searchHistory)
                 .environment(\.colorScheme, colorScheme)
         )
         let controller = UIHostingController(rootView: root)
@@ -230,7 +230,7 @@ extension XCTestCase {
         controller.view.layoutIfNeeded()
         let deadline = Date().addingTimeInterval(timeout)
         while !until(), Date() < deadline {
-            try? await Task.sleep(for: .milliseconds(50))
+            try? await Task.sleep(span: .milliseconds(50))
             controller.view.layoutIfNeeded()
         }
         controller.view.layoutIfNeeded()

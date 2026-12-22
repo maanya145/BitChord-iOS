@@ -1,5 +1,5 @@
 import Foundation
-import Observation
+import Perception
 import BitChordCore
 
 // Ports data/NerdStats.kt, the stats line from ui/player/PlayerControls.kt (`Snapshot.describe`)

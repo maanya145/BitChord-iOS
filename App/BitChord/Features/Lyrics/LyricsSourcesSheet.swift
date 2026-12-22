@@ -40,74 +40,76 @@ enum LyricsSourceSelection {
 /// handles (which sit on the trailing edge on iOS).
 struct LyricsSourcesSheet: View {
     @Environment(\.dismiss) private var dismiss
-    @Environment(AppSettings.self) private var settings
+    @EnvironmentModel(AppSettings.self) private var settings
     @State private var editingKey = false
     @State private var keyInput = ""
 
     var body: some View {
-        VStack(spacing: 0) {
-            VStack(spacing: 4) {
-                Text(L10n.lyricsSources)
-                    .font(.headline)
-                    .accessibilityAddTraits(.isHeader)
-                Text(L10n.lyricsSourcesOrder)
-                    .font(.footnote)
-                    .foregroundStyle(.primary)
-            }
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, 16)
-            .padding(.top, 22)
-            .padding(.bottom, 19)
-
-            List {
-                ForEach(settings.lyricsSourceOrder, id: \.self) { source in
-                    sourceRow(source)
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 8))
+        WithPerceptionTracking {
+            VStack(spacing: 0) {
+                VStack(spacing: 4) {
+                    Text(L10n.lyricsSources)
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(L10n.lyricsSourcesOrder)
+                        .font(.footnote)
+                        .foregroundStyle(.primary)
                 }
-                .onMove { offsets, destination in
-                    Haptics.shared.play(.select)
-                    settings.lyricsSourceOrder = LyricsSourceSelection.moving(settings.lyricsSourceOrder, from: offsets, to: destination)
-                }
-            }
-            .listStyle(.plain)
-            .environment(\.defaultMinListRowHeight, 44)
-            .scrollContentBackground(.hidden)
-            .environment(\.editMode, .constant(.active))
-            .accessibilityIdentifier("lyricsSources.list")
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 16)
+                .padding(.top, 22)
+                .padding(.bottom, 19)
 
-            Divider()
-            AlertActionRow(
-                label: settings.paxSenixApiKey.isEmpty ? L10n.paxsenixApiKeyMissing : L10n.paxsenixApiKeyConfigured,
-                emphasised: false
-            ) {
-                keyInput = settings.paxSenixApiKey
-                editingKey = true
+                List {
+                    ForEach(settings.lyricsSourceOrder, id: \.self) { source in
+                        sourceRow(source)
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 8))
+                    }
+                    .onMove { offsets, destination in
+                        Haptics.shared.play(.select)
+                        settings.lyricsSourceOrder = LyricsSourceSelection.moving(settings.lyricsSourceOrder, from: offsets, to: destination)
+                    }
+                }
+                .listStyle(.plain)
+                .environment(\.defaultMinListRowHeight, 44)
+                .compatHidesScrollContentBackground()
+                .environment(\.editMode, .constant(.active))
+                .accessibilityIdentifier("lyricsSources.list")
+
+                Divider()
+                AlertActionRow(
+                    label: settings.paxSenixApiKey.isEmpty ? L10n.paxsenixApiKeyMissing : L10n.paxsenixApiKeyConfigured,
+                    emphasised: false
+                ) {
+                    keyInput = settings.paxSenixApiKey
+                    editingKey = true
+                }
+                Divider()
+                syllableSyncRow
+                Divider()
+                AlertActionRow(label: L10n.resetToDefault, emphasised: false) {
+                    Haptics.shared.play(.tap)
+                    settings.resetLyricsSourceSettings()
+                }
+                .accessibilityIdentifier("lyricsSources.reset")
+                Divider()
+                AlertActionRow(label: L10n.done, emphasised: true) { dismiss() }
+                    .accessibilityIdentifier("lyricsSources.done")
             }
-            Divider()
-            syllableSyncRow
-            Divider()
-            AlertActionRow(label: L10n.resetToDefault, emphasised: false) {
-                Haptics.shared.play(.tap)
-                settings.resetLyricsSourceSettings()
+            .compatPresentationDetents([.large])
+            .compatPresentationBackground(.regularMaterial)
+            .alert(L10n.paxsenixApiKey, isPresented: $editingKey) {
+                SecureField(L10n.paxsenixApiKey, text: $keyInput)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Button(L10n.save) { settings.setPaxSenixApiKey(keyInput) }
+                Button(L10n.cancel, role: .cancel) {}
             }
-            .accessibilityIdentifier("lyricsSources.reset")
-            Divider()
-            AlertActionRow(label: L10n.done, emphasised: true) { dismiss() }
-                .accessibilityIdentifier("lyricsSources.done")
+            // A container: without this the identifier lands on every child and hides theirs.
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("lyrics.sourcesSheet")
         }
-        .presentationDetents([.large])
-        .presentationBackground(.regularMaterial)
-        .alert(L10n.paxsenixApiKey, isPresented: $editingKey) {
-            SecureField(L10n.paxsenixApiKey, text: $keyInput)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            Button(L10n.save) { settings.setPaxSenixApiKey(keyInput) }
-            Button(L10n.cancel, role: .cancel) {}
-        }
-        // A container: without this the identifier lands on every child and hides theirs.
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("lyrics.sourcesSheet")
     }
 
     private func sourceRow(_ source: LyricsSource) -> some View {
@@ -192,14 +194,16 @@ struct AlertActionRow: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Text(label)
-                .font(.body.weight(emphasised ? .semibold : .regular))
-                .foregroundStyle(.tint)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .contentShape(Rectangle())
+        WithPerceptionTracking {
+            Button(action: action) {
+                Text(label)
+                    .font(.body.weight(emphasised ? .semibold : .regular))
+                    .foregroundStyle(.tint)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(AlertRowButtonStyle())
         }
-        .buttonStyle(AlertRowButtonStyle())
     }
 }
 

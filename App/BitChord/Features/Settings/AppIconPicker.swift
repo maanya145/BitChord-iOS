@@ -53,12 +53,11 @@ struct AppIconPickerRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             SettingsRow(symbol: "square.grid.2x2", title: L10n.appIcon)
-            ScrollView(.horizontal) {
+            ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .top, spacing: 12) {
                     ForEach(AppIconChoice.allCases) { tile($0) }
                 }
             }
-            .scrollIndicators(.hidden)
         }
         .padding(.bottom, 6)
     }

@@ -10,7 +10,7 @@ import Foundation
 /// check for cancellation (an AVFoundation load, a decode): the operation is cancelled and left to
 /// wind down on its own, its late result dropped. A task group would wait for it at the closing
 /// brace, which is how a 30 s timeout turns into however long the hung read takes.
-func withDeadline<T: Sendable>(_ timeout: Duration, _ operation: @escaping @Sendable () async -> T?) async -> T? {
+func withDeadline<T: Sendable>(_ timeout: TimeSpan, _ operation: @escaping @Sendable () async -> T?) async -> T? {
     let gate = DeadlineGate<T>()
     return await withTaskCancellationHandler {
         await withCheckedContinuation { (continuation: CheckedContinuation<T?, Never>) in
@@ -21,7 +21,7 @@ func withDeadline<T: Sendable>(_ timeout: Duration, _ operation: @escaping @Send
             }
             gate.onDeadline = { work.cancel() }
             Task.detached {
-                try? await Task.sleep(for: timeout)
+                try? await Task.sleep(span: timeout)
                 gate.expire()
             }
         }

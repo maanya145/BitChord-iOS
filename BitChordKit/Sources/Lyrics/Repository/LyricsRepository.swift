@@ -280,7 +280,7 @@ final class LyricsISRCMemory: Sendable {
     }
 
     private let capacity: Int
-    private let state = OSAllocatedUnfairLock(initialState: State())
+    private let state = UnfairLock(initialState: State())
 
     init(capacity: Int) { self.capacity = capacity }
 
@@ -310,7 +310,7 @@ final class LyricsISRCMemory: Sendable {
 
 /// The race's provider tasks, cancellable from a cancellation handler.
 private final class LyricsTaskBag: Sendable {
-    private let tasks = OSAllocatedUnfairLock(initialState: [(LyricsSource, Task<LyricsResult?, Never>)]())
+    private let tasks = UnfairLock(initialState: [(LyricsSource, Task<LyricsResult?, Never>)]())
 
     @discardableResult
     func insert(_ source: LyricsSource, _ task: Task<LyricsResult?, Never>) -> Task<LyricsResult?, Never> {

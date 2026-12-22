@@ -19,61 +19,65 @@ import SwiftUI
 /// opens the song menu. An album, playlist or artist opens its page; holding an album or playlist
 /// opens its menu.
 struct SearchScreen: View {
-    @Environment(AppModel.self) private var model
-    @Environment(SearchHistory.self) private var history
+    @EnvironmentModel(AppModel.self) private var model
+    @EnvironmentModel(SearchHistory.self) private var history
     @State private var search = SearchModel()
     @State private var pendingPlay: String?
     @FocusState private var fieldFocused: Bool
 
     var body: some View {
-        VStack(spacing: 0) {
+        WithPerceptionTracking {
             VStack(spacing: 0) {
-                SearchField(text: queryBinding, focus: $fieldFocused) { search.submit() }
-                    .padding(.horizontal, BrowseMetrics.gutter)
-                    .padding(.bottom, 4)
-                if search.showsFilters {
-                    SearchFilterPills(filter: search.filter) { search.onFilterChange($0) }
+                VStack(spacing: 0) {
+                    SearchField(text: queryBinding, focus: $fieldFocused) { search.submit() }
+                        .padding(.horizontal, BrowseMetrics.gutter)
+                        .padding(.bottom, 4)
+                    if search.showsFilters {
+                        SearchFilterPills(filter: search.filter) { search.onFilterChange($0) }
+                    }
+                }
+                .padding(.top, 4)
+                ScrollViewReader { proxy in
+                    WithPerceptionTracking {
+                        ScrollView {
+                            Color.clear.frame(height: 0).id(Self.topAnchor)
+                            content
+                                .padding(.bottom, 16)
+                        }
+                        // Android keeps the keyboard up while the list under it changes (recent searches
+                        // give way to completions as you type); it never drops on a scroll or a content
+                        // swap, so neither does this.
+                        .compatOnChange(of: search.scrollResetTrigger) { _, _ in proxy.scrollTo(Self.topAnchor, anchor: .top) }
+                    }
                 }
             }
-            .padding(.top, 4)
-            ScrollViewReader { proxy in
-                ScrollView {
-                    Color.clear.frame(height: 0).id(Self.topAnchor)
-                    content
-                        .padding(.bottom, 16)
-                }
-                // Android keeps the keyboard up while the list under it changes (recent searches
-                // give way to completions as you type); it never drops on a scroll or a content
-                // swap, so neither does this.
-                .onChange(of: search.scrollResetTrigger) { _, _ in proxy.scrollTo(Self.topAnchor, anchor: .top) }
+            // Search has no big in-list heading to hand its title to — the field takes that space —
+            // so the bar's title is always up, as on Android.
+            .navigationTitle(L10n.search)
+            .navigationBarTitleDisplayMode(.inline)
+            .onAppear {
+                if search.catalog == nil { search.catalog = model.repository }
+                #if DEBUG
+                if let text = BrowseDebugLaunch.take("typing:") { search.onQueryChange(text) }
+                #endif
             }
+            // Tapping the Search tab focuses the field and brings the keyboard up. `.task(id:)` runs
+            // on appear — with the request the tab tap already made — as well as on every later tap,
+            // the way Android's `LaunchedEffect(focusRequested)` does. `.onChange` alone missed the
+            // first tap: the screen is created in the same update, so the request looked unchanged.
+            .task(id: model.router.searchFocusRequest) { fieldFocused = true }
+            .task(id: model.router.pendingSearch) { consumePendingSearch() }
+            .compatOnChange(of: search.results) { _, _ in playPendingIfReady() }
+            // The real answer can be the very rows already up as a preview, so `results` doesn't change.
+            .compatOnChange(of: search.resultsAreFinal) { _, _ in playPendingIfReady() }
+            // A play handed over for a query is dropped once the field moves to another.
+            .compatOnChange(of: search.query) { _, query in
+                if pendingPlay != query { pendingPlay = nil }
+            }
+            // A container: without this the screen identifier lands on every child and hides theirs.
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("screen.search")
         }
-        // Search has no big in-list heading to hand its title to — the field takes that space —
-        // so the bar's title is always up, as on Android.
-        .navigationTitle(L10n.search)
-        .navigationBarTitleDisplayMode(.inline)
-        .onAppear {
-            if search.catalog == nil { search.catalog = model.repository }
-            #if DEBUG
-            if let text = BrowseDebugLaunch.take("typing:") { search.onQueryChange(text) }
-            #endif
-        }
-        // Tapping the Search tab focuses the field and brings the keyboard up. `.task(id:)` runs
-        // on appear — with the request the tab tap already made — as well as on every later tap,
-        // the way Android's `LaunchedEffect(focusRequested)` does. `.onChange` alone missed the
-        // first tap: the screen is created in the same update, so the request looked unchanged.
-        .task(id: model.router.searchFocusRequest) { fieldFocused = true }
-        .task(id: model.router.pendingSearch) { consumePendingSearch() }
-        .onChange(of: search.results) { _, _ in playPendingIfReady() }
-        // The real answer can be the very rows already up as a preview, so `results` doesn't change.
-        .onChange(of: search.resultsAreFinal) { _, _ in playPendingIfReady() }
-        // A play handed over for a query is dropped once the field moves to another.
-        .onChange(of: search.query) { _, query in
-            if pendingPlay != query { pendingPlay = nil }
-        }
-        // A container: without this the screen identifier lands on every child and hides theirs.
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("screen.search")
     }
 
     private static let topAnchor = "search.top"
@@ -94,7 +98,9 @@ struct SearchScreen: View {
             switch results {
             case .loading:
                 VStack(spacing: 0) {
-                    ForEach(0..<8, id: \.self) { BrowseRowSkeleton(index: $0, circular: search.filter == .artists) }
+                    ForEach(0..<8, id: \.self) { index in
+                        WithPerceptionTracking { BrowseRowSkeleton(index: index, circular: search.filter == .artists) }
+                    }
                 }
             case .error(let message):
                 BrowseMessage(message: message)
@@ -112,25 +118,29 @@ struct SearchScreen: View {
         LazyVStack(alignment: .leading, spacing: 0) {
             Spacer().frame(height: 8)
             ForEach(search.visibleSuggestions, id: \.self) { term in
-                SuggestionRow(term: term) {
-                    // Picking one is done typing: the keyboard comes down with it.
-                    fieldFocused = false
-                    search.searchFor(term)
-                } onFill: {
-                    search.onQueryChange(term)
+                WithPerceptionTracking {
+                    SuggestionRow(term: term) {
+                        // Picking one is done typing: the keyboard comes down with it.
+                        fieldFocused = false
+                        search.searchFor(term)
+                    } onFill: {
+                        search.onQueryChange(term)
+                    }
                 }
             }
             if search.showsTypeahead {
                 Divider()
                     .padding(.horizontal, BrowseMetrics.gutter)
                 ForEach(search.typeahead) { row in
-                    switch row {
-                    case .topTrack(let song), .track(let song):
-                        TypeaheadSongRow(song: song) { playSong(song) } onMenu: {
-                            model.router.present(.songActions(song))
+                    WithPerceptionTracking {
+                        switch row {
+                        case .topTrack(let song), .track(let song):
+                            TypeaheadSongRow(song: song) { playSong(song) } onMenu: {
+                                model.router.present(.songActions(song))
+                            }
+                        case .browse(let item):
+                            BrowseResultRow(item: item, onTap: { openBrowse(item) }, onMenu: nil)
                         }
-                    case .browse(let item):
-                        BrowseResultRow(item: item, onTap: { openBrowse(item) }, onMenu: nil)
                     }
                 }
             }
@@ -152,8 +162,10 @@ struct SearchScreen: View {
             .padding(.horizontal, BrowseMetrics.gutter)
             .padding(.vertical, 10)
             ForEach(history.recent) { entity in
-                RecentSearchRow(entity: entity) { openHistory(entity) } onRemove: {
-                    history.remove(id: entity.id)
+                WithPerceptionTracking {
+                    RecentSearchRow(entity: entity) { openHistory(entity) } onRemove: {
+                        history.remove(id: entity.id)
+                    }
                 }
             }
         }
@@ -176,27 +188,33 @@ struct SearchScreen: View {
                 }
             }
             ForEach(Array(sections.enumerated()), id: \.element.id) { sectionIndex, section in
-                if let title = section.title {
-                    Text(title)
-                        .font(BrowseFont.titleSmall)
-                        .foregroundStyle(.primary)
-                        .accessibilityAddTraits(.isHeader)
-                        .padding(.horizontal, BrowseMetrics.gutter)
-                        .padding(.top, 16)
-                        .padding(.bottom, 6)
-                }
-                let before = sections[..<sectionIndex].reduce(0) { $0 + $1.rows.count }
-                ForEach(Array(section.rows.enumerated()), id: \.element.id) { index, row in
-                    resultRow(row)
-                        .onAppear { search.rowAppeared(at: before + index, of: total) }
-                        .prefetchingCovers(after: before + index, in: ordered, covers: Self.cover)
-                    if index < section.rows.count - 1 {
-                        Divider().padding(.leading, BrowseMetrics.rowDividerInset)
+                WithPerceptionTracking {
+                    if let title = section.title {
+                        Text(title)
+                            .font(BrowseFont.titleSmall)
+                            .foregroundStyle(.primary)
+                            .accessibilityAddTraits(.isHeader)
+                            .padding(.horizontal, BrowseMetrics.gutter)
+                            .padding(.top, 16)
+                            .padding(.bottom, 6)
+                    }
+                    let before = sections[..<sectionIndex].reduce(0) { $0 + $1.rows.count }
+                    ForEach(Array(section.rows.enumerated()), id: \.element.id) { index, row in
+                        WithPerceptionTracking {
+                            resultRow(row)
+                                .onAppear { search.rowAppeared(at: before + index, of: total) }
+                                .prefetchingCovers(after: before + index, in: ordered, covers: Self.cover)
+                            if index < section.rows.count - 1 {
+                                Divider().padding(.leading, BrowseMetrics.rowDividerInset)
+                            }
+                        }
                     }
                 }
             }
             if search.loadingMore {
-                ForEach(0..<3, id: \.self) { BrowseRowSkeleton(index: $0, circular: search.filter == .artists) }
+                ForEach(0..<3, id: \.self) { index in
+                    WithPerceptionTracking { BrowseRowSkeleton(index: index, circular: search.filter == .artists) }
+                }
             }
         }
     }

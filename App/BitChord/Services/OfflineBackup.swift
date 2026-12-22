@@ -21,7 +21,7 @@ final class OfflineBackup {
     /// How many tracks are remembered: far more than a cache at its default limit holds whole.
     static let limit = 2_000
     static var defaultFile: URL {
-        URL.applicationSupportDirectory.appending(path: "offline-backup.json")
+        URL.compatApplicationSupportDirectory.appendingPath("offline-backup.json")
     }
 
     /// Whether the listener reverted a track to YouTube's own upload: such a row never plays a
@@ -169,7 +169,7 @@ final class OfflineBackup {
         guard file != nil else { return }
         saveTask?.cancel()
         saveTask = Task { [weak self] in
-            guard (try? await Task.sleep(for: .seconds(2))) != nil else { return }
+            guard (try? await Task.sleep(span: .seconds(2))) != nil else { return }
             await self?.flush()
         }
     }

@@ -11,12 +11,14 @@ import SwiftUI
 // Listen Together page opens).
 
 struct ListenTogetherMembersSheet: View {
-    @Environment(AppModel.self) private var app
+    @EnvironmentModel(AppModel.self) private var app
     /// Drills into the full Listen Together page. Defaults to closing the player and pushing it.
     var onManage: (() -> Void)?
 
     var body: some View {
-        PartyMembersDrawer(session: sessionState, onManage: onManage ?? openManage)
+        WithPerceptionTracking {
+            PartyMembersDrawer(session: sessionState, onManage: onManage ?? openManage)
+        }
     }
 
     private var sessionState: PartySessionState {
@@ -40,30 +42,32 @@ struct PartyMembersDrawer: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(L10n.listenTogether)
-                .font(.title3.weight(.bold))
-                .foregroundStyle(.white)
-                .accessibilityAddTraits(.isHeader)
-                .padding(.bottom, 14)
-            VStack(spacing: 6) {
-                ForEach(session.members, id: \.memberId) { member in
-                    MemberDrawerRow(member: member, isYou: member.memberId == session.you?.memberId)
+        WithPerceptionTracking {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(L10n.listenTogether)
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(.white)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.bottom, 14)
+                VStack(spacing: 6) {
+                    ForEach(session.members, id: \.memberId) { member in
+                        MemberDrawerRow(member: member, isYou: member.memberId == session.you?.memberId)
+                    }
                 }
+                ManageRow(code: session.code) {
+                    Haptics.shared.play(.select)
+                    dismiss()
+                    onManage()
+                }
+                .padding(.top, 10)
             }
-            ManageRow(code: session.code) {
-                Haptics.shared.play(.select)
-                dismiss()
-                onManage()
-            }
-            .padding(.top, 10)
+            .padding(.horizontal, 20)
+            .padding(.top, 24)
+            .padding(.bottom, 16)
+            .fittedSheet()
+            .compatPresentationBackground(.ultraThinMaterial)
+            .environment(\.colorScheme, .dark)
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 24)
-        .padding(.bottom, 16)
-        .fittedSheet()
-        .presentationBackground(.ultraThinMaterial)
-        .environment(\.colorScheme, .dark)
     }
 
     /// The line under a member's name: Host / You, else Away, else Host.
@@ -84,27 +88,29 @@ private struct MemberDrawerRow: View {
     let isYou: Bool
 
     var body: some View {
-        HStack(spacing: 13) {
-            PartyFace(url: member.avatarUrl, name: member.displayName, size: 40, background: .white.opacity(0.08))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(member.displayName)
-                    .font(.body.weight(isYou ? .semibold : .regular))
-                    .foregroundStyle(.white.opacity(isYou ? 1 : 0.85))
-                    .lineLimit(1)
-                if let subtitle = PartyMembersDrawer.subtitle(for: member, isYou: isYou) {
-                    Text(subtitle)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.55))
+        WithPerceptionTracking {
+            HStack(spacing: 13) {
+                PartyFace(url: member.avatarUrl, name: member.displayName, size: 40, background: .white.opacity(0.08))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(member.displayName)
+                        .font(.body.weight(isYou ? .semibold : .regular))
+                        .foregroundStyle(.white.opacity(isYou ? 1 : 0.85))
+                        .lineLimit(1)
+                    if let subtitle = PartyMembersDrawer.subtitle(for: member, isYou: isYou) {
+                        Text(subtitle)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.white.opacity(0.55))
+                    }
                 }
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .background(.white.opacity(isYou ? 0.10 : 0.05), in: drawerRowShape)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("partyDrawer.member")
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .background(.white.opacity(isYou ? 0.10 : 0.05), in: drawerRowShape)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("partyDrawer.member")
     }
 }
 
@@ -114,36 +120,38 @@ private struct ManageRow: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 13) {
-                Image(systemName: AppSymbol.settings)
-                    .font(.system(size: 18))
-                    .foregroundStyle(.white.opacity(0.7))
-                    .frame(width: 40, height: 40)
-                    .background(Circle().fill(.white.opacity(0.08)))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(L10n.listenTogetherManage)
-                        .foregroundStyle(.white.opacity(0.85))
-                        .lineLimit(1)
-                    if let code {
-                        Text(L10n.listenTogetherInParty(code))
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.white.opacity(0.55))
+        WithPerceptionTracking {
+            Button(action: action) {
+                HStack(spacing: 13) {
+                    Image(systemName: AppSymbol.settings)
+                        .font(.system(size: 18))
+                        .foregroundStyle(.white.opacity(0.7))
+                        .frame(width: 40, height: 40)
+                        .background(Circle().fill(.white.opacity(0.08)))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L10n.listenTogetherManage)
+                            .foregroundStyle(.white.opacity(0.85))
                             .lineLimit(1)
+                        if let code {
+                            Text(L10n.listenTogetherInParty(code))
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.white.opacity(0.55))
+                                .lineLimit(1)
+                        }
                     }
+                    Spacer(minLength: 0)
+                    Image(systemName: AppSymbol.chevronRight)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.35))
+                        .flipsForRightToLeftLayoutDirection(true)
                 }
-                Spacer(minLength: 0)
-                Image(systemName: AppSymbol.chevronRight)
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.35))
-                    .flipsForRightToLeftLayoutDirection(true)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .background(.white.opacity(0.05), in: drawerRowShape)
+                .contentShape(drawerRowShape)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .background(.white.opacity(0.05), in: drawerRowShape)
-            .contentShape(drawerRowShape)
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("partyDrawer.manage")
         }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("partyDrawer.manage")
     }
 }

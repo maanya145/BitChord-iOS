@@ -1,6 +1,6 @@
 import BitChordCore
 import Foundation
-import Observation
+import Perception
 import Sources
 
 // The state and rules of ui/screens/SourcesScreen.kt and its editors (SourceEditorAlert,
@@ -9,7 +9,7 @@ import Sources
 /// The Sources screen's list: the order sources are tried in, their switches, and what each row's
 /// second line says.
 @MainActor
-@Observable
+@Perceptible
 final class SourcesModel {
     let registry: SourceRegistry
     /// Last known reachability per source, filled in as the probes come back.
@@ -118,7 +118,7 @@ final class SourcesModel {
 /// Both buttons identify what is at the URL, refuse a duplicate and probe it; Save then stores a
 /// success even when the probe was unhappy, but never a URL nothing can be made of.
 @MainActor
-@Observable
+@Perceptible
 final class AddonEditorModel {
     let registry: SourceRegistry
     let original: SourceConfig

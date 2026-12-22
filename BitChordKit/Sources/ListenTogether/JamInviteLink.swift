@@ -1,5 +1,5 @@
 import Foundation
-import Observation
+import Perception
 
 /// A parsed party invite: the code, plus the server it names when it names one.
 /// (Ports `ParsedJamInvite` in `data/listentogether/JamInviteLink.kt`.)
@@ -134,7 +134,7 @@ private extension String {
 /// `pending`. (PORTING.md §4: a `bitchord://` scheme plus Universal Links replace intent
 /// filters; see also open question Q13.)
 @MainActor
-@Observable
+@Perceptible
 public final class PartyInviteInbox {
     public var pending: ParsedPartyInvite?
 

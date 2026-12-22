@@ -1,5 +1,5 @@
 import Foundation
-import Observation
+import Perception
 import XCTest
 import BitChordCore
 import BitChordTestSupport
@@ -203,7 +203,7 @@ final class DownloadTransferTests: XCTestCase {
         // The transport's staging directory is occupied by a file, so no finished transfer can be
         // kept. (Named to avoid colliding with the store's own Staging folder on a case-blind
         // file system.)
-        let blocked = root.appending(path: "occupied")
+        let blocked = root.appendingPath("occupied")
         try Data([0x00]).write(to: blocked)
         let stub = URLProtocolStub()
         let body = pattern(1_500)
@@ -315,7 +315,7 @@ final class DownloadTransferTests: XCTestCase {
         func runningCount() -> Int { harness.manager.active.values.filter { if case .running = $0 { return true } else { return false } }.count }
         for id in ["w1", "w2", "w3"] { harness.manager.enqueue(song(id)) }
         await waitUntil("two running") { runningCount() == 2 }
-        try await Task.sleep(for: .milliseconds(150))
+        try await Task.sleep(span: .milliseconds(150))
         XCTAssertEqual(runningCount(), 2)
         XCTAssertEqual(harness.manager.active["w3"], .queued)
         XCTAssertEqual(Set(harness.resolver.songs.map(\.videoId)), ["w1", "w2"], "the third isn't even looked up yet")
@@ -368,7 +368,7 @@ final class DownloadWiFiOnlyTests: XCTestCase {
         let outcome = harness.manager.download([song("wait")])
         XCTAssertEqual(outcome, DownloadRequestOutcome(queued: 1, waitingForWiFi: true))
 
-        try await Task.sleep(for: .milliseconds(200))
+        try await Task.sleep(span: .milliseconds(200))
         XCTAssertTrue(harness.stub.requests.isEmpty, "not a byte on cellular")
         XCTAssertTrue(harness.resolver.requests.isEmpty, "not even the lookup")
         XCTAssertEqual(harness.manager.active["wait"], .queued)
@@ -386,7 +386,7 @@ final class DownloadWiFiOnlyTests: XCTestCase {
         let harness = DownloadHarness(root: try makeTemporaryDirectory(), network: .cellular)
         harness.serveYouTube(pattern(1_500))
         harness.manager.enqueue(song("released"))
-        try await Task.sleep(for: .milliseconds(100))
+        try await Task.sleep(span: .milliseconds(100))
         XCTAssertTrue(harness.manager.isWaitingForWiFi)
 
         harness.settings.wifiOnlyDownloads = false
@@ -414,7 +414,7 @@ final class DownloadWiFiOnlyTests: XCTestCase {
         await waitUntil("the gate to see cellular") { !harness.manager.downloadsAllowed }
         gate.open()
         await waitUntil("the first range to land") { (fraction(harness.manager, "roam") ?? 0) > 0.3 }
-        try await Task.sleep(for: .milliseconds(200))
+        try await Task.sleep(span: .milliseconds(200))
 
         XCTAssertEqual(ranges(harness.stub), ["bytes=0-999"], "nothing more on cellular")
         XCTAssertNotNil(fraction(harness.manager, "roam"), "still running, not failed")
@@ -452,7 +452,7 @@ final class DownloadRelaunchTests: XCTestCase {
         harness.terminate()
         harness.network.send(.cellular)
         harness.launch()
-        try await Task.sleep(for: .milliseconds(200))
+        try await Task.sleep(span: .milliseconds(200))
         XCTAssertEqual(lookups.count, 1, "no lyric lookup on cellular")
 
         harness.network.send(.wifi)
@@ -516,7 +516,7 @@ final class DownloadRelaunchTests: XCTestCase {
         harness.terminate()
         let tracks = harness.library.store.tracksDirectory
         for part in harness.partFiles {
-            try FileManager.default.removeItem(at: tracks.appending(path: part, directoryHint: .notDirectory))
+            try FileManager.default.removeItem(at: tracks.appendingPath(part, directoryHint: .notDirectory))
         }
         gate.open()
         let staging = harness.library.store.stagingDirectory
@@ -635,7 +635,7 @@ final class DownloadAllTests: XCTestCase {
         XCTAssertEqual(harness.library.savedPlaylists().map(\.id), ["VLPL123"])
 
         let watch = Watch()
-        withObservationTracking { _ = harness.library.savedPlaylists() } onChange: { watch.fired = true }
+        withPerceptionTracking { _ = harness.library.savedPlaylists() } onChange: { watch.fired = true }
         _ = harness.library.deleteCollection("VLPL123")
         XCTAssertTrue(watch.fired, "the kept answer still registers the record")
         XCTAssertTrue(harness.library.savedPlaylists().isEmpty)
@@ -651,11 +651,11 @@ final class DownloadEmbeddingTests: XCTestCase {
     func testAYouTubeShapedDownloadReadsAtItsTrueLengthWithItsTags() async throws {
         let dir = try makeTemporaryDirectory()
         let body = try await TestAudio.youtubeShaped(seconds: 4, in: dir)
-        let unpatched = dir.appending(path: "unpatched.m4a")
+        let unpatched = dir.appendingPath("unpatched.m4a")
         try body.write(to: unpatched)
         let before = await EmbeddedTags.read(from: unpatched).durationSeconds ?? 0
 
-        let harness = DownloadHarness(root: dir.appending(path: "store"), chunkBytes: 64 * 1024,
+        let harness = DownloadHarness(root: dir.appendingPath("store"), chunkBytes: 64 * 1024,
                                       lyrics: { _ in DownloadLyrics(plain: "[00:01.00]hello", enhanced: "[00:01.00]<00:01.00>hello") })
         harness.serveYouTube(body)
         harness.serveArtwork(TestImages.image(width: 1_600, height: 1_600, type: .png))
@@ -701,8 +701,8 @@ final class DownloadEmbeddingTests: XCTestCase {
     func testALyricsLookupThatHangsCostsTheLyricsNotTheDownload() async throws {
         let dir = try makeTemporaryDirectory()
         let body = try await TestAudio.youtubeShaped(seconds: 2, in: dir)
-        let harness = DownloadHarness(root: dir.appending(path: "store"), lyricsTimeout: 0.3, lyrics: { _ in
-            try await Task.sleep(for: .seconds(30))
+        let harness = DownloadHarness(root: dir.appendingPath("store"), lyricsTimeout: 0.3, lyrics: { _ in
+            try await Task.sleep(span: .seconds(30))
             return DownloadLyrics(plain: "[00:01.00]too late")
         })
         harness.serveYouTube(body)
@@ -728,7 +728,7 @@ final class DownloadEmbeddingTests: XCTestCase {
         let harness = DownloadHarness(root: try makeTemporaryDirectory())
         harness.serveYouTube(pattern(1_000))
         try harness.library.store.prepare()
-        let existing = harness.library.store.tracksDirectory.appending(path: "Artist - Adopted.m4a")
+        let existing = harness.library.store.tracksDirectory.appendingPath("Artist - Adopted.m4a")
         try Data("already here".utf8).write(to: existing)
 
         harness.manager.enqueue(song("adopt", title: "Adopted"))
@@ -775,7 +775,7 @@ final class DownloadEmbeddingTests: XCTestCase {
         let harness = DownloadHarness(root: try makeTemporaryDirectory())
         harness.settings.downloadQuality = .lossless
         try harness.library.store.prepare()
-        try Data("fLaC".utf8).write(to: harness.library.store.tracksDirectory.appending(path: "Artist - Lossless.flac"))
+        try Data("fLaC".utf8).write(to: harness.library.store.tracksDirectory.appendingPath("Artist - Lossless.flac"))
         harness.manager.enqueue(song("ll", title: "Lossless"))
         await harness.manager.waitUntilIdle()
         XCTAssertTrue(harness.resolver.requests.isEmpty)
@@ -829,7 +829,7 @@ final class DownloadNetworkFailureTests: XCTestCase {
         for (index, answer) in answers.enumerated() {
             let id = "portal\(index)"
             let dir = try makeTemporaryDirectory()
-            let harness = DownloadHarness(root: dir.appending(path: "store"), resolver: FakeResolver { _, _ in
+            let harness = DownloadHarness(root: dir.appendingPath("store"), resolver: FakeResolver { _, _ in
                 ResolvedStream(url: URL(string: "http://cdn.example/track.mp3")!, origin: .module,
                                mimeType: "audio/mpeg", format: StreamFormat(codec: "mp3"))
             })
@@ -844,7 +844,7 @@ final class DownloadNetworkFailureTests: XCTestCase {
 
         // The other direction: real audio, sent with no Content-Type at all, still downloads.
         let dir = try makeTemporaryDirectory()
-        let harness = DownloadHarness(root: dir.appending(path: "store"), resolver: FakeResolver { _, _ in
+        let harness = DownloadHarness(root: dir.appendingPath("store"), resolver: FakeResolver { _, _ in
             ResolvedStream(url: URL(string: "http://cdn.example/track.mp3")!, origin: .module,
                            mimeType: "audio/mpeg", format: StreamFormat(codec: "mp3"))
         })

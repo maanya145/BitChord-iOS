@@ -13,7 +13,7 @@ import InnerTube
 /// spinner is only for something genuinely new. Every request carries an id; an answer to anything
 /// but the newest is dropped, whether it succeeded or failed.
 @MainActor
-@Observable
+@Perceptible
 final class SearchModel {
     /// What is in the field.
     private(set) var query = ""
@@ -31,21 +31,21 @@ final class SearchModel {
     /// Bumped for every new request, so the list returns to the top.
     private(set) var scrollResetTrigger = 0
 
-    @ObservationIgnored var catalog: BrowseCatalog?
-    @ObservationIgnored private var searchSubmitted = false
-    @ObservationIgnored private var newestRequestId = 0
-    @ObservationIgnored private var session: Session?
-    @ObservationIgnored private var cache = SearchCache(capacity: SearchModel.cacheEntries)
-    @ObservationIgnored private var suggestTask: Task<Void, Never>?
-    @ObservationIgnored private var typeaheadTask: Task<Void, Never>?
-    @ObservationIgnored private let suggestDelay: Duration
-    @ObservationIgnored private let typeaheadDelay: Duration
+    @PerceptionIgnored var catalog: BrowseCatalog?
+    @PerceptionIgnored private var searchSubmitted = false
+    @PerceptionIgnored private var newestRequestId = 0
+    @PerceptionIgnored private var session: Session?
+    @PerceptionIgnored private var cache = SearchCache(capacity: SearchModel.cacheEntries)
+    @PerceptionIgnored private var suggestTask: Task<Void, Never>?
+    @PerceptionIgnored private var typeaheadTask: Task<Void, Never>?
+    @PerceptionIgnored private let suggestDelay: TimeSpan
+    @PerceptionIgnored private let typeaheadDelay: TimeSpan
 
     /// `SUGGEST_DEBOUNCE_MS`: long enough that "cold" isn't four lookups, short enough that the
     /// list is up before the next letter.
-    nonisolated static let suggestDebounce: Duration = .milliseconds(180)
+    nonisolated static let suggestDebounce: TimeSpan = .milliseconds(180)
     /// `TYPEAHEAD_MEDIA_DEBOUNCE_MS`: a media lookup is heavier than a completion.
-    nonisolated static let typeaheadDebounce: Duration = .milliseconds(350)
+    nonisolated static let typeaheadDebounce: TimeSpan = .milliseconds(350)
     /// `TYPEAHEAD_MAX_RESULTS`.
     static let typeaheadMaxResults = 8
     /// `SEARCH_CACHE_ENTRIES`.
@@ -60,8 +60,8 @@ final class SearchModel {
         var continuation: String?
     }
 
-    init(catalog: BrowseCatalog? = nil, suggestDelay: Duration = SearchModel.suggestDebounce,
-         typeaheadDelay: Duration = SearchModel.typeaheadDebounce) {
+    init(catalog: BrowseCatalog? = nil, suggestDelay: TimeSpan = SearchModel.suggestDebounce,
+         typeaheadDelay: TimeSpan = SearchModel.typeaheadDebounce) {
         self.catalog = catalog
         self.suggestDelay = suggestDelay
         self.typeaheadDelay = typeaheadDelay
@@ -230,7 +230,7 @@ final class SearchModel {
         let suggestDelay = self.suggestDelay
         let typeaheadDelay = self.typeaheadDelay
         suggestTask = Task {
-            try? await Task.sleep(for: suggestDelay)
+            try? await Task.sleep(span: suggestDelay)
             guard !Task.isCancelled, stillWanted(input) else { return }
             // A failure is left on the floor: the typed text is a working first row regardless.
             guard let fetched = try? await catalog.searchSuggestions(input: input),
@@ -238,7 +238,7 @@ final class SearchModel {
             suggestions = [input] + fetched.filter { $0.caseInsensitiveCompare(input) != .orderedSame }
         }
         typeaheadTask = Task {
-            try? await Task.sleep(for: typeaheadDelay)
+            try? await Task.sleep(span: typeaheadDelay)
             guard !Task.isCancelled else { return }
             if searchSubmitted {
                 typeahead = []

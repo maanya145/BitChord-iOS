@@ -65,7 +65,7 @@ final class HomeFeedTests: XCTestCase {
         let catalog = ScriptedCatalog()
         catalog.homeAnswer = { HomeFeed(shelves: [shelf("Quick picks", ["a"]), shelf("recents", ["old"])], continuation: nil) }
         catalog.recentAnswer = {
-            try await Task.sleep(for: .milliseconds(50))
+            try await Task.sleep(span: .milliseconds(50))
             return shelf("Recents", ["r1", "r2"])
         }
         let feed = HomeFeedModel(supplementIds: [])
@@ -102,7 +102,7 @@ final class HomeFeedTests: XCTestCase {
         let catalog = ScriptedCatalog()
         catalog.homeAnswer = { HomeFeed(shelves: [shelf("Quick picks", ["a"]), shelf("New releases", ["b"])], continuation: "t1") }
         catalog.supplementAnswers["FEmusic_new_releases"] = {
-            try await Task.sleep(for: .milliseconds(30))
+            try await Task.sleep(span: .milliseconds(30))
             return [shelf("new releases", ["c"]), shelf("Albums & singles", ["d"])]
         }
         let feed = HomeFeedModel(supplementIds: ["FEmusic_new_releases"])
@@ -120,7 +120,7 @@ final class HomeFeedTests: XCTestCase {
         catalog.supplementAnswers["FEmusic_explore"] = { [shelf("Charts", ["x"])] }
         let withSupplement = HomeFeedModel(supplementIds: ["FEmusic_explore"])
         catalog.homeAnswer = {
-            try await Task.sleep(for: .milliseconds(50))
+            try await Task.sleep(span: .milliseconds(50))
             throw URLError(.timedOut)
         }
         await withSupplement.load(catalog, listener: nil, signedIn: false)
@@ -160,11 +160,11 @@ final class HomeFeedTests: XCTestCase {
         XCTAssertEqual(feed.state.value?.map(\.title), ["Round 1"])
 
         catalog.homeAnswer = {
-            try await Task.sleep(for: .milliseconds(50))
+            try await Task.sleep(span: .milliseconds(50))
             return HomeFeed(shelves: [shelf("Round 2", ["b"])], continuation: nil)
         }
         let refresh = Task { await feed.refresh(catalog, listener: nil, signedIn: false) }
-        try await Task.sleep(for: .milliseconds(10))
+        try await Task.sleep(span: .milliseconds(10))
         XCTAssertTrue(feed.refreshing)
         XCTAssertEqual(feed.state.value?.map(\.title), ["Round 1"], "no skeleton during a refresh")
         await refresh.value
@@ -179,11 +179,11 @@ final class HomeFeedTests: XCTestCase {
         await feed.load(catalog, listener: nil, signedIn: false)
 
         catalog.homeAnswer = {
-            try await Task.sleep(for: .milliseconds(50))
+            try await Task.sleep(span: .milliseconds(50))
             return HomeFeed(shelves: [shelf("Round 2", ["b"])], continuation: nil)
         }
         let pull = Task { await feed.refresh(catalog, listener: nil, signedIn: false) }
-        try await Task.sleep(for: .milliseconds(10))
+        try await Task.sleep(span: .milliseconds(10))
         pull.cancel()
         await pull.value
         XCTAssertEqual(feed.state.value?.map(\.title), ["Round 2"])
@@ -193,12 +193,12 @@ final class HomeFeedTests: XCTestCase {
     func testAnOlderLoadCannotOverwriteANewerOne() async throws {
         let catalog = ScriptedCatalog()
         catalog.homeAnswer = {
-            try await Task.sleep(for: .milliseconds(150))
+            try await Task.sleep(span: .milliseconds(150))
             return HomeFeed(shelves: [shelf("Old account", ["a"])], continuation: nil)
         }
         let feed = HomeFeedModel(supplementIds: [])
         let first = Task { await feed.load(catalog, listener: "old", signedIn: false) }
-        try await Task.sleep(for: .milliseconds(20))
+        try await Task.sleep(span: .milliseconds(20))
         catalog.homeAnswer = { HomeFeed(shelves: [shelf("New account", ["b"])], continuation: nil) }
         await feed.load(catalog, listener: "new", signedIn: false)
         await first.value
@@ -409,7 +409,7 @@ extension HomeFeedTests {
         var quietSince = Date()
         let giveUp = Date().addingTimeInterval(20)
         while Date().timeIntervalSince(quietSince) < 1.5, Date() < giveUp {
-            try await Task.sleep(for: .milliseconds(100))
+            try await Task.sleep(span: .milliseconds(100))
             let now = Self.continuationRequests()
             if now != seen { seen = now; quietSince = Date() }
         }

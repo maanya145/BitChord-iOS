@@ -9,7 +9,7 @@ final class JSONFileStoreTests: XCTestCase {
     }
 
     func testSavesAndLoadsCodableValues() throws {
-        let store = JSONFileStore(directory: try makeTemporaryDirectory().appending(path: "nested/dir"))
+        let store = JSONFileStore(directory: try makeTemporaryDirectory().appendingPath("nested/dir"))
         let record = Record(name: "one", at: Date(timeIntervalSince1970: 1_700_000_000))
         try store.save(record, to: "record.json")
         XCTAssertTrue(store.exists("record.json"))
@@ -20,7 +20,7 @@ final class JSONFileStoreTests: XCTestCase {
     func testAMissingFileLoadsAsNil() throws {
         let store = JSONFileStore(directory: try makeTemporaryDirectory())
         XCTAssertNil(try store.load(Record.self, from: "absent.json"))
-        XCTAssertEqual(try JSONFileStore(directory: try makeTemporaryDirectory().appending(path: "never-created")).fileNames(), [])
+        XCTAssertEqual(try JSONFileStore(directory: try makeTemporaryDirectory().appendingPath("never-created")).fileNames(), [])
     }
 
     func testACorruptFileThrowsRatherThanReadingAsEmpty() throws {

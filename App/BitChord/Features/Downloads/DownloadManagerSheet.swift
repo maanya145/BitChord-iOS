@@ -10,17 +10,19 @@ import SwiftUI
 /// batch download is precisely when a user can't tell from a name whether the right thing is being
 /// fetched. Closing the sheet marks the batch seen, which is what takes the top-bar indicator down.
 struct DownloadManagerSheet: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentModel(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        let context = DownloadsContext.shared(for: model)
-        DownloadManagerList(session: context.service.session,
-                            waitingForWiFi: context.service.isWaitingForWiFi,
-                            onCancel: { context.service.cancelDownload($0) },
-                            onRetry: { context.service.retryDownload($0) },
-                            onClose: { dismiss() })
-            .onDisappear { context.service.session.markSeen() }
+        WithPerceptionTracking {
+            let context = DownloadsContext.shared(for: model)
+            DownloadManagerList(session: context.service.session,
+                                waitingForWiFi: context.service.isWaitingForWiFi,
+                                onCancel: { context.service.cancelDownload($0) },
+                                onRetry: { context.service.retryDownload($0) },
+                                onClose: { dismiss() })
+                .onDisappear { context.service.session.markSeen() }
+        }
     }
 }
 
@@ -33,38 +35,42 @@ struct DownloadManagerList: View {
     let onClose: () -> Void
 
     var body: some View {
-        let state = session.state
-        // Newest ask last, the order the queue will actually reach them in.
-        let items = state.items.sorted { $0.sequence < $1.sequence }
-        VStack(spacing: 0) {
-            header(state, items: items)
-            // The batch's own bar, under the heading it belongs to: the per-row bars are about one
-            // track each; this one answers "how much longer".
-            if state.busy {
-                ProgressView(value: state.fraction)
-                    .tint(.accentColor)
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 8)
-                    .accessibilityLabel(L10n.downloadsProgress(Int(state.fraction * 100)))
-                    .accessibilityIdentifier("downloadManager.progress")
-            }
-            Divider()
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(items) { item in
-                        DownloadManagerRow(item: item,
-                                           waitingForWiFi: waitingForWiFi,
-                                           onCancel: { onCancel(item.videoId) },
-                                           onRetry: { onRetry(item.videoId) })
-                    }
+        WithPerceptionTracking {
+            let state = session.state
+            // Newest ask last, the order the queue will actually reach them in.
+            let items = state.items.sorted { $0.sequence < $1.sequence }
+            VStack(spacing: 0) {
+                header(state, items: items)
+                // The batch's own bar, under the heading it belongs to: the per-row bars are about one
+                // track each; this one answers "how much longer".
+                if state.busy {
+                    ProgressView(value: state.fraction)
+                        .tint(.accentColor)
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 8)
+                        .accessibilityLabel(L10n.downloadsProgress(Int(state.fraction * 100)))
+                        .accessibilityIdentifier("downloadManager.progress")
                 }
-                .padding(.bottom, 24)
+                Divider()
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(items) { item in
+                            WithPerceptionTracking {
+                                DownloadManagerRow(item: item,
+                                                   waitingForWiFi: waitingForWiFi,
+                                                   onCancel: { onCancel(item.videoId) },
+                                                   onRetry: { onRetry(item.videoId) })
+                            }
+                        }
+                    }
+                    .padding(.bottom, 24)
+                }
             }
+            .padding(.top, 20)
+            .compatPresentationDragIndicatorVisible()
+            .environment(\.layoutDirection, LanguageBundle.layoutDirection)
+            .accessibilityIdentifier("sheet.downloadManager")
         }
-        .padding(.top, 20)
-        .presentationDragIndicator(.visible)
-        .environment(\.layoutDirection, LanguageBundle.layoutDirection)
-        .accessibilityIdentifier("sheet.downloadManager")
     }
 
     private func header(_ state: DownloadSession.State, items: [DownloadSession.Item]) -> some View {
@@ -144,38 +150,40 @@ struct DownloadManagerRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 14) {
-            ZStack {
-                ArtworkImage(song: item.song, pixels: ArtworkSize.row)
-                // A finished or failed track is stated over its own cover rather than in a fourth
-                // column: the list is scanned for the odd one out, and a mark on the artwork is what
-                // the eye lands on.
-                if item.progress.settled {
-                    RoundedRectangle(cornerRadius: AppTheme.artCorner, style: .continuous)
-                        .fill(.black.opacity(0.45))
-                    Image(systemName: failed ? "exclamationmark.circle" : "checkmark.circle")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(failed ? Color.red : .white)
+        WithPerceptionTracking {
+            HStack(spacing: 14) {
+                ZStack {
+                    ArtworkImage(song: item.song, pixels: ArtworkSize.row)
+                    // A finished or failed track is stated over its own cover rather than in a fourth
+                    // column: the list is scanned for the odd one out, and a mark on the artwork is what
+                    // the eye lands on.
+                    if item.progress.settled {
+                        RoundedRectangle(cornerRadius: AppTheme.artCorner, style: .continuous)
+                            .fill(.black.opacity(0.45))
+                        Image(systemName: failed ? "exclamationmark.circle" : "checkmark.circle")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(failed ? Color.red : .white)
+                    }
                 }
+                .frame(width: 44, height: 44)
+                .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    ExplicitSongTitle(song: item.song, font: .callout.weight(.semibold))
+                    Text(credit)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    progress
+                        .padding(.top, 2)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                action
             }
-            .frame(width: 44, height: 44)
-            .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                ExplicitSongTitle(song: item.song, font: .callout.weight(.semibold))
-                Text(credit)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                progress
-                    .padding(.top, 2)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            action
+            .padding(.horizontal, 20)
+            .padding(.vertical, 8)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("downloadManager.row")
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 8)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("downloadManager.row")
     }
 
     /// The release is worth naming where there is one: in forty rows off three albums, the credit

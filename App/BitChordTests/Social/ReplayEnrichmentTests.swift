@@ -68,7 +68,7 @@ final class ReplayEnrichmentTests: XCTestCase {
         XCTAssertEqual(calls.all, [id], "a track is asked about once")
     }
 
-    private func makeFailingOnce(calls: Calls, found: Song, retryGap: Duration) -> ReplayEnrichment {
+    private func makeFailingOnce(calls: Calls, found: Song, retryGap: TimeSpan) -> ReplayEnrichment {
         let facts = ReplayArtistFacts(store: JSONFileStore(directory: makeTemporaryDirectory(self)), genresEnabled: false)
         let stats = ReplayListeningStats(store: JSONFileStore(directory: makeTemporaryDirectory(self)), facts: facts)
         return ReplayEnrichment(
@@ -103,9 +103,9 @@ final class ReplayEnrichmentTests: XCTestCase {
         let enrichment = makeFailingOnce(calls: calls, found: bareSong(), retryGap: .seconds(60))
         _ = enrichment.enriched(bareSong())
         await waitUntil("the first lookup is made") { !calls.all.isEmpty }
-        try? await Task.sleep(for: .milliseconds(100))      // the failure lands and arms the gap
+        try? await Task.sleep(span: .milliseconds(100))      // the failure lands and arms the gap
         for _ in 0..<5 { _ = enrichment.enriched(bareSong()) }
-        try? await Task.sleep(for: .milliseconds(100))
+        try? await Task.sleep(span: .milliseconds(100))
         XCTAssertEqual(calls.all, [id])
     }
 
@@ -120,7 +120,7 @@ final class ReplayEnrichmentTests: XCTestCase {
         complete.albumName = "Known"
         complete.artistId = "UCknown"
         _ = enrichment.enriched(complete)
-        try? await Task.sleep(for: .milliseconds(100))
+        try? await Task.sleep(span: .milliseconds(100))
         XCTAssertEqual(calls.all, [])
     }
 

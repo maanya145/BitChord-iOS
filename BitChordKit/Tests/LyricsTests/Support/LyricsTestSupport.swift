@@ -41,8 +41,8 @@ final class StubURLProtocol: URLProtocol {
 
     typealias Route = @Sendable (URLRequest) -> Reply?
 
-    private static let routes = OSAllocatedUnfairLock(initialState: [String: Route]())
-    private static let recorded = OSAllocatedUnfairLock(initialState: [String: [URLRequest]]())
+    private static let routes = UnfairLock(initialState: [String: Route]())
+    private static let recorded = UnfairLock(initialState: [String: [URLRequest]]())
     private static let header = "X-Lyrics-Stub"
 
     /// A session whose every request is answered by `route` (nil → 404).
@@ -62,7 +62,7 @@ final class StubURLProtocol: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
-    private var cancelled = OSAllocatedUnfairLock(initialState: false)
+    private var cancelled = UnfairLock(initialState: false)
 
     override func startLoading() {
         let id = request.value(forHTTPHeaderField: Self.header) ?? ""

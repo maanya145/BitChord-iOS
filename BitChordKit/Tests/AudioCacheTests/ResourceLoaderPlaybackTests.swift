@@ -9,7 +9,7 @@ import BitChordTestSupport
 final class ResourceLoaderPlaybackTests: XCTestCase {
     private func tone(_ name: String, seconds: Double) throws -> Data {
         let directory = try makeTemporaryDirectory()
-        let url = directory.appending(path: name)
+        let url = directory.appendingPath(name)
         try writeTone(to: url, seconds: seconds)
         return try Data(contentsOf: url)
     }
@@ -90,7 +90,7 @@ final class ResourceLoaderPlaybackTests: XCTestCase {
         source.failing = true
         let loader = AudioCacheResourceLoader(key: key, source: source, store: cache.store, retryDelays: [.milliseconds(100), .milliseconds(100)])
         Task {
-            try? await Task.sleep(for: .milliseconds(50))
+            try? await Task.sleep(span: .milliseconds(50))
             source.failing = false
         }
 
@@ -301,7 +301,7 @@ final class ResourceLoaderPlaybackTests: XCTestCase {
 
     func testLocalFileIsServedWithoutCaching() async throws {
         let directory = try makeTemporaryDirectory()
-        let file = directory.appending(path: "download.m4a")
+        let file = directory.appendingPath("download.m4a")
         try writeTone(to: file, seconds: 3)
         let cache = try makeCache()
         let key = AudioCacheKey.youtube(videoId: "downloaded")

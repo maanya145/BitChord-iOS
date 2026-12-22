@@ -1,5 +1,5 @@
 import Foundation
-import Observation
+import Perception
 
 // Ports data/LikeState.kt.
 
@@ -8,7 +8,7 @@ import Observation
 /// The library remains the source for ratings known at load time; these overrides win over it so a
 /// tap on the lock screen and a tap in Now Playing paint the same result immediately.
 @MainActor
-@Observable
+@Perceptible
 public final class LikeState {
     /// The app-wide instance (Android's `object LikeState`). Tests create their own.
     public static let shared = LikeState()

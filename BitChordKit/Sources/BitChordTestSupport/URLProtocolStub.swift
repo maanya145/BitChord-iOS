@@ -110,7 +110,7 @@ public final class URLProtocolStub: @unchecked Sendable {
         register(matching: { request in
             guard let target = request.url, Self.method(of: request, is: method),
                   target.host()?.lowercased() == host.lowercased() else { return false }
-            return path.map { target.path(percentEncoded: false) == $0 } ?? true
+            return path.map { target.compatPath(percentEncoded: false) == $0 } ?? true
         }, responder)
     }
 
@@ -138,7 +138,7 @@ public final class URLProtocolStub: @unchecked Sendable {
 
     /// Recorded requests whose path is `path`.
     public func requests(toPath path: String) -> [URLRequest] {
-        requests.filter { $0.url?.path(percentEncoded: false) == path }
+        requests.filter { $0.url?.compatPath(percentEncoded: false) == path }
     }
 
     // MARK: Sessions
@@ -186,7 +186,7 @@ public final class URLProtocolStub: @unchecked Sendable {
         guard candidate.scheme?.lowercased() == target.scheme?.lowercased(),
               candidate.host()?.lowercased() == target.host()?.lowercased(),
               candidate.port == target.port,
-              candidate.path(percentEncoded: false) == target.path(percentEncoded: false) else { return false }
+              candidate.compatPath(percentEncoded: false) == target.compatPath(percentEncoded: false) else { return false }
         let wanted = URLComponents(url: target, resolvingAgainstBaseURL: false)?.queryItems ?? []
         guard !wanted.isEmpty else { return true }
         let actual = URLComponents(url: candidate, resolvingAgainstBaseURL: false)?.queryItems ?? []

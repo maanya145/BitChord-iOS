@@ -228,7 +228,7 @@ final class AddonClient: @unchecked Sendable {
     }
 
     private func fetch<T: Decodable>(_ url: URL, as type: T.Type) async -> Result<T, Error> {
-        let started = ContinuousClock.now
+        let started = MonotonicClock.now
         // The host and the endpoint (`/search`, `/stream/<id>`), never the token-bearing base path.
         let call = Self.redact(url.absoluteString) + endpoint(of: url)
         do {

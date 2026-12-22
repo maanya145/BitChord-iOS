@@ -1,5 +1,5 @@
 import Foundation
-import Observation
+import Perception
 import BitChordCore
 
 // Ports the record-keeping half of download/Downloads.kt (saved, savedMetadata, collections,
@@ -53,7 +53,7 @@ public struct DownloadStorageUsage: Hashable, Sendable {
 /// track, store it back" can't lose a track. Persisted as `library.json` in the store root after
 /// every change (small, and written atomically).
 @MainActor
-@Observable
+@Perceptible
 public final class DownloadLibrary {
     public let store: DownloadStore
 
@@ -71,7 +71,7 @@ public final class DownloadLibrary {
     /// ``savedPlaylists(onDisk:)`` against the record, until ``saved`` or ``collections`` change. The
     /// Library page asks on every pass of its body, and each answer is a filter, a sort and a file
     /// check per playlist.
-    @ObservationIgnored private var shelfPlaylists: [SavedCollection]?
+    @PerceptionIgnored private var shelfPlaylists: [SavedCollection]?
     /// Ids asked for as part of a release's own download tap, by the browseId that was tapped.
     ///
     /// ``DownloadManager/active`` is one flat map for the whole app, so a release page can't tell
@@ -131,7 +131,7 @@ public final class DownloadLibrary {
     /// per item while building a queue.
     public nonisolated static func isMissingLocalFile(_ uriString: String) -> Bool {
         guard uriString.hasPrefix("file://"), let url = URL(string: uriString) else { return false }
-        return !FileManager.default.fileExists(atPath: url.path(percentEncoded: false))
+        return !FileManager.default.fileExists(atPath: url.compatPath(percentEncoded: false))
     }
 
     /// Drop the record for `videoId` because a read of the file it names has just failed. For
@@ -268,7 +268,7 @@ public final class DownloadLibrary {
             albumName: record.albumName,
             localUri: url.absoluteString,
             downloadFormat: record.downloadFormat,
-            localPath: url.path(percentEncoded: false),
+            localPath: url.compatPath(percentEncoded: false),
             localDateAddedSeconds: dates.added,
             localDateModifiedSeconds: dates.modified
         )
@@ -365,7 +365,7 @@ public final class DownloadLibrary {
     private func collectUnusedArtwork() -> Int64 {
         let used = Set(records.values.compactMap(\.artworkPath) + collections.values.compactMap(\.artworkPath))
         let fileManager = FileManager.default
-        guard let names = try? fileManager.contentsOfDirectory(atPath: store.artworkDirectory.path(percentEncoded: false)) else { return 0 }
+        guard let names = try? fileManager.contentsOfDirectory(atPath: store.artworkDirectory.compatPath(percentEncoded: false)) else { return 0 }
         var freed: Int64 = 0
         for name in names where !name.hasPrefix(".") {
             let path = "\(DownloadStore.artworkFolder)/\(name)"
@@ -551,8 +551,8 @@ public final class DownloadLibrary {
     }
 
     private static func directorySize(_ directory: URL, including: (String) -> Bool) -> Int64 {
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false)) else { return 0 }
-        return names.filter(including).reduce(0) { $0 + DownloadStore.fileSize(directory.appending(path: $1)) }
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.compatPath(percentEncoded: false)) else { return 0 }
+        return names.filter(including).reduce(0) { $0 + DownloadStore.fileSize(directory.appendingPath($1)) }
     }
 
     // MARK: Persistence

@@ -894,7 +894,7 @@ final class AutomixSerialJobs: @unchecked Sendable {
     private let closed = Closed()
 
     init() {
-        let (stream, continuation) = AsyncStream<Item>.makeStream()
+        let (stream, continuation) = AsyncStream<Item>.compatMakeStream()
         self.continuation = continuation
         let closed = closed
         Task.detached(priority: .utility) {

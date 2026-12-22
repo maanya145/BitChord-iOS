@@ -47,13 +47,13 @@ struct AppLanguage: Hashable, Identifiable {
 
     /// The shipped language a BCP-47 identifier ("pt-BR", "zh-Hans-CN", "he-IL") falls under.
     static func match(_ identifier: String) -> AppLanguage? {
-        let language = Locale.Language(identifier: identifier)
-        guard let code = language.languageCode?.identifier else { return nil }
+        let locale = Locale(identifier: identifier)
+        guard let code = locale.languageCode else { return nil }
         if code == "zh" {
             // Only the Simplified catalog ships; Traditional Chinese falls through to English
             // rather than being shown the wrong script.
-            let script = language.script?.identifier
-            let region = language.region?.identifier
+            let script = locale.scriptCode
+            let region = locale.regionCode
             let traditional = script == "Hant" || (script == nil && ["TW", "HK", "MO"].contains(region ?? ""))
             return traditional ? nil : all.first { $0.code == "zh-Hans" }
         }
@@ -72,7 +72,7 @@ struct AppLanguagePicker: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
+        NBNavigationStack {
             List {
                 Section {
                     ForEach(AppLanguage.all) { language in
@@ -87,7 +87,7 @@ struct AppLanguagePicker: View {
                                 Spacer()
                                 if language == selected {
                                     Image(systemName: "checkmark")
-                                        .fontWeight(.semibold)
+                                        .compatFontWeight(.semibold)
                                         .foregroundStyle(Color.accentColor)
                                         .accessibilityHidden(true)
                                 }
@@ -111,6 +111,6 @@ struct AppLanguagePicker: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .compatPresentationDetents([.medium, .large])
     }
 }

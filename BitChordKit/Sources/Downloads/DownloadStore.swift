@@ -34,9 +34,9 @@ public struct DownloadStore: Sendable {
 
     /// The app's store: `Application Support/BitChord/Downloads`.
     public static func applicationSupport() -> DownloadStore {
-        DownloadStore(root: URL.applicationSupportDirectory
-            .appending(path: "BitChord", directoryHint: .isDirectory)
-            .appending(path: "Downloads", directoryHint: .isDirectory))
+        DownloadStore(root: URL.compatApplicationSupportDirectory
+            .appendingPath("BitChord", directoryHint: .isDirectory)
+            .appendingPath("Downloads", directoryHint: .isDirectory))
     }
 
     public static let tracksFolder = "Tracks"
@@ -53,7 +53,7 @@ public struct DownloadStore: Sendable {
     var records: JSONFileStore { JSONFileStore(directory: root) }
 
     private func directory(_ name: String) -> URL {
-        root.appending(path: name, directoryHint: .isDirectory)
+        root.appendingPath(name, directoryHint: .isDirectory)
     }
 
     /// Creates the folders and marks the re-fetchable ones as excluded from backup. Idempotent.
@@ -73,13 +73,13 @@ public struct DownloadStore: Sendable {
 
     /// The absolute URL of a path recorded relative to ``root``.
     public func url(forRelativePath path: String) -> URL {
-        root.appending(path: path, directoryHint: .notDirectory)
+        root.appendingPath(path, directoryHint: .notDirectory)
     }
 
     /// `url` relative to ``root``, or nil when it lies outside it.
     public func relativePath(of url: URL) -> String? {
-        let base = root.standardizedFileURL.path(percentEncoded: false)
-        let full = url.standardizedFileURL.path(percentEncoded: false)
+        let base = root.standardizedFileURL.compatPath(percentEncoded: false)
+        let full = url.standardizedFileURL.compatPath(percentEncoded: false)
         let prefix = base.hasSuffix("/") ? base : base + "/"
         guard full.hasPrefix(prefix) else { return nil }
         return String(full.dropFirst(prefix.count))
@@ -146,14 +146,14 @@ public struct DownloadStore: Sendable {
     /// The file already saved under this name in `Tracks/`, or nil. Asked before every download so a
     /// second tap adopts the first copy rather than writing another beside it.
     public func existing(name: String) -> URL? {
-        let url = tracksDirectory.appending(path: name, directoryHint: .notDirectory)
-        return FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) ? url : nil
+        let url = tracksDirectory.appendingPath(name, directoryHint: .notDirectory)
+        return FileManager.default.fileExists(atPath: url.compatPath(percentEncoded: false)) ? url : nil
     }
 
     /// Whether a recorded relative path still names a file. The record is this app's, but a
     /// restore, a storage purge or a crash mid-delete can leave it claiming a file that isn't there.
     public func exists(relativePath: String) -> Bool {
-        FileManager.default.fileExists(atPath: url(forRelativePath: relativePath).path(percentEncoded: false))
+        FileManager.default.fileExists(atPath: url(forRelativePath: relativePath).compatPath(percentEncoded: false))
     }
 
     /// Bytes on disk for a recorded path, or 0 when it is gone.
@@ -162,12 +162,12 @@ public struct DownloadStore: Sendable {
     }
 
     static func fileSize(_ url: URL) -> Int64 {
-        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false))
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.compatPath(percentEncoded: false))
         return (attributes?[.size] as? NSNumber)?.int64Value ?? 0
     }
 
     static func modificationMillis(_ url: URL) -> Int64? {
-        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false))
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.compatPath(percentEncoded: false))
         guard let date = attributes?[.modificationDate] as? Date else { return nil }
         let millis = Int64(date.timeIntervalSince1970 * 1_000)
         return millis > 0 ? millis : nil
@@ -207,7 +207,7 @@ public struct DownloadStore: Sendable {
         /// Renames the part file into place and returns the finished file's URL.
         public func commit() throws -> URL {
             let fileManager = FileManager.default
-            if fileManager.fileExists(atPath: targetURL.path(percentEncoded: false)) {
+            if fileManager.fileExists(atPath: targetURL.compatPath(percentEncoded: false)) {
                 try fileManager.removeItem(at: targetURL)
             }
             do {
@@ -239,17 +239,17 @@ public struct DownloadStore: Sendable {
     ///   the app was killed can't leave a splice behind. Nil starts from nothing.
     public func begin(name: String, token: String = "", resumeAt: Int64? = nil) throws -> Pending {
         try prepare()
-        let target = tracksDirectory.appending(path: name, directoryHint: .notDirectory)
-        let part = tracksDirectory.appending(path: Self.partName(for: name, token: token), directoryHint: .notDirectory)
+        let target = tracksDirectory.appendingPath(name, directoryHint: .notDirectory)
+        let part = tracksDirectory.appendingPath(Self.partName(for: name, token: token), directoryHint: .notDirectory)
         let fileManager = FileManager.default
         let keep = resumeAt ?? 0
-        if keep > 0, fileManager.fileExists(atPath: part.path(percentEncoded: false)), Self.fileSize(part) >= keep {
+        if keep > 0, fileManager.fileExists(atPath: part.compatPath(percentEncoded: false)), Self.fileSize(part) >= keep {
             let handle = try FileHandle(forWritingTo: part)
             try handle.truncate(atOffset: UInt64(keep))
             try handle.close()
         } else {
             try? fileManager.removeItem(at: part)
-            guard fileManager.createFile(atPath: part.path(percentEncoded: false), contents: nil) else {
+            guard fileManager.createFile(atPath: part.compatPath(percentEncoded: false), contents: nil) else {
                 throw DownloadError("Could not create \(name)")
             }
         }
@@ -263,11 +263,11 @@ public struct DownloadStore: Sendable {
         let cleaned = Self.sanitise((originalName as NSString).deletingPathExtension)
         let ext = (originalName as NSString).pathExtension.lowercased()
         let stem = cleaned.isEmpty ? "Track" : String(cleaned.prefix(Self.maxStemCharacters))
-        var candidate = importedDirectory.appending(path: ext.isEmpty ? stem : "\(stem).\(ext)", directoryHint: .notDirectory)
+        var candidate = importedDirectory.appendingPath(ext.isEmpty ? stem : "\(stem).\(ext)", directoryHint: .notDirectory)
         var counter = 2
-        while FileManager.default.fileExists(atPath: candidate.path(percentEncoded: false)) {
+        while FileManager.default.fileExists(atPath: candidate.compatPath(percentEncoded: false)) {
             let name = "\(stem) (\(counter))"
-            candidate = importedDirectory.appending(path: ext.isEmpty ? name : "\(name).\(ext)", directoryHint: .notDirectory)
+            candidate = importedDirectory.appendingPath(ext.isEmpty ? name : "\(name).\(ext)", directoryHint: .notDirectory)
             counter += 1
         }
         return candidate

@@ -171,9 +171,9 @@ public struct SourceManifestFiles: Sendable {
     /// `Caches/BitChord/SourceManifests`: re-derivable, never backed up.
     public static var standard: SourceManifestFiles {
         SourceManifestFiles(
-            directory: URL.cachesDirectory
-                .appending(path: "BitChord", directoryHint: .isDirectory)
-                .appending(path: "SourceManifests", directoryHint: .isDirectory)
+            directory: URL.compatCachesDirectory
+                .appendingPath("BitChord", directoryHint: .isDirectory)
+                .appendingPath("SourceManifests", directoryHint: .isDirectory)
         )
     }
 
@@ -184,7 +184,7 @@ public struct SourceManifestFiles: Sendable {
         sweep(olderThan: 24 * 60 * 60)
         let digest = SHA256.hash(data: Data(manifestURL.absoluteString.utf8))
             .prefix(12).map { String(format: "%02x", $0) }.joined()
-        let file = directory.appending(path: "\(digest).m3u8", directoryHint: .notDirectory)
+        let file = directory.appendingPath("\(digest).m3u8", directoryHint: .notDirectory)
         try Data(playlist.utf8).write(to: file, options: [.atomic])
         return file
     }
@@ -202,7 +202,7 @@ public struct SourceManifestFiles: Sendable {
         guard playlistURL.scheme == Self.playlistScheme else { return nil }
         let name = playlistURL.lastPathComponent
         guard name.hasSuffix(".m3u8"), !name.contains("/"), !name.hasPrefix(".") else { return nil }
-        return directory.appending(path: name, directoryHint: .notDirectory)
+        return directory.appendingPath(name, directoryHint: .notDirectory)
     }
 
     /// The playlist text behind a `bitchord-hls://` URL — what a downloader walks to fetch the

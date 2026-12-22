@@ -2,7 +2,7 @@ import BitChordCore
 import Downloads
 import Foundation
 import InnerTube
-import Observation
+import Perception
 import Replay
 
 // Ports the parts of ui/MainViewModel.kt the Collections screens stand on: the library feed and its
@@ -19,16 +19,16 @@ struct PlaylistAddSummary: Equatable {
 }
 
 @MainActor
-@Observable
+@Perceptible
 final class CollectionsStore {
-    @ObservationIgnored let service: CollectionsService
-    @ObservationIgnored let likeState: LikeState
+    @PerceptionIgnored let service: CollectionsService
+    @PerceptionIgnored let likeState: LikeState
     /// Shows a one-line confirmation above the mini player (Android's queue-notice toast).
-    @ObservationIgnored var notify: (String, String?) -> Void = { _, _ in }
+    @PerceptionIgnored var notify: (String, String?) -> Void = { _, _ in }
     /// Hands a batch to the download queue (MainActivity's `startDownload`).
-    @ObservationIgnored var enqueueDownloads: ([Song], DownloadTarget?) -> Void = { _, _ in }
+    @PerceptionIgnored var enqueueDownloads: ([Song], DownloadTarget?) -> Void = { _, _ in }
     /// Takes a deleted playlist's page off every tab's stack.
-    @ObservationIgnored var closePages: (String) -> Void = { _ in }
+    @PerceptionIgnored var closePages: (String) -> Void = { _ in }
 
     init(service: CollectionsService, likeState: LikeState) {
         self.service = service
@@ -45,7 +45,7 @@ final class CollectionsStore {
         let store: CollectionsStore
     }
 
-    @ObservationIgnored private static var stores: [ObjectIdentifier: Entry] = [:]
+    @PerceptionIgnored private static var stores: [ObjectIdentifier: Entry] = [:]
 
     /// The store for the running app. One per AppModel, made on first use and wired to its player,
     /// router and downloads.
@@ -101,17 +101,17 @@ final class CollectionsStore {
     private(set) var library: LoadState<LibraryPage> = .loading
     private(set) var libraryRefreshing = false
     /// Whose library `library` is; a different listener's must be fetched again.
-    @ObservationIgnored private var libraryListener: String?
-    @ObservationIgnored private var libraryFetched = false
+    @PerceptionIgnored private var libraryListener: String?
+    @PerceptionIgnored private var libraryFetched = false
     /// Android's `listenerCache` (MainViewModel.kt): the page each listener had when we left them,
     /// keyed by `listenerKey` (`accountId:profileId`), so switching back paints at once while the
     /// refresh runs behind it. Cleared on sign-out; `libraryListener` is the key, so
     /// one listener's page is never filed under another's.
-    @ObservationIgnored private var librarySnapshots: [String: LibraryPage] = [:]
+    @PerceptionIgnored private var librarySnapshots: [String: LibraryPage] = [:]
     /// Set by every write; acted on when the tab is next shown, because rearranging a page under
     /// whoever is reading it is worse than showing it a moment out of date.
     var libraryStale = false
-    @ObservationIgnored private var likedSync: Task<Void, Never>?
+    @PerceptionIgnored private var likedSync: Task<Void, Never>?
 
     /// Loads the library if it has never been loaded for the listener signed in now.
     func loadLibraryIfNeeded() async {
@@ -236,14 +236,14 @@ final class CollectionsStore {
     private(set) var playlistsLoading = false
     /// Which playlists the account made, by browse id; absent means nobody has asked yet.
     private(set) var playlistOwned: [String: Bool] = [:]
-    @ObservationIgnored private var ownershipInFlight: Set<String> = []
+    @PerceptionIgnored private var ownershipInFlight: Set<String> = []
     /// Whose `playlists` and `playlistOwned` these are.
-    @ObservationIgnored private var playlistsListener: String?
+    @PerceptionIgnored private var playlistsListener: String?
     /// The load that is out, joined by anyone who asks meanwhile rather than turned away empty.
-    @ObservationIgnored private var playlistsLoad: Task<Void, Never>?
+    @PerceptionIgnored private var playlistsLoad: Task<Void, Never>?
     /// Bumped each time another listener's playlists are dropped. A load that began before the bump
     /// is stale even when the listener has come back (A → B → A): its answer predates the newer load.
-    @ObservationIgnored private var playlistsGeneration = 0
+    @PerceptionIgnored private var playlistsGeneration = 0
 
     /// Android's `clearListenerState`: the playlists and who made them answer "who is asking", so
     /// another listener's are dropped before this one's are read or written. A load still out for
@@ -474,7 +474,7 @@ final class CollectionsStore {
 
     /// The album, artist and playlist pages that are open, by browse id.
     private(set) var pages: [String: DetailPage] = [:]
-    @ObservationIgnored private var pageGeneration: [String: Int] = [:]
+    @PerceptionIgnored private var pageGeneration: [String: Int] = [:]
 
     func page(_ browseId: String) -> DetailPage? { pages[browseId] }
 
@@ -688,7 +688,7 @@ final class CollectionsStore {
     /// would navigate to has the rows already, and leaves off Play, Shuffle and Open — the buttons
     /// beside the one that opened it (BrowseTarget's `fromCard = false`). Set just before the page
     /// presents the sheet; a card's long-press never sets it.
-    @ObservationIgnored var pageMenuContext: (browseId: String, songs: [Song])?
+    @PerceptionIgnored var pageMenuContext: (browseId: String, songs: [Song])?
 
     /// Hands `action` the release's whole track list (MainActivity's `withBrowseSongs`): the rows
     /// already in hand, or the full listing fetched for a card whose page was never opened. Album

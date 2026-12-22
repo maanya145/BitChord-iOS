@@ -7,45 +7,49 @@ import SwiftUI
 /// over a two-column grid of coloured tiles, a tilted cover tucked into each tile's corner. Tapping
 /// a tile opens its playlists (``MoodGenreScreen``). Pull to refresh.
 struct ExploreScreen: View {
-    @Environment(AppModel.self) private var model
+    @EnvironmentModel(AppModel.self) private var model
     @State private var explore = ExploreModel()
 
     var body: some View {
-        let state = explore.state
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                // One container per state (see HomeScreen: rows of different branches sharing ids
-                // in one lazy stack keep drawing the old branch).
-                switch state {
-                case .loading:
-                    ExploreSkeleton()
-                case .error(let message):
-                    BrowseMessage(message: message, actionTitle: L10n.retry) { reload() }
-                case .success(let sections):
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(sections, id: \.title) { section in
-                            MoodGenreGrid(section: section) { model.router.open(.moodGenre($0)) }
+        WithPerceptionTracking {
+            let state = explore.state
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    // One container per state (see HomeScreen: rows of different branches sharing ids
+                    // in one lazy stack keep drawing the old branch).
+                    switch state {
+                    case .loading:
+                        ExploreSkeleton()
+                    case .error(let message):
+                        BrowseMessage(message: message, actionTitle: L10n.retry) { reload() }
+                    case .success(let sections):
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            ForEach(sections, id: \.title) { section in
+                                WithPerceptionTracking {
+                                    MoodGenreGrid(section: section) { model.router.open(.moodGenre($0)) }
+                                }
+                            }
                         }
                     }
                 }
+                .padding(.bottom, 16)
             }
-            .padding(.bottom, 16)
+            .refreshable { await explore.refresh(model.repository) }
+            #if DEBUG
+            .compatOnChange(of: explore.state.value?.first?.items.first) { _, first in
+                if let first, BrowseDebugLaunch.take("moodGenre") != nil { model.router.open(.moodGenre(first)) }
+            }
+            #endif
+            .navigationTitle(L10n.explore)
+            .navigationBarTitleDisplayMode(.large)
+            .task {
+                guard !explore.hasLoaded else { return }
+                reload()
+            }
+            // A container: without this the screen identifier lands on every child and hides theirs.
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("screen.explore")
         }
-        .refreshable { await explore.refresh(model.repository) }
-        #if DEBUG
-        .onChange(of: explore.state.value?.first?.items.first) { _, first in
-            if let first, BrowseDebugLaunch.take("moodGenre") != nil { model.router.open(.moodGenre(first)) }
-        }
-        #endif
-        .navigationTitle(L10n.explore)
-        .navigationBarTitleDisplayMode(.large)
-        .task {
-            guard !explore.hasLoaded else { return }
-            reload()
-        }
-        // A container: without this the screen identifier lands on every child and hides theirs.
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("screen.explore")
     }
 
     private func reload() {
@@ -65,16 +69,18 @@ private struct MoodGenreGrid: View {
     private static let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 2)
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            BrowseSectionHeader(title: section.title)
-            LazyVGrid(columns: Self.columns, spacing: 12) {
-                ForEach(section.items.indices, id: \.self) { index in
-                    MoodGenreTile(item: section.items[index]) { onOpen(section.items[index]) }
+        WithPerceptionTracking {
+            VStack(alignment: .leading, spacing: 0) {
+                BrowseSectionHeader(title: section.title)
+                LazyVGrid(columns: Self.columns, spacing: 12) {
+                    ForEach(section.items.indices, id: \.self) { index in
+                        MoodGenreTile(item: section.items[index]) { onOpen(section.items[index]) }
+                    }
                 }
+                .padding(.horizontal, BrowseMetrics.gutter)
             }
-            .padding(.horizontal, BrowseMetrics.gutter)
+            .padding(.bottom, 22)
         }
-        .padding(.bottom, 22)
     }
 }
 
@@ -87,39 +93,41 @@ struct MoodGenreTile: View {
     @Environment(\.layoutDirection) private var layoutDirection
 
     var body: some View {
-        let color = MoodColor.color(for: item.title)
-        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-        Button(action: onTap) {
-            ZStack(alignment: .topLeading) {
-                LinearGradient(colors: [color, color.darkened(0.68)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                Color.white.opacity(0.22)
-                    .frame(width: 82, height: 82)
-                    .overlay {
-                        if let artwork = item.thumbnailUrl {
-                            ArtworkImage(artwork, pixels: ArtworkSize.row, cornerRadius: 0)
+        WithPerceptionTracking {
+            let color = MoodColor.color(for: item.title)
+            let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+            Button(action: onTap) {
+                ZStack(alignment: .topLeading) {
+                    LinearGradient(colors: [color, color.darkened(0.68)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    Color.white.opacity(0.22)
+                        .frame(width: 82, height: 82)
+                        .overlay {
+                            if let artwork = item.thumbnailUrl {
+                                ArtworkImage(artwork, pixels: ArtworkSize.row, cornerRadius: 0)
+                            }
                         }
-                    }
-                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .rotationEffect(.degrees(layoutDirection == .rightToLeft ? -16 : 16))
-                .offset(x: 10, y: 12)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                .padding(12)
-                Text(item.title)
-                    .font(BrowseFont.title.weight(.bold))
-                    .foregroundStyle(.white)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-                    .padding(.trailing, 48)
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .rotationEffect(.degrees(layoutDirection == .rightToLeft ? -16 : 16))
+                    .offset(x: 10, y: 12)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                     .padding(12)
+                    Text(item.title)
+                        .font(BrowseFont.title.weight(.bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .padding(.trailing, 48)
+                        .padding(12)
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 100)
+                .clipShape(shape)
+                .contentShape(shape)
             }
-            .frame(maxWidth: .infinity)
-            .frame(height: 100)
-            .clipShape(shape)
-            .contentShape(shape)
+            .buttonStyle(.plain)
+            .accessibilityLabel(item.title)
+            .accessibilityIdentifier("moodGenreTile")
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(item.title)
-        .accessibilityIdentifier("moodGenreTile")
     }
 }
 
@@ -156,19 +164,21 @@ private extension Color {
 /// `ExploreSkeleton`: five rows of two placeholder tiles.
 private struct ExploreSkeleton: View {
     var body: some View {
-        VStack(spacing: 12) {
-            ForEach(0..<5, id: \.self) { _ in
-                HStack(spacing: 12) {
-                    ForEach(0..<2, id: \.self) { _ in
-                        ShimmerBlock(cornerRadius: 8)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 100)
+        WithPerceptionTracking {
+            VStack(spacing: 12) {
+                ForEach(0..<5, id: \.self) { _ in
+                    HStack(spacing: 12) {
+                        ForEach(0..<2, id: \.self) { _ in
+                            ShimmerBlock(cornerRadius: 8)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 100)
+                        }
                     }
                 }
             }
+            .padding(.horizontal, BrowseMetrics.gutter)
+            .padding(.top, 10)
+            .accessibilityHidden(true)
         }
-        .padding(.horizontal, BrowseMetrics.gutter)
-        .padding(.top, 10)
-        .accessibilityHidden(true)
     }
 }

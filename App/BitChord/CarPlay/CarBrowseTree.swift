@@ -73,9 +73,9 @@ final class CarLibrary {
     static let recentsTTL: TimeInterval = 30
     static let folderTTL: TimeInterval = 60
     /// PlaybackService's network budgets: 4 s for a folder, 2.5 s to open a playlist, 3.5 s to search.
-    static let folderTimeout: Duration = .seconds(4)
-    static let pageTimeout: Duration = .seconds(2.5)
-    static let searchTimeout: Duration = .seconds(3.5)
+    static let folderTimeout: TimeSpan = .seconds(4)
+    static let pageTimeout: TimeSpan = .seconds(2.5)
+    static let searchTimeout: TimeSpan = .seconds(3.5)
     static let maxSearchQueryCharacters = 200
     static let maxSearchCacheEntries = 20
 

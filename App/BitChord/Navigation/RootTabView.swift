@@ -7,59 +7,61 @@ import SwiftUI
 
 /// The app's tab shell.
 struct RootTabView: View {
-    @Environment(AppRouter.self) private var router
-    @Environment(PlayerController.self) private var player
-    @Environment(AppModel.self) private var model
-    @Environment(AppSettings.self) private var settings
-    @Environment(LikeState.self) private var likeState
-    @Environment(SearchHistory.self) private var searchHistory
+    @EnvironmentModel(AppRouter.self) private var router
+    @EnvironmentModel(PlayerController.self) private var player
+    @EnvironmentModel(AppModel.self) private var model
+    @EnvironmentModel(AppSettings.self) private var settings
+    @EnvironmentModel(LikeState.self) private var likeState
+    @EnvironmentModel(SearchHistory.self) private var searchHistory
     @Environment(\.locale) private var locale
     @Environment(\.layoutDirection) private var layoutDirection
     @State private var downloadsReady = false
 
     var body: some View {
-        @Bindable var router = router
-        TabView(selection: tabSelection) {
-            ForEach(AppTab.allCases) { tab in
-                TabStack(tab: tab)
-                    .tabItem { Label(tab.title, systemImage: tab.symbol) }
-                    .tag(tab)
+        WithPerceptionTracking {
+            @Perception.Bindable var router = router
+            TabView(selection: tabSelection) {
+                ForEach(AppTab.allCases) { tab in
+                    TabStack(tab: tab)
+                        .tabItem { Label(tab.title, systemImage: tab.symbol) }
+                        .tag(tab)
+                }
             }
+            .sheet(item: $router.sheet) { sheet in
+                presented(SheetDestination(sheet: sheet))
+            }
+            .fullScreenCover(isPresented: router.nowPlaying.presentation) {
+                // Not themed: the player is always dark, and a forced Light theme from here would
+                // compete with its own `.preferredColorScheme(.dark)`.
+                presented(NowPlayingScreen(), themed: false)
+                    // The tabs stay drawn under the player, so pulling it down shows them.
+                    .compatPresentationBackground(.clear)
+            }
+            .compatOnGeometryChange(for: CGFloat.self, of: { $0.size.height + $0.safeAreaInsets.top + $0.safeAreaInsets.bottom }) {
+                router.nowPlaying.travel = $0
+            }
+            .compatOnChange(of: player.currentSong == nil) { _, nothingLoaded in
+                // The queue was cleared under an open player.
+                if nothingLoaded { router.nowPlaying.close() }
+            }
+            .environment(\.downloadsReady, downloadsReady)
+            // The account menu's answer for the identity requests act as (MainViewModel's
+            // `loadAccount` after every identity change): the top bar's photo and the account card.
+            .task(id: model.accounts.listenerKey) {
+                guard model.accounts.isSignedIn, model.accounts.account == nil else { return }
+                await model.accounts.refreshAccount()
+            }
+            .task {
+                // AppModel opens the download manager a moment after launch, off the first frame; the
+                // top bar's batch indicator reads it only after that.
+                try? await Task.sleep(span: .seconds(2.5))
+                downloadsReady = true
+            }
+            #if DEBUG
+            .task { openAccountDebugTarget() }
+            .dockProbe()
+            #endif
         }
-        .sheet(item: $router.sheet) { sheet in
-            presented(SheetDestination(sheet: sheet))
-        }
-        .fullScreenCover(isPresented: router.nowPlaying.presentation) {
-            // Not themed: the player is always dark, and a forced Light theme from here would
-            // compete with its own `.preferredColorScheme(.dark)`.
-            presented(NowPlayingScreen(), themed: false)
-                // The tabs stay drawn under the player, so pulling it down shows them.
-                .presentationBackground(.clear)
-        }
-        .onGeometryChange(for: CGFloat.self, of: { $0.size.height + $0.safeAreaInsets.top + $0.safeAreaInsets.bottom }) {
-            router.nowPlaying.travel = $0
-        }
-        .onChange(of: player.currentSong == nil) { _, nothingLoaded in
-            // The queue was cleared under an open player.
-            if nothingLoaded { router.nowPlaying.close() }
-        }
-        .environment(\.downloadsReady, downloadsReady)
-        // The account menu's answer for the identity requests act as (MainViewModel's
-        // `loadAccount` after every identity change): the top bar's photo and the account card.
-        .task(id: model.accounts.listenerKey) {
-            guard model.accounts.isSignedIn, model.accounts.account == nil else { return }
-            await model.accounts.refreshAccount()
-        }
-        .task {
-            // AppModel opens the download manager a moment after launch, off the first frame; the
-            // top bar's batch indicator reads it only after that.
-            try? await Task.sleep(for: .seconds(2.5))
-            downloadsReady = true
-        }
-        #if DEBUG
-        .task { openAccountDebugTarget() }
-        .dockProbe()
-        #endif
     }
 
     /// A sheet or cover hung from the TabView, given the environment this view reads. On a Mac
@@ -68,12 +70,12 @@ struct RootTabView: View {
     /// that wires its own player or settings keeps them.
     private func presented<Content: View>(_ content: Content, themed: Bool = true) -> some View {
         content
-            .environment(model)
-            .environment(router)
-            .environment(player)
-            .environment(settings)
-            .environment(likeState)
-            .environment(searchHistory)
+            .environmentModel(model)
+            .environmentModel(router)
+            .environmentModel(player)
+            .environmentModel(settings)
+            .environmentModel(likeState)
+            .environmentModel(searchHistory)
             .environment(\.locale, locale)
             .environment(\.layoutDirection, layoutDirection)
             // Light and Dark force the theme on presented screens too (Theme.kt).
@@ -117,19 +119,21 @@ struct RootTabView: View {
 /// player and the queue notice inset above the tab bar so every page scrolls clear of them.
 struct TabStack: View {
     let tab: AppTab
-    @Environment(AppRouter.self) private var router
+    @EnvironmentModel(AppRouter.self) private var router
 
     var body: some View {
-        NavigationStack(path: pathBinding) {
-            root
-                .appTopBar(TopBarPlacement(tab: tab, route: nil, path: router.path(for: tab)))
-                .navigationDestination(for: AppRoute.self) { route in
-                    RouteDestination(route: route)
-                        .appTopBar(TopBarPlacement(tab: tab, route: route, path: router.path(for: tab)))
-                }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            BottomAccessory(tab: tab)
+        WithPerceptionTracking {
+            NBNavigationStack(path: pathBinding) {
+                root
+                    .appTopBar(TopBarPlacement(tab: tab, route: nil, path: router.path(for: tab)))
+                    .nbNavigationDestination(for: AppRoute.self) { route in
+                        RouteDestination(route: route)
+                            .appTopBar(TopBarPlacement(tab: tab, route: route, path: router.path(for: tab)))
+                    }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                BottomAccessory(tab: tab)
+            }
         }
     }
 
@@ -151,27 +155,29 @@ struct TabStack: View {
 /// The queue notice and the mini player, stacked above the tab bar.
 private struct BottomAccessory: View {
     let tab: AppTab
-    @Environment(PlayerController.self) private var player
+    @EnvironmentModel(PlayerController.self) private var player
 
     var body: some View {
-        VStack(spacing: 8) {
-            if let notice = player.notice {
-                QueueNoticeView(notice: notice)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .task(id: notice.id) {
-                        try? await Task.sleep(for: .seconds(2.5))
-                        guard player.notice?.id == notice.id else { return }
-                        withAnimation(.easeOut(duration: 0.25)) { player.notice = nil }
-                    }
+        WithPerceptionTracking {
+            VStack(spacing: 8) {
+                if let notice = player.notice {
+                    QueueNoticeView(notice: notice)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .task(id: notice.id) {
+                            try? await Task.sleep(span: .seconds(2.5))
+                            guard player.notice?.id == notice.id else { return }
+                            withAnimation(.easeOut(duration: 0.25)) { player.notice = nil }
+                        }
+                }
+                if player.currentSong != nil {
+                    MiniPlayer(tab: tab)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
-            if player.currentSong != nil {
-                MiniPlayer(tab: tab)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
+            .padding(.bottom, player.currentSong == nil && player.notice == nil ? 0 : 8)
+            .animation(.compatSpring(duration: 0.3), value: player.notice?.id)
+            .animation(.compatSpring(duration: 0.3), value: player.currentSong == nil)
         }
-        .padding(.bottom, player.currentSong == nil && player.notice == nil ? 0 : 8)
-        .animation(.spring(duration: 0.3), value: player.notice?.id)
-        .animation(.spring(duration: 0.3), value: player.currentSong == nil)
     }
 }
 
@@ -180,37 +186,39 @@ struct RouteDestination: View {
     let route: AppRoute
 
     var body: some View {
-        switch route {
-        case .album(let browseId, let seed), .playlist(let browseId, let seed):
-            AlbumPlaylistScreen(browseId: browseId, seed: seed)
-        case .artist(let browseId, let seed):
-            ArtistScreen(browseId: browseId, seed: seed)
-        case .moodGenre(let moodGenre):
-            MoodGenreScreen(moodGenre: moodGenre)
-        case .history:
-            HistoryScreen()
-        case .offlineBackup:
-            OfflineBackupScreen()
-        case .folder(let folder):
-            DownloadsScreen(folder: folder)
-        case .networkLibrary(let kind):
-            NetworkLibraryScreen(kind: kind)
-        case .settings:
-            SettingsScreen()
-        case .equalizer:
-            EqualizerScreen()
-        case .sources:
-            SourcesScreen()
-        case .account:
-            AccountScreen()
-        case .discord:
-            DiscordScreen()
-        case .listenTogether:
-            ListenTogetherScreen()
-        case .replay:
-            ReplayScreen()
-        case .libraryShowAll(let browseId, let title):
-            LibraryShowAllScreen(browseId: browseId, title: title)
+        WithPerceptionTracking {
+            switch route {
+            case .album(let browseId, let seed), .playlist(let browseId, let seed):
+                AlbumPlaylistScreen(browseId: browseId, seed: seed)
+            case .artist(let browseId, let seed):
+                ArtistScreen(browseId: browseId, seed: seed)
+            case .moodGenre(let moodGenre):
+                MoodGenreScreen(moodGenre: moodGenre)
+            case .history:
+                HistoryScreen()
+            case .offlineBackup:
+                OfflineBackupScreen()
+            case .folder(let folder):
+                DownloadsScreen(folder: folder)
+            case .networkLibrary(let kind):
+                NetworkLibraryScreen(kind: kind)
+            case .settings:
+                SettingsScreen()
+            case .equalizer:
+                EqualizerScreen()
+            case .sources:
+                SourcesScreen()
+            case .account:
+                AccountScreen()
+            case .discord:
+                DiscordScreen()
+            case .listenTogether:
+                ListenTogetherScreen()
+            case .replay:
+                ReplayScreen()
+            case .libraryShowAll(let browseId, let title):
+                LibraryShowAllScreen(browseId: browseId, title: title)
+            }
         }
     }
 }
@@ -220,39 +228,41 @@ struct SheetDestination: View {
     let sheet: AppSheet
 
     var body: some View {
-        switch sheet {
-        case .songActions(let song):
-            SongActionsSheet(song: song)
-                .presentationDetents([.medium, .large])
-        case .browseActions(let item):
-            BrowseActionsSheet(item: item)
-                .presentationDetents([.medium, .large])
-        case .playlistPicker(let songs):
-            PlaylistPickerSheet(songs: songs)
-                .presentationDetents([.medium, .large])
-        case .downloadManager:
-            DownloadManagerSheet()
-                .presentationDetents([.medium, .large])
-        case .lyricsSources:
-            LyricsSourcesSheet()
-        case .lyricsProvider:
-            LyricsProviderSheet()
-                .presentationDetents([.medium, .large])
-        case .lyricsOffset:
-            LyricsOffsetSheet()
-                .presentationDetents([.medium])
-        case .translationLanguage:
-            TranslationLanguageSheet()
-        case .profileSwitcher:
-            ProfileSwitcher()
-                .presentationDetents([.medium, .large])
-        case .googleSignIn:
-            // Android covers the whole app; a full-height sheet is the iOS form of an in-app
-            // sign-in page, and swiping it down is the back gesture that closed Android's.
-            GoogleSignInScreen()
-                .presentationDetents([.large])
-        case .partyInvite:
-            NavigationStack { ListenTogetherScreen() }
+        WithPerceptionTracking {
+            switch sheet {
+            case .songActions(let song):
+                SongActionsSheet(song: song)
+                    .compatPresentationDetents([.medium, .large])
+            case .browseActions(let item):
+                BrowseActionsSheet(item: item)
+                    .compatPresentationDetents([.medium, .large])
+            case .playlistPicker(let songs):
+                PlaylistPickerSheet(songs: songs)
+                    .compatPresentationDetents([.medium, .large])
+            case .downloadManager:
+                DownloadManagerSheet()
+                    .compatPresentationDetents([.medium, .large])
+            case .lyricsSources:
+                LyricsSourcesSheet()
+            case .lyricsProvider:
+                LyricsProviderSheet()
+                    .compatPresentationDetents([.medium, .large])
+            case .lyricsOffset:
+                LyricsOffsetSheet()
+                    .compatPresentationDetents([.medium])
+            case .translationLanguage:
+                TranslationLanguageSheet()
+            case .profileSwitcher:
+                ProfileSwitcher()
+                    .compatPresentationDetents([.medium, .large])
+            case .googleSignIn:
+                // Android covers the whole app; a full-height sheet is the iOS form of an in-app
+                // sign-in page, and swiping it down is the back gesture that closed Android's.
+                GoogleSignInScreen()
+                    .compatPresentationDetents([.large])
+            case .partyInvite:
+                NBNavigationStack { ListenTogetherScreen() }
+            }
         }
     }
 }

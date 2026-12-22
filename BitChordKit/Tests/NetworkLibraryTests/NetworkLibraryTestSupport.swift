@@ -11,7 +11,7 @@ final class FakeSmbShare: SmbShareSession, @unchecked Sendable {
     var readCalls: [(path: String, range: Range<Int64>)] = []
     var listError: Error?
     var readError: Error?
-    var readDelay: Duration?
+    var readDelay: TimeSpan?
     var closedCount = 0
     /// The most reads under way at once. Reads from several covers arrive on several threads, so
     /// the counters below are guarded.
@@ -38,7 +38,7 @@ final class FakeSmbShare: SmbShareSession, @unchecked Sendable {
             peakConcurrentReads = max(peakConcurrentReads, readsInFlight)
         }
         defer { lock.withLock { readsInFlight -= 1 } }
-        if let readDelay { try await Task.sleep(for: readDelay) }
+        if let readDelay { try await Task.sleep(span: readDelay) }
         if let error = readError { throw error }
         guard let data = files[path] ?? files[path.lowercased()] else { throw SmbError.notAFile(path) }
         let lower = max(Int(range.lowerBound), 0)

@@ -17,7 +17,9 @@ struct EdgeMask: View {
     private static let overflow: CGFloat = 2000
 
     var body: some View {
-        band.padding(-Self.overflow)
+        WithPerceptionTracking {
+            band.padding(-Self.overflow)
+        }
     }
 
     @ViewBuilder
@@ -48,40 +50,42 @@ struct EdgeMask: View {
 /// each player's stack over its faded layers and under the flying artwork, which stays crisp.
 /// Fills its place from the sheet's top.
 struct DockEdgeShade: View {
-    @Environment(AppRouter.self) private var router
-    @Environment(AppSettings.self) private var settings
+    @EnvironmentModel(AppRouter.self) private var router
+    @EnvironmentModel(AppSettings.self) private var settings
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
-        let frame = router.dockFrame
-        let fade = CGFloat(frame.fade)
-        ZStack(alignment: .top) {
-            if frame.edge >= 1 {
-                // Not under a SwiftUI mask: a blur view drawn into a mask's buffer draws nothing.
-                // It fades through its own gradient mask instead.
-                // Reduce Transparency swaps the blur for a solid fill, which would show as a grey bar.
-                if !settings.reduceDynamicBlur, !reduceTransparency {
-                    EdgeBlur(progress: frame.edgeStrength * PlayerDockMotion.edgeBlur * fade)
-                        .frame(height: frame.edge)
+        WithPerceptionTracking {
+            let frame = router.dockFrame
+            let fade = CGFloat(frame.fade)
+            ZStack(alignment: .top) {
+                if frame.edge >= 1 {
+                    // Not under a SwiftUI mask: a blur view drawn into a mask's buffer draws nothing.
+                    // It fades through its own gradient mask instead.
+                    // Reduce Transparency swaps the blur for a solid fill, which would show as a grey bar.
+                    if !settings.reduceDynamicBlur, !reduceTransparency {
+                        EdgeBlur(progress: frame.edgeStrength * PlayerDockMotion.edgeBlur * fade)
+                            .frame(height: frame.edge)
+                    }
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black.opacity(0.92), location: 0),
+                            .init(color: .black.opacity(0.55), location: 0.3),
+                            .init(color: .black.opacity(0.15), location: 0.65),
+                            .init(color: .clear, location: 1),
+                        ],
+                        startPoint: .top, endPoint: .bottom
+                    )
+                    .frame(height: frame.edge)
+                    .opacity(fade)
+                    // Cut like the sheet under it, so the edge itself stays clear rather than black.
+                    .mask { EdgeMask(edge: frame.edge, sheetTop: frame.stageOffset) }
                 }
-                LinearGradient(
-                    stops: [
-                        .init(color: .black.opacity(0.92), location: 0),
-                        .init(color: .black.opacity(0.55), location: 0.3),
-                        .init(color: .black.opacity(0.15), location: 0.65),
-                        .init(color: .clear, location: 1),
-                    ],
-                    startPoint: .top, endPoint: .bottom
-                )
-                .frame(height: frame.edge)
-                .opacity(fade)
-                // Cut like the sheet under it, so the edge itself stays clear rather than black.
-                .mask { EdgeMask(edge: frame.edge, sheetTop: frame.stageOffset) }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 }
 

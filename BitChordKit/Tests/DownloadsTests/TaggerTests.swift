@@ -329,7 +329,7 @@ final class TagRoundTripTests: XCTestCase {
 
     func testM4aTitleArtistAlbumArtworkAndLyricsReadBackThroughAVAsset() async throws {
         let dir = try makeTemporaryDirectory()
-        let file = try TestAudio.m4a(at: dir.appending(path: "t.m4a"))
+        let file = try TestAudio.m4a(at: dir.appendingPath("t.m4a"))
         let before = await EmbeddedTags.read(from: file)
         let jpeg = TestImages.image(width: 40, height: 30, type: .jpeg)
 
@@ -349,7 +349,7 @@ final class TagRoundTripTests: XCTestCase {
 
     func testM4aPngCoverIsDeclaredAsPng() async throws {
         let dir = try makeTemporaryDirectory()
-        let file = try TestAudio.m4a(at: dir.appending(path: "t.m4a"))
+        let file = try TestAudio.m4a(at: dir.appendingPath("t.m4a"))
         let png = TestImages.image(width: 8, height: 8, type: .png)
         let tags = try await tag(file, ext: "m4a", cover: DownloadArtwork(data: png, mime: "image/png"), lyrics: nil)
         XCTAssertEqual(tags.artwork, png)
@@ -358,7 +358,7 @@ final class TagRoundTripTests: XCTestCase {
 
     func testFlacTitleArtistAlbumArtworkAndLyricsReadBackThroughAVAsset() async throws {
         let dir = try makeTemporaryDirectory()
-        let file = try TestAudio.flac(at: dir.appending(path: "t.flac"))
+        let file = try TestAudio.flac(at: dir.appendingPath("t.flac"))
         let before = await EmbeddedTags.read(from: file)
         let png = TestImages.image(width: 16, height: 16, type: .png)
 
@@ -378,8 +378,8 @@ final class TagRoundTripTests: XCTestCase {
     /// A file with no cover reads back as none, rather than as some other item's bytes.
     func testFilesWithoutACoverReadBackWithoutOne() async throws {
         let dir = try makeTemporaryDirectory()
-        let m4a = try TestAudio.m4a(at: dir.appending(path: "t.m4a"))
-        let flac = try TestAudio.flac(at: dir.appending(path: "t.flac"))
+        let m4a = try TestAudio.m4a(at: dir.appendingPath("t.m4a"))
+        let flac = try TestAudio.flac(at: dir.appendingPath("t.flac"))
         let m4aTags = try await tag(m4a, ext: "m4a", cover: nil, lyrics: nil)
         let flacTags = try await tag(flac, ext: "flac", cover: nil, lyrics: nil)
         XCTAssertNil(m4aTags.artwork)
@@ -391,7 +391,7 @@ final class TagRoundTripTests: XCTestCase {
     /// Re-tagging a tagged file replaces the fields rather than stacking a second set.
     func testTaggingTwiceReplacesRatherThanStacks() async throws {
         let dir = try makeTemporaryDirectory()
-        let file = try TestAudio.m4a(at: dir.appending(path: "t.m4a"))
+        let file = try TestAudio.m4a(at: dir.appendingPath("t.m4a"))
         _ = try await tag(file, ext: "m4a", cover: DownloadArtwork(data: TestImages.image(width: 4, height: 4, type: .jpeg), mime: "image/jpeg"), lyrics: DownloadLyrics(plain: "[00:01.00]old"))
         let tags = try await tag(file, ext: "m4a", cover: nil, lyrics: DownloadLyrics(plain: lrc))
         XCTAssertEqual(tags.lyrics, lrc)
@@ -402,7 +402,7 @@ final class TagRoundTripTests: XCTestCase {
 
     func testWavCarriesNoTagsAndIsLeftAlone() async throws {
         let dir = try makeTemporaryDirectory()
-        let file = try TestAudio.wav(at: dir.appending(path: "t.wav"))
+        let file = try TestAudio.wav(at: dir.appendingPath("t.wav"))
         let before = try Data(contentsOf: file)
         let tagger = MediaTagger(store: DownloadStore(root: dir), http: URLProtocolStub().makeSession())
         let rewritten = await tagger.embed(file: file, track: song("a"), extension: "wav", lyrics: DownloadLyrics(plain: lrc), artwork: nil)

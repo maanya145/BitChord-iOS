@@ -32,7 +32,7 @@ final class CrossfadePlaybackTests: EngineTestCase {
                 rateA: a.player.rate,
                 rateB: b.player.rate
             ))
-            try? await Task.sleep(for: .milliseconds(10))
+            try? await Task.sleep(span: .milliseconds(10))
         }
         return samples
     }

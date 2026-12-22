@@ -28,6 +28,6 @@ enum HLSFixture {
         }
         lines.append("#EXT-X-ENDLIST")
         server.serve("/hls/index.m3u8", Data((lines.joined(separator: "\n") + "\n").utf8), contentType: "application/vnd.apple.mpegurl")
-        return (server, server.baseURL.appending(path: "hls/index.m3u8"))
+        return (server, server.baseURL.appendingPath("hls/index.m3u8"))
     }
 }

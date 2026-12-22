@@ -88,7 +88,7 @@ struct EmptyStateView: View {
     var action: (() -> Void)?
 
     var body: some View {
-        ContentUnavailableView {
+        CompatContentUnavailableView {
             Label(title, systemImage: symbol)
         } description: {
             if let message { Text(message) }
@@ -106,7 +106,7 @@ struct ErrorStateView: View {
     let retry: () -> Void
 
     var body: some View {
-        ContentUnavailableView {
+        CompatContentUnavailableView {
             Label(L10n.somethingWentWrong, systemImage: AppSymbol.error)
         } description: {
             if let message, !message.isEmpty { Text(message) }
@@ -140,7 +140,7 @@ struct FeaturePlaceholder: View {
     var detail: String?
 
     var body: some View {
-        ContentUnavailableView {
+        CompatContentUnavailableView {
             Label(title, systemImage: symbol)
         } description: {
             if let detail { Text(detail) }

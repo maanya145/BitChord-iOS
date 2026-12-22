@@ -78,8 +78,8 @@ final class AnimatedCoverArtTests: XCTestCase {
         let last = Song(videoId: "canvas-last", title: "Last", artist: "Artist", albumName: "Album")
         let next = Song(videoId: "canvas-next", title: "Next", artist: "Other", albumName: "Other Album")
         let lastClip = CanvasArtwork(url: "https://clips.test/last.mp4", title: "Last", artist: "Artist")
-        let (entered, enter) = AsyncStream<Void>.makeStream()
-        let (released, release) = AsyncStream<Void>.makeStream()
+        let (entered, enter) = AsyncStream<Void>.compatMakeStream()
+        let (released, release) = AsyncStream<Void>.compatMakeStream()
         let model = PlayerCanvasModel(albumSettle: 0)
         let stalled = Task {
             await model.load(for: last, allowed: true, spotifyFirst: false,
@@ -437,7 +437,7 @@ final class AudioPipelineDialogTests: XCTestCase {
         for _ in 0..<20 {
             let ids = host.view.renderedIdentifiers
             if ids.contains(where: { $0.hasPrefix("nowPlaying.pipelineSheet") }) { return ids }
-            try? await Task.sleep(for: .milliseconds(100))
+            try? await Task.sleep(span: .milliseconds(100))
         }
         return host.view.renderedIdentifiers
     }
