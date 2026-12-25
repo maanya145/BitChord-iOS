@@ -20,7 +20,7 @@ import AVFoundation
 /// Written by the Playback module (decoder, DSP and render format as it configures its engine or
 /// tap) and by ``refreshFromAudioSession()`` (route and hardware figures) on iOS. Observable
 /// (``current``) and safe to write from any thread.
-public final class AudioOutputStatus: Observable, @unchecked Sendable {
+public final class AudioOutputStatus: Perceptible, @unchecked Sendable {
     public static let shared = AudioOutputStatus()
 
     public struct Snapshot: Hashable, Sendable {
@@ -111,7 +111,7 @@ public final class AudioOutputStatus: Observable, @unchecked Sendable {
 
     private let lock = NSLock()
     private var snapshot = Snapshot()
-    private let registrar = ObservationRegistrar()
+    private let registrar = PerceptionRegistrar()
 
     public init() {}
 

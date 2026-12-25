@@ -23,7 +23,7 @@ import BitChordCore
 /// listener asked for.
 ///
 /// Observable (``pinned``) for the menu, and safe to call from any thread.
-public final class OriginalVersion: Observable, @unchecked Sendable {
+public final class OriginalVersion: Perceptible, @unchecked Sendable {
     /// The app's instance, over `UserDefaults.standard`.
     public static let shared = OriginalVersion(defaults: .standard)
 
@@ -43,7 +43,7 @@ public final class OriginalVersion: Observable, @unchecked Sendable {
     /// a set (a stored set comes back in no particular order).
     private var ordered: [String] = []
     private var members: Set<String> = []
-    private let registrar = ObservationRegistrar()
+    private let registrar = PerceptionRegistrar()
 
     /// - Parameter defaults: where pins persist; nil keeps them in memory only, for as long as the
     ///   instance lives (tests, previews).

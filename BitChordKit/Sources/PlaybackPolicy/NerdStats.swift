@@ -20,7 +20,7 @@ import BitChordCore
 ///
 /// Observable (``current``, ``racingLossless``) and safe to call from any thread: read-ahead
 /// resolves the next track through the same code on a loading thread.
-public final class NerdStats: Observable, @unchecked Sendable {
+public final class NerdStats: Perceptible, @unchecked Sendable {
     public static let shared = NerdStats()
 
     /// The upper bound in kbps for a low-bitrate / data-saver lossy stream.
@@ -192,7 +192,7 @@ public final class NerdStats: Observable, @unchecked Sendable {
 
     private let lock = NSLock()
     private var state = State()
-    private let registrar = ObservationRegistrar()
+    private let registrar = PerceptionRegistrar()
 
     public init() {}
 

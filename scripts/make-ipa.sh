@@ -12,8 +12,12 @@ DERIVED=.derived-release
 # -skipPackagePluginValidation/-skipMacroValidation skip Xcode's interactive "trust this
 # macro/plugin" prompt (for Perception and NavigationBackport) that a non-interactive CI run can
 # never answer; see .github/workflows/tests.yml, which needs them for the same reason.
+# -clonedSourcePackagesDirPath puts resolved package checkouts under .spm (outside $DERIVED,
+# which is not cached between CI runs) so .github/workflows/build-ipa.yml's "Cache Swift package
+# checkouts" step actually caches something; see tests.yml's build step, which does the same.
 xcodebuild build -workspace BitChord.xcworkspace -scheme BitChord -configuration Release \
-  -destination 'generic/platform=iOS' -derivedDataPath "$DERIVED" -jobs "${JOBS:-3}" -quiet \
+  -destination 'generic/platform=iOS' -derivedDataPath "$DERIVED" -clonedSourcePackagesDirPath .spm \
+  -jobs "${JOBS:-3}" -quiet \
   -skipPackagePluginValidation -skipMacroValidation \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
 

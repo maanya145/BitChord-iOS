@@ -68,6 +68,18 @@ The LGPL-2.1 lets you replace these libraries with a modified version. The full 
 - Licence: MIT (the package's `LICENSE` file and the `LICENSE` file inside the binary archive).
 - Used in: `Automix`, to run the two models above.
 
+### swift-perception
+
+- Project: [swift-perception](https://github.com/pointfreeco/swift-perception) 2.0.12 by Point-Free, the backport of the `@Observable`/`Observation` APIs (`@Perceptible`, `PerceptionRegistrar`) to iOS 13 and later.
+- Licence: MIT (the package's `LICENSE` file).
+- Used in: `BitChordCompat`, which re-exports it so `@Perceptible` is available wherever a module imports `BitChordCompat`.
+
+### NavigationBackport
+
+- Project: [NavigationBackport](https://github.com/johnpatrickmorgan/NavigationBackport) 0.11.6 by johnpatrickmorgan, the backport of iOS 16's `NavigationStack`/`navigationDestination` to iOS 15.
+- Licence: MIT (the package's `LICENSE` file).
+- Used in: `BitChordCompat`, which re-exports it for the same reason as swift-perception above.
+
 ## Code whose logic is ported or followed
 
 No verbatim source from these projects was found in this repository. The Swift code reimplements their behaviour, usually through the Android app's use of them.

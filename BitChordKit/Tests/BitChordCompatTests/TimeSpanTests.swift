@@ -74,4 +74,27 @@ final class TimeSpanTests: XCTestCase {
         XCTAssertEqual(TimeSpan.seconds(Double.nan).totalNanoseconds, 0)
         XCTAssertEqual(TimeSpan.seconds(Double.greatestFiniteMagnitude).totalNanoseconds, .max)
     }
+
+    /// The integer constructors used to multiply with `&*`, which wraps silently instead of
+    /// trapping: `TimeSpan.seconds(Int64.max)` landed on a small *negative* span rather than a
+    /// very large one, turning a bogus but obviously-too-big input into a timeout that looks valid
+    /// but fires immediately. They (and `*`) now saturate like the `Double` path above.
+    func testOutOfRangeIntegersSaturateInsteadOfWrappingNegative() {
+        XCTAssertEqual(TimeSpan.seconds(Int64.max).totalNanoseconds, .max)
+        XCTAssertEqual(TimeSpan.seconds(Int64.min).totalNanoseconds, .min)
+        XCTAssertEqual(TimeSpan.milliseconds(Int64.max).totalNanoseconds, .max)
+        XCTAssertEqual(TimeSpan.microseconds(Int64.max).totalNanoseconds, .max)
+
+        // A value that doesn't even fit in Int64 to begin with (an oversized unsigned input).
+        XCTAssertEqual(TimeSpan.nanoseconds(UInt64.max).totalNanoseconds, .max)
+        XCTAssertEqual(TimeSpan.seconds(UInt64.max).totalNanoseconds, .max)
+
+        // The integer `*` operator has the same shape of bug and the same fix.
+        XCTAssertEqual((TimeSpan.seconds(1) * Int64.max).totalNanoseconds, .max)
+        XCTAssertEqual((TimeSpan.seconds(1) * Int64.min).totalNanoseconds, .min)
+
+        // An ordinary, representable value is untouched: saturation only kicks in once the exact
+        // product genuinely doesn't fit.
+        XCTAssertEqual(TimeSpan.seconds(1_000).totalNanoseconds, 1_000_000_000_000)
+    }
 }

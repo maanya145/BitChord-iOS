@@ -42,8 +42,13 @@ public enum ShareSheet {
     @MainActor
     public static func present(items: [Any], subject: String? = nil) {
         guard let top = topViewController() else { return }
-        let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
-        if let subject { controller.setValue(subject, forKey: "subject") }
+        // UIActivityViewController has no public property for a subject line (Mail, Messages, …):
+        // the documented way to supply one is a UIActivityItemSource implementing
+        // `activityViewController(_:subjectForActivityType:)`, not `setValue(_:forKey:)` — KVC on a
+        // key the class doesn't declare throws an uncaught NSUnknownKeyException, which crashes the
+        // app outright if a future or past OS doesn't happen to expose that private, undocumented key.
+        let activityItems = subject.map { [SubjectItemSource(subject: $0)] + items } ?? items
+        let controller = UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
         // iPad shows it as a popover, which needs somewhere to point.
         if let popover = controller.popoverPresentationController {
             popover.sourceView = top.view
@@ -60,5 +65,28 @@ public enum ShareSheet {
         var top = scene?.windows.first(where: \.isKeyWindow)?.rootViewController ?? scene?.windows.first?.rootViewController
         while let presented = top?.presentedViewController { top = presented }
         return top
+    }
+}
+
+/// Contributes only a subject line (read by Mail, Messages and a few other activities) through the
+/// documented `UIActivityItemSource` API. It never contributes the subject as a shared item itself
+/// (`itemForActivityType` always returns nil), so it adds nothing visible beyond the real `items`.
+private final class SubjectItemSource: NSObject, UIActivityItemSource {
+    private let subject: String
+
+    init(subject: String) {
+        self.subject = subject
+    }
+
+    func activityViewControllerPlaceholderItem(_ activityViewController: UIActivityViewController) -> Any {
+        subject
+    }
+
+    func activityViewController(_ activityViewController: UIActivityViewController, itemForActivityType activityType: UIActivity.ActivityType?) -> Any? {
+        nil
+    }
+
+    func activityViewController(_ activityViewController: UIActivityViewController, subjectForActivityType activityType: UIActivity.ActivityType?) -> String {
+        subject
     }
 }

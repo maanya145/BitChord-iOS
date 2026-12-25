@@ -13,7 +13,7 @@ public struct TimeSpan: Hashable, Comparable, Sendable {
     public static let zero = TimeSpan(nanoseconds: 0)
 
     public static func seconds<T: BinaryInteger>(_ value: T) -> TimeSpan {
-        TimeSpan(nanoseconds: Int64(value) &* 1_000_000_000)
+        TimeSpan(nanoseconds: saturatingMultiply(Int64(clamping: value), 1_000_000_000))
     }
 
     public static func seconds(_ value: Double) -> TimeSpan {
@@ -21,7 +21,7 @@ public struct TimeSpan: Hashable, Comparable, Sendable {
     }
 
     public static func milliseconds<T: BinaryInteger>(_ value: T) -> TimeSpan {
-        TimeSpan(nanoseconds: Int64(value) &* 1_000_000)
+        TimeSpan(nanoseconds: saturatingMultiply(Int64(clamping: value), 1_000_000))
     }
 
     public static func milliseconds(_ value: Double) -> TimeSpan {
@@ -29,7 +29,7 @@ public struct TimeSpan: Hashable, Comparable, Sendable {
     }
 
     public static func microseconds<T: BinaryInteger>(_ value: T) -> TimeSpan {
-        TimeSpan(nanoseconds: Int64(value) &* 1_000)
+        TimeSpan(nanoseconds: saturatingMultiply(Int64(clamping: value), 1_000))
     }
 
     public static func microseconds(_ value: Double) -> TimeSpan {
@@ -37,7 +37,10 @@ public struct TimeSpan: Hashable, Comparable, Sendable {
     }
 
     public static func nanoseconds<T: BinaryInteger>(_ value: T) -> TimeSpan {
-        TimeSpan(nanoseconds: Int64(value))
+        // `.clamping` rather than a raw `Int64(value)`: the latter traps for a `T` whose value
+        // doesn't fit (a huge `UInt64`), which is exactly the kind of crash this file's `Double`
+        // path already avoids below with `clamped(_:)`.
+        TimeSpan(nanoseconds: Int64(clamping: value))
     }
 
     /// The span in seconds.
@@ -57,7 +60,7 @@ public struct TimeSpan: Hashable, Comparable, Sendable {
     public static func -= (lhs: inout TimeSpan, rhs: TimeSpan) { lhs = lhs - rhs }
 
     public static func * <T: BinaryInteger>(lhs: TimeSpan, rhs: T) -> TimeSpan {
-        TimeSpan(nanoseconds: lhs.totalNanoseconds &* Int64(rhs))
+        TimeSpan(nanoseconds: saturatingMultiply(lhs.totalNanoseconds, Int64(clamping: rhs)))
     }
 
     public static func * (lhs: TimeSpan, rhs: Double) -> TimeSpan {
@@ -81,6 +84,16 @@ public struct TimeSpan: Hashable, Comparable, Sendable {
         if value >= Double(Int64.max) { return .max }
         if value <= Double(Int64.min) { return .min }
         return Int64(value)
+    }
+
+    /// `a × b`, saturating to `.max`/`.min` instead of wrapping (as the integer constructors above
+    /// used to with `&*`) when the exact product doesn't fit in an `Int64` — the integer-domain
+    /// equivalent of `clamped(_:)`, so a too-large input lands on an extreme-but-sane duration
+    /// instead of silently wrapping into an unrelated, often negative, one.
+    private static func saturatingMultiply(_ a: Int64, _ b: Int64) -> Int64 {
+        let (result, overflow) = a.multipliedReportingOverflow(by: b)
+        guard overflow else { return result }
+        return (a < 0) == (b < 0) ? .max : .min
     }
 }
 
