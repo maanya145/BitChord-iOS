@@ -25,13 +25,19 @@ public final class AddonSource: MusicSource, @unchecked Sendable {
     private let rowsLock = NSLock()
     private var rows: [String: AddonTrack] = [:]
     private var rowOrder: [String] = []
+    private var cachedAllowDownloads = true
+    private var loggedAuthSkip = false
     private static let maxRows = 256
+
+    public var allowsDownloads: Bool {
+        rowsLock.withLock { cachedAllowDownloads }
+    }
 
     public init(config: SourceConfig, environment: SourceEnvironment) {
         self.config = config
         sourceConfig = config
         self.environment = environment
-        client = AddonClient(baseUrl: config.baseUrl, session: environment.session, atmosWanted: {
+        client = AddonClient(baseUrl: config.baseUrl, session: environment.session, sourceID: config.id, atmosWanted: {
             await environment.atmosWanted()
         })
     }
@@ -44,15 +50,35 @@ public final class AddonSource: MusicSource, @unchecked Sendable {
     /// which kind of working it is.
     public func health() async -> SourceHealth {
         if sourceConfig.baseUrl.nonBlank == nil { return .rejected("An addon URL is required") }
+        client.clearAuthRejection()
+        rowsLock.withLock { loggedAuthSkip = false }
         switch await client.manifest() {
         case .success(let manifest):
+            rowsLock.withLock {
+                cachedAllowDownloads = manifest.allowDownloads
+            }
+            if manifest.bitchordAuth, case .failure(let probeError) = await client.probeSearch() {
+                if let failure = probeError as? AddonAddress.Failure { return .addressBlocked(failure) }
+                if case AddonError.verificationRequired = probeError { return .verificationRequired }
+                if case AddonError.rejected(let probeReason) = probeError {
+                    return .rejected(probeReason)
+                }
+                let reason = probeError.localizedDescription.nonBlank ?? "Could not reach the addon"
+                return .unreachable(reason)
+            }
+            if client.learnedAuthRejection { return .verificationRequired }
             let parts = [manifest.displayName.nonBlank, manifest.version.nonBlank.map { "v\($0)" }].compactMap { $0 }
             return .ok(detail: parts.isEmpty ? nil : parts.joined(separator: " "))
         case .failure(let failure):
-            if case .success = await client.probeSearch() {
+            if let blocked = failure as? AddonAddress.Failure { return .addressBlocked(blocked) }
+            if case AddonError.verificationRequired = failure { return .verificationRequired }
+            let probe = await client.probeSearch()
+            if case .success = probe {
                 SourcesLog.d("\(displayName): no manifest, but search answers")
                 return .ok(detail: "No manifest · search works")
             }
+            if case .failure(let blocked as AddonAddress.Failure) = probe { return .addressBlocked(blocked) }
+            if case .failure(AddonError.verificationRequired) = probe { return .verificationRequired }
             let reason = failure.localizedDescription.nonBlank ?? "Could not reach the addon"
             if case AddonError.rejected = failure { return .rejected(reason) }
             SourcesLog.w("addon unreachable for \(displayName): \(reason)")
@@ -63,7 +89,11 @@ public final class AddonSource: MusicSource, @unchecked Sendable {
     /// What the addon calls itself, or nil. The Sources screen stores it as the row's label ("Unified
     /// · Quality First" rather than a hostname). Free after ``health()``: the manifest is cached.
     public func manifestName() async -> String? {
-        (try? await client.manifest().get())?.displayName.nonBlank
+        guard let manifest = try? await client.manifest().get() else { return nil }
+        rowsLock.withLock {
+            cachedAllowDownloads = manifest.allowDownloads
+        }
+        return manifest.displayName.nonBlank
     }
 
     // MARK: Search
@@ -72,20 +102,43 @@ public final class AddonSource: MusicSource, @unchecked Sendable {
     /// here (one HTTP round trip). The tier is the stream's when a stream is what this is for, and
     /// lossless for the search box.
     public func search(_ query: String, limit: Int, waitForAll: Bool, tier: StreamRequest.Tier?) async throws -> [Song] {
+        try await search(query, limit: limit, waitForAll: waitForAll, tier: tier, target: nil)
+    }
+
+    public func search(_ query: String, limit: Int, waitForAll: Bool, tier: StreamRequest.Tier?, target: TrackMatcher.Target?) async throws -> [Song] {
         if query.nonBlank == nil { return [] }
-        let tierName = tier.map(ModuleSource.tierName) ?? AddonClient.tierLossless
-        let tracks: [AddonTrack]
-        switch await client.search(query, tier: tierName) {
-        case .success(let found):
-            tracks = found
+        switch await searchOutcome(query, limit: limit, waitForAll: waitForAll, tier: tier, target: target) {
+        case .success(let songs):
+            return songs
         case .failure(let failure):
             if failure is CancellationError { throw failure }
             SourcesLog.w("\(displayName): search failed — \(failure.localizedDescription)")
             return []
         }
+    }
+
+    /// Searches this addon and preserves any transport or authorization failure for callers that need
+    /// to surface why no tracks came back instead of treating failures as an empty catalogue.
+    public func searchOutcome(
+        _ query: String,
+        limit: Int,
+        waitForAll: Bool = true,
+        tier: StreamRequest.Tier? = nil,
+        target: TrackMatcher.Target? = nil
+    ) async -> Result<[Song], Error> {
+        if query.nonBlank == nil { return .success([]) }
+        if isAuthBlocked() { return .failure(AddonError.verificationRequired) }
+        let tierName = tier.map(ModuleSource.tierName) ?? AddonClient.tierLossless
+        let tracks: [AddonTrack]
+        switch await client.search(query, tier: tierName, title: target?.title ?? "", artist: target?.artist ?? "") {
+        case .success(let found):
+            tracks = found
+        case .failure(let failure):
+            return .failure(failure)
+        }
         let kept = tracks.filter { $0.id.nonBlank != nil && $0.title.nonBlank != nil }.prefix(max(limit, 0))
         remember(Array(kept))
-        return kept.map { track in
+        return .success(kept.map { track in
             Song(
                 videoId: SourceRegistry.trackKey(configId: configId, trackId: track.id),
                 title: track.title,
@@ -97,12 +150,13 @@ public final class AddonSource: MusicSource, @unchecked Sendable {
                 // rows as `audioQuality: LOW`.
                 sourceQuality: track.isDolbyAtmos ? SourceQuality.immersive : ModuleSource.sourceQuality("\(track.audioQuality) \(track.format)")
             )
-        }
+        })
     }
 
     // MARK: Stream
 
     public func stream(trackId: String, tier: StreamRequest.Tier) async throws -> ResolvedStream? {
+        if isAuthBlocked() { return nil }
         let tierName = ModuleSource.tierName(tier)
         let answer: AddonStream
         switch await client.stream(trackId, tier: tierName) {
@@ -162,7 +216,8 @@ public final class AddonSource: MusicSource, @unchecked Sendable {
             origin: .addon,
             mimeType: answer.mimeType?.nonBlank,
             format: format,
-            durationSeconds: duration
+            durationSeconds: duration,
+            sourceConfigId: configId
         )
 
         // Said out loud rather than left to be sniffed: an addon serving HLS from an extensionless
@@ -228,13 +283,29 @@ public final class AddonSource: MusicSource, @unchecked Sendable {
         rowsLock.withLock {
             rows.removeAll()
             rowOrder.removeAll()
+            cachedAllowDownloads = true
+            loggedAuthSkip = false
         }
         let client = client
         Task { await client.clear() }
     }
 
     public func clearCompletedTrackCalls() async {
+        rowsLock.withLock { loggedAuthSkip = false }
         await client.clearCompletedTrackCalls()
+    }
+
+    private func isAuthBlocked() -> Bool {
+        guard client.learnedAuthRejection else { return false }
+        let shouldLog = rowsLock.withLock { () -> Bool in
+            guard !loggedAuthSkip else { return false }
+            loggedAuthSkip = true
+            return true
+        }
+        if shouldLog {
+            SourcesLog.w("\(displayName): skipped — \(AddonClient.bitChordAuthUnsupportedReason)")
+        }
+        return true
     }
 
     private func remember(_ tracks: [AddonTrack]) {

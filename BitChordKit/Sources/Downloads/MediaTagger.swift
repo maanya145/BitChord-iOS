@@ -116,7 +116,7 @@ actor MediaTagger {
         SHA256.hash(data: Data(sourceUrl.utf8)).map { String(format: "%02x", $0) }.joined() + ".jpg"
     }
 
-    private nonisolated func cachedArtwork(_ sourceUrl: String) -> DownloadArtwork? {
+    nonisolated func cachedArtwork(_ sourceUrl: String) -> DownloadArtwork? {
         let url = store.artworkDirectory.appending(path: Self.artworkFileName(sourceUrl))
         guard let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
         return DownloadArtwork(data: data, mime: "image/jpeg")
@@ -127,7 +127,7 @@ actor MediaTagger {
         request.allowsExpensiveNetworkAccess = allowsMeteredNetwork
         request.allowsConstrainedNetworkAccess = allowsMeteredNetwork
         do {
-            let (data, response) = try await http.data(for: request)
+            let (data, response) = try await http.musicSession().data(for: request)
             guard let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status),
                   let jpeg = Self.normalizedCover(data) else { return nil }
             return DownloadArtwork(data: jpeg, mime: "image/jpeg")

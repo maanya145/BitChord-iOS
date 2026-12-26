@@ -30,6 +30,7 @@ final class AudioCacheResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @
     private var tasks: [ObjectIdentifier: Task<Void, Never>] = [:]
     /// The patched opening of a source served without caching (see ``serveDirect(_:from:)``).
     private var directHead: Task<Data, Error>?
+    private var directHeadGeneration = 0
     /// The byte ranges AVFoundation asked for and hasn't been handed in full yet.
     private var openReads: [ObjectIdentifier: Range<Int64>] = [:]
     private var hasOpened = false
@@ -75,8 +76,9 @@ final class AudioCacheResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @
     }
 
     deinit {
-        let running = lock.withLock { tasks.values }
+        let (running, headTask) = lock.withLock { (tasks.values, directHead) }
         for task in running { task.cancel() }
+        headTask?.cancel()
     }
 
     // MARK: Serving
@@ -209,9 +211,14 @@ final class AudioCacheResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @
         let total = info.contentLength
         let perSecond = Double(total) / length
         let from = min(total, max(0, Int64((seconds - ahead) * perSecond)))
-        let cachedRun = await store.cachedLength(key, position: from, length: total - from)
-        let start = from + max(0, cachedRun)
-        let range = start..<min(total, start + Int64(ahead * perSecond))
+        let aheadBytes = Int64(ahead * perSecond)
+        let start = await prefetchStart(
+            from: from,
+            total: total,
+            playheadEstimate: min(total, max(0, Int64(seconds * perSecond))),
+            windowEnd: min(total, max(0, Int64((seconds + ahead) * perSecond)))
+        )
+        let range = start..<min(total, start + aheadBytes)
         guard !range.isEmpty else { return }
         let arrival = LastArrival()
         try await withThrowingTaskGroup(of: Void.self) { group in
@@ -225,6 +232,22 @@ final class AudioCacheResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @
             _ = try await group.next()
             group.cancelAll()
         }
+    }
+
+    /// Resolves where `fetchAhead` should start fetching: if `from` sits inside a hole left by a
+    /// forward seek, skip past the seek-buffered run around the playhead instead of downloading
+    /// skipped audio behind it.
+    private func prefetchStart(from: Int64, total: Int64, playheadEstimate: Int64, windowEnd: Int64) async -> Int64 {
+        let cachedRun = await store.cachedLength(key, position: from, length: total - from)
+        guard cachedRun < 0 else { return from + cachedRun }
+        let nextRunStart = from - cachedRun
+        guard nextRunStart < total, nextRunStart < windowEnd else { return from }
+        let afterHole = await store.cachedLength(key, position: nextRunStart, length: total - nextRunStart)
+        let candidate = nextRunStart + max(0, afterHole)
+        // If that run already reaches EOF and starts past the playhead (for example, an opening tail
+        // tag probe), fetch the missing audio before it instead of jumping past EOF.
+        if candidate >= total, nextRunStart > playheadEstimate { return from }
+        return candidate
     }
 
     /// Errors that say the network is (for now) not there, as opposed to a server's answer.
@@ -280,26 +303,43 @@ final class AudioCacheResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @
     private func patchedHead(of source: any AudioRangeDataSource, length: Int64) async throws -> Data {
         let task: Task<Data, Error> = lock.withLock {
             if let directHead { return directHead }
-            let task = Task {
-                var gate = InitSegmentGate()
-                var position: Int64 = 0
-                let limit = min(length, Int64(FragmentedMP4Durations.maxInitSegmentBytes))
-                while position < limit {
-                    let end = min(limit, position + max(1, min(source.maxRangeBytes, 64 * 1_024)))
-                    let piece = try await source.read(position..<end)
-                    guard !piece.isEmpty else { break }
-                    position += Int64(piece.count)
-                    // Released as soon as it's decided: patched, or the plain opening read so far.
-                    let patch: (inout Data) -> Int = source.requiresYouTubeDurationFix
-                        ? FragmentedMP4Durations.patchYouTubeInitSegment : { _ in 0 }
-                    if let released = gate.feed(piece, patch: patch) { return released }
+            directHeadGeneration &+= 1
+            let generation = directHeadGeneration
+            let task = Task { [weak self] in
+                do {
+                    var gate = InitSegmentGate()
+                    var position: Int64 = 0
+                    let limit = min(length, Int64(FragmentedMP4Durations.maxInitSegmentBytes))
+                    while position < limit {
+                        let end = min(limit, position + max(1, min(source.maxRangeBytes, 64 * 1_024)))
+                        let piece = try await source.read(position..<end)
+                        guard !piece.isEmpty else { break }
+                        position += Int64(piece.count)
+                        // Released as soon as it's decided: patched, or the plain opening read so far.
+                        let patch: (inout Data) -> Int = source.requiresYouTubeDurationFix
+                            ? FragmentedMP4Durations.patchYouTubeInitSegment : { _ in 0 }
+                        if let released = gate.feed(piece, patch: patch) { return released }
+                    }
+                    return gate.release()
+                } catch {
+                    self?.clearDirectHeadIfMatching(generation)
+                    throw error
                 }
-                return gate.release()
             }
             directHead = task
             return task
         }
-        return try await task.value
+        let head = try await task.value
+        try Task.checkCancellation()
+        return head
+    }
+
+    private func clearDirectHeadIfMatching(_ generation: Int) {
+        lock.withLock {
+            if directHeadGeneration == generation {
+                directHead = nil
+            }
+        }
     }
 }
 

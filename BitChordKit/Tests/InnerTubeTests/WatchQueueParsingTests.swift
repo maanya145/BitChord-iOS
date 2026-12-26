@@ -20,6 +20,18 @@ final class WatchQueueParsingTests: XCTestCase {
         XCTAssertEqual(Set(queue.map(\.videoId)).count, queue.count)
     }
 
+    /// Android's VersionPairTest: the wrong kind is never offered, and a queue with no pairs gives nothing.
+    func testAVersionPairIsOnlyTheOtherKind() throws {
+        func panel(_ id: String, _ type: String) -> String {
+            #"{"playlistPanelVideoRenderer":{"videoId":"\#(id)","title":{"runs":[{"text":"Song"}]},"navigationEndpoint":{"watchEndpoint":{"watchEndpointMusicSupportedConfigs":{"watchEndpointMusicConfig":{"musicVideoType":"MUSIC_VIDEO_TYPE_\#(type)"}}}}}}"#
+        }
+        let pair = try InnerTubeJSON.parse(#"{"contents":[{"playlistPanelVideoWrapperRenderer":{"primaryRenderer":\#(panel("atv1", "ATV")),"counterpart":[{"counterpartRenderer":\#(panel("omv1", "OMV"))}]}}]}"#)
+        XCTAssertEqual(InnerTubeParser.parseVersionPair(pair, videoId: "omv1", wantAudio: true)?.videoId, "atv1")
+        XCTAssertNil(InnerTubeParser.parseVersionPair(pair, videoId: "atv1", wantAudio: true))
+        XCTAssertNil(InnerTubeParser.parseVersionPair(pair, videoId: "other", wantAudio: true))
+        XCTAssertNil(InnerTubeParser.parseVersionPair(try Fixtures.json("next.json"), videoId: "5NV6Rdv1a3I", wantAudio: true))
+    }
+
     func testRecordedSignedOutQueueHasNoMenuState() throws {
         let menu = try XCTUnwrap(InnerTubeParser.parseSongMenu(try Fixtures.json("next.json"), videoId: "5NV6Rdv1a3I"))
         XCTAssertEqual(menu, SongMenu(likeStatus: nil, inLibrary: false, addToLibraryToken: nil, removeFromLibraryToken: nil))

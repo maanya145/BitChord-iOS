@@ -103,7 +103,7 @@ struct SpotifyLibraryScreen: View {
     /// The playlist page a row opens (MainActivity's `onOpenPlaylist`): Spotify's id under the
     /// Spotify page prefix, seeded with the row's name, owner (or "Spotify") and cover.
     static func route(for playlist: SpotifyLibraryPlaylist) -> AppRoute {
-        let browseId = "spotify:playlist:" + playlist.id
+        let browseId = SpotifyPage.prefix + playlist.id
         let seed = BrowseItem(browseId: browseId, title: playlist.name, subtitle: playlist.owner ?? L10n.spotify,
                               thumbnailUrl: playlist.imageUrl, type: .playlist)
         return .playlist(browseId: browseId, seed: seed)
@@ -203,8 +203,8 @@ struct SpotifyTokenStoreAdapter: SpotifyLibraryAuth {
     let store: CanvasSpotifyTokenStore
 
     func tokens() async -> SpotifyLibraryTokens? {
-        guard let bearer = await store.accessToken(), !bearer.isEmpty else { return nil }
-        let clientToken = await store.clientToken()
+        guard let bearer = await store.accessToken(respectingDisableSwitch: false), !bearer.isEmpty else { return nil }
+        let clientToken = await store.clientToken(respectingDisableSwitch: false)
         return SpotifyLibraryTokens(bearer: bearer, clientToken: clientToken)
     }
 }

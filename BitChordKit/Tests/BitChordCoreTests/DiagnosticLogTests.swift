@@ -131,6 +131,7 @@ final class DiagnosticLogTests: XCTestCase {
         log.record(.warning, category: "Net", track: nil, message: """
             GET https://rr1.googlevideo.com/videoplayback?id=1&sig=SECRET&lsig=SECRET2 failed
             listenbrainz_token=SECRET3 cookie: SECRET4 Authorization: Bearer SECRET5
+            method=track.scrobble&sk=SECRET6&api_sig=SECRET7 user_sk=SECRET8
             """)
         log.waitUntilWritten()
         let written = text(log.fileURL)
@@ -141,6 +142,7 @@ final class DiagnosticLogTests: XCTestCase {
     func testOrdinaryTextSurvivesTheScrub() {
         XCTAssertEqual(DiagnosticLog.scrub("no token in localStorage after 3 tries, 2 cookies, https://a.b/c"),
                        "no token in localStorage after 3 tries, 2 cookies, https://a.b/c")
+        XCTAssertEqual(DiagnosticLog.scrub("task=3 disk=4"), "task=3 disk=4")
     }
 
     func testTheOpeningLineNamesTheBuildTheDeviceAndTheTimeZone() {

@@ -22,7 +22,7 @@ public final class YouTubeAuthStore: Sendable {
         static let activeProfile = "active_youtube_profile_id_v2"
     }
 
-    public init(credentials: any CredentialStoring = KeychainStore()) {
+    public init(credentials: any CredentialStoring = ResilientCredentialStore()) {
         self.credentials = credentials
     }
 

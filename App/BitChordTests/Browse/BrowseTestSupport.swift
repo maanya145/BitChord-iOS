@@ -129,6 +129,13 @@ func makeStubbedRepository(routes: [InnerTubeStub.Route] = InnerTubeStub.standar
 
 /// A catalogue whose every answer the test scripts. Unscripted calls fail.
 final class ScriptedCatalog: BrowseCatalog, @unchecked Sendable {
+    var stationSongs: [Song] = []
+    func watchQueue(_ target: WatchTarget) async throws -> [Song] { stationSongs }
+    func recentHistory() async -> [Song] { [] }
+    func artistLanding(browseId: String) async throws -> ArtistPage {
+        ArtistPage(songs: [], moreSongsBrowseId: nil, sections: [])
+    }
+
     var homeAnswer: () async throws -> HomeFeed = { throw URLError(.badServerResponse) }
     var recentAnswer: () async throws -> HomeShelf? = { nil }
     var supplementAnswers: [String: () async throws -> [HomeShelf]] = [:]

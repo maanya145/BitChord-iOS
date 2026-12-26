@@ -95,6 +95,9 @@ public protocol AudioPlayerEngineDelegate: AnyObject {
 
     /// Persist this for a cold-start resume.
     func audioPlayerEngine(_ engine: AudioPlayerEngine, checkpoint: PlaybackCheckpoint)
+
+    /// The engine cleared its sleep timer (expired, fired after a track, or stopped).
+    func audioPlayerEngineDidCancelSleepTimer(_ engine: AudioPlayerEngine)
 }
 
 extension AudioPlayerEngineDelegate {
@@ -106,4 +109,5 @@ extension AudioPlayerEngineDelegate {
         engine.performDefault(command)
     }
     public func audioPlayerEngine(_ engine: AudioPlayerEngine, checkpoint: PlaybackCheckpoint) {}
+    public func audioPlayerEngineDidCancelSleepTimer(_ engine: AudioPlayerEngine) {}
 }

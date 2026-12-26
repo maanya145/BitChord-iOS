@@ -19,7 +19,7 @@ protocol ReplayDataSource: Sendable {
 struct LiveReplayDataSource: ReplayDataSource {
     let stats: ReplayListeningStats
     /// Runs once a summary is built, which queues the artists on the page for lookup.
-    var onSummary: @MainActor () -> Void = {}
+    var onSummary: @MainActor @Sendable () -> Void = {}
 
     func summary(for period: ReplayPeriod) async -> ReplaySummary {
         // Merging the month files is disk work: off the main thread.
@@ -276,6 +276,7 @@ enum ReplayText {
     @MainActor static func genresAvailable(settings: AppSettings) -> Bool {
         settings.replayGenres
     }
+
 }
 
 /// How far down each chart the page goes: a top five is a result, a top ten is a list.

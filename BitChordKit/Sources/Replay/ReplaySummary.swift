@@ -92,7 +92,7 @@ public struct ReplaySummary: Hashable, Sendable {
     /// in the only way that matters — someone who just played a couple of songs and went looking
     /// for the page is told they have not listened to anything, which reads as the feature being
     /// broken. A small Replay is a small Replay, and it grows.
-    public var isEmpty: Bool { songs.isEmpty }
+    public var isEmpty: Bool { songs.isEmpty && totalMs == 0 && totalPlays == 0 }
 
     /// The hour of the day with the most listening, or nil if nothing was. Ties go to the
     /// earliest hour, matching Android's `maxByOrNull` (first maximum wins).
@@ -180,6 +180,7 @@ struct ReplayBucketMerger {
 
     func toSummary(period: ReplayPeriod, label: String, facts: (any ReplayArtistFactsReading)?) -> ReplaySummary {
         let rankedSongs = tracks.values
+            .filter { !$0.podcast }
             .sorted { $0.ms != $1.ms ? $0.ms > $1.ms : $0.plays > $1.plays }
             .map { entry in
                 ReplayRankedSong(
@@ -230,7 +231,6 @@ struct ReplayBucketMerger {
         // way for these to fill in — the first being playing the music, which is no help to
         // someone who has just installed a build that started collecting them.
         rankedArtists.prefix(ReplayListeningStats.artistsToResolve)
-            .filter { $0.artworkUrl == nil || $0.browseId == nil }
             .forEach { facts?.noteReplayArtist($0.title) }
 
         let rankedGenres = genreOrder
@@ -252,11 +252,11 @@ struct ReplayBucketMerger {
         return ReplaySummary(
             period: period, label: label,
             totalMs: tracks.values.reduce(0) { $0 + $1.ms },
-            totalPlays: tracks.values.reduce(0) { $0 + $1.plays },
+            totalPlays: rankedSongs.reduce(0) { $0 + $1.plays },
             songs: rankedSongs, artists: rankedArtists, albums: rankedAlbums, genres: rankedGenres,
             hourOfDay: hours,
             busiestDay: busiestDay, busiestDayMs: busiestDayMs,
-            distinctSongs: tracks.count, distinctArtists: artists.count, distinctAlbums: albums.count,
+            distinctSongs: rankedSongs.count, distinctArtists: artists.count, distinctAlbums: albums.count,
             since: earliest
         )
     }

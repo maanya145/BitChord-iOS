@@ -28,7 +28,7 @@
 // once per track, so the cost is irrelevant beside the decode around it, and a
 // string is far easier to log and to test against than a hand-packed struct.
 //
-// Only the subset the transition policy actually reads is emitted. Chroma, the
+// Only the subset the mix planner actually reads is emitted. Chroma, the
 // mid and high energy curves, loudness, peak and dynamic range are computed by
 // the analyzer but nothing downstream consumes them.
 

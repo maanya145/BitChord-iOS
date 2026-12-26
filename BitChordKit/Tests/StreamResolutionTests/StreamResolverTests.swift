@@ -6,21 +6,22 @@ import XCTest
 final class StreamResolverTests: XCTestCase {
     private let video = "dQw4w9WgXcQ"
 
-    func testResolvesToAProbedAACStreamWithItsHeaders() async throws {
+    func testAutoResolvesToAProbedOpusStreamWithItsHeaders() async throws {
         let youtube = FakeYouTube()
         let stream = try await youtube.resolver().resolve(video)
         XCTAssertEqual(stream.profileId, "visionos")
-        XCTAssertEqual(stream.itag, 140)
-        XCTAssertTrue(stream.isAVPlayerCompatible)
+        XCTAssertEqual(stream.itag, 251)
+        XCTAssertEqual(stream.downloadExtension, "webm")
+        XCTAssertFalse(stream.isAVPlayerCompatible, "Raw WebM needs remuxing before playback")
         XCTAssertEqual(stream.mediaHeaders["User-Agent"], StreamPlayerClient.visionOSUserAgent)
         let probe = try XCTUnwrap(youtube.mediaRequests.first)
         XCTAssertEqual(probe.header("Range"), "bytes=1048576-2097151", "probed past the first megabyte")
         XCTAssertEqual(probe.header("User-Agent"), StreamPlayerClient.visionOSUserAgent)
     }
 
-    func testLowCeilingResolvesTheSmallAACRung() async throws {
+    func testLowCeilingResolvesTheSmallOpusRungOnAuto() async throws {
         let stream = try await FakeYouTube().resolver(ceiling: StreamAudioQuality.low.maxKbps).resolve(video)
-        XCTAssertEqual(stream.itag, 139)
+        XCTAssertEqual(stream.itag, 250)
     }
 
     func testInvalidIdsAreRejectedWithoutARequest() async {
@@ -77,6 +78,26 @@ final class StreamResolverTests: XCTestCase {
         youtube.media("VISIONOS", .audio(bytes: 64 * 1024))
         let stream = try await resolver.resolve("aaaaaaaaaa4")
         XCTAssertEqual(stream.profileId, "visionos", "VISIONOS was benched for timeouts")
+    }
+
+    func testOnlyUnanimousPlayerRefusalsExhaustPlayback() async {
+        for failure in [URLError.Code.notConnectedToInternet, .timedOut, nil] {
+            let youtube = FakeYouTube()
+            youtube.answer("VISIONOS", status: "UNPLAYABLE", reason: "Video unavailable")
+            if let failure {
+                youtube.answer("ANDROID_VR", StreamStubResponse(error: URLError(failure)))
+            } else {
+                youtube.answer("ANDROID_VR", status: "UNPLAYABLE", reason: "Video unavailable")
+            }
+            do {
+                _ = try await youtube.resolver(catalog: [.visionOS, .androidVR]).resolve(video)
+                XCTFail("Expected a failed walk")
+            } catch StreamResolutionError.allClientsRefused {
+                XCTAssertNil(failure)
+            } catch StreamResolutionError.noPlayableStream {
+                XCTAssertNotNil(failure)
+            } catch { XCTFail("\(error)") }
+        }
     }
 
     func testEveryURLRefusedIsARetryableFailure() async {
@@ -140,7 +161,7 @@ final class StreamResolverTests: XCTestCase {
     func testContentLengthIsExposed() async throws {
         let resolver = FakeYouTube().resolver()
         let length = try await resolver.contentLength(for: video)
-        XCTAssertEqual(length, 3_449_447)
+        XCTAssertEqual(length, 3_433_755)
     }
 
     // MARK: Permanent verdicts
@@ -152,15 +173,38 @@ final class StreamResolverTests: XCTestCase {
         return youtube
     }
 
+    private let accountClient = StreamClientProfile(
+        id: "account", clientName: "WEB_REMIX", clientVersion: "1", clientNameId: "67",
+        userAgent: "test", endpointHost: "music.youtube.com", sendsAuth: true
+    )
+
+    func testMedia403AndAnonymousAgePromptRefreshInsteadOfPoisoningPlayback() async throws {
+        let youtube = ageGated()
+        youtube.answer("WEB_REMIX", fixture: "player_android_vr_ok.json")
+        youtube.media("ANDROID_VR", StreamStubResponse(status: 403))
+        let auth = FixedAuthProvider(session: StreamAuthSession(cookie: "SAPISID=x"))
+        let resolver = youtube.resolver(catalog: [accountClient, .visionOS], auth: auth)
+        do {
+            _ = try await resolver.resolveForDownload(video, maxKbps: .max)
+            XCTFail("Media was refused")
+        } catch StreamResolutionError.downloadUnavailable {}
+        XCTAssertEqual(youtube.playerRequests("WEB_REMIX").count, 2)
+        youtube.media("ANDROID_VR", .audio(bytes: 65536))
+        let stream = try await resolver.resolve(video)
+        XCTAssertEqual(stream.profileId, "account")
+    }
+
     func testAgeGateIsPermanentAndRememberedForTenMinutes() async throws {
         let youtube = ageGated()
         let clock = StreamTestClock()
-        let resolver = youtube.resolver(catalog: [.visionOS, .androidVR], clock: clock)
+        youtube.answer("WEB_REMIX", status: "LOGIN_REQUIRED", reason: "Sign in to confirm your age")
+        let auth = FixedAuthProvider(session: StreamAuthSession(cookie: "SAPISID=x"))
+        let resolver = youtube.resolver(catalog: [accountClient], auth: auth, clock: clock)
         do {
             _ = try await resolver.resolve(video)
             XCTFail("expected a verdict")
         } catch let error as StreamResolutionError {
-            XCTAssertEqual(error, .permanentlyUnplayable(reason: "This track is age-restricted. Sign in to YouTube to play it."))
+            XCTAssertEqual(error, .permanentlyUnplayable(reason: "YouTube will not serve this age-restricted track to this app."))
             XCTAssertTrue(error.isPermanent)
         }
         let asked = youtube.server.requests.count
@@ -176,22 +220,30 @@ final class StreamResolverTests: XCTestCase {
         XCTAssertGreaterThan(youtube.server.requests.count, asked, "and asked again once it lapses")
     }
 
-    func testSignedInListenersGetTheSignedInMessage() async {
+    func testAnonymousAgePromptIsNotCached() async throws {
         let youtube = ageGated()
-        let auth = FixedAuthProvider(session: StreamAuthSession(cookie: "SAPISID=x"))
+        let resolver = youtube.resolver(catalog: [.visionOS])
         do {
-            _ = try await youtube.resolver(catalog: [.visionOS, .androidVR], auth: auth).resolve(video)
-            XCTFail()
-        } catch {
-            XCTAssertEqual(error as? StreamResolutionError, .permanentlyUnplayable(reason: "YouTube will not serve this age-restricted track to this app."))
+            _ = try await resolver.resolve(video)
+            XCTFail("Expected a sign-in prompt")
+        } catch let error as StreamResolutionError {
+            guard case .signInRequired = error else { return XCTFail("\(error)") }
+            XCTAssertTrue(error.isPermanent, "a retry while signed out gets the same answer")
         }
+        youtube.answer("VISIONOS", fixture: "player_visionos_ok.json")
+        _ = try await resolver.resolve(video)
     }
 
-    /// Signing in is what can turn an age gate playable, so it clears every verdict.
+    /// Changing accounts clears a previous account’s age verdict.
     func testSessionChangeClearsVerdicts() async throws {
         let youtube = ageGated()
-        let resolver = youtube.resolver(catalog: [.visionOS, .androidVR])
-        _ = try? await resolver.resolve(video)
+        youtube.answer("WEB_REMIX", status: "LOGIN_REQUIRED", reason: "Sign in to confirm your age")
+        let auth = FixedAuthProvider(session: StreamAuthSession(cookie: "SAPISID=x"))
+        let resolver = youtube.resolver(catalog: [.visionOS, accountClient], auth: auth)
+        do {
+            _ = try await resolver.resolve(video)
+            XCTFail("Expected an account age verdict")
+        } catch StreamResolutionError.permanentlyUnplayable {}
         youtube.answer("VISIONOS", fixture: "player_visionos_ok.json")
         await resolver.onSessionChanged()
         let stream = try await resolver.resolve(video)
@@ -246,6 +298,24 @@ final class StreamResolverTests: XCTestCase {
     }
 
     // MARK: Coalescing
+
+    func testRoutingChangeDuringProbeDiscardsTheWalkBeforeItCanWarmTheCache() async throws {
+        let youtube = FakeYouTube()
+        var configuration = StreamResolver.Configuration()
+        configuration.catalog = [.visionOS]
+        // The first probe changes routing while the original walk is still awaiting bytes.
+        configuration.preferredAudioCodec = { youtube.mediaRequests.isEmpty ? .auto : .opus }
+        let resolver = StreamResolver(session: youtube.session, configuration: configuration, now: StreamTestClock().function)
+        do {
+            _ = try await resolver.resolve(video)
+            XCTFail("The old walk served a result after routing changed")
+        } catch let error as StreamResolutionError {
+            XCTAssertFalse(error.isPermanent)
+        }
+        _ = try await resolver.resolve(video)
+        _ = try await resolver.resolve(video)
+        XCTAssertEqual(youtube.playerRequests.count, 2)
+    }
 
     func testConcurrentResolvesOfOneTrackShareOneWalk() async throws {
         let youtube = FakeYouTube()
@@ -375,7 +445,7 @@ final class StreamResolverTests: XCTestCase {
             _ = try await none.resolver(catalog: [.visionOS, .androidVR]).resolveForDownload(video, maxKbps: .max)
             XCTFail()
         } catch {
-            XCTAssertEqual(error as? StreamResolutionError, .downloadUnavailable(message: "No downloadable audio for this track"))
+            XCTAssertEqual(error as? StreamResolutionError, .signInRequired(message: PermanentReason.ageRestricted.message(signedIn: false)))
         }
     }
 

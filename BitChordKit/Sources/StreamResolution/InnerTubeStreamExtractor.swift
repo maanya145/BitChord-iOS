@@ -16,6 +16,8 @@ struct ExtractedStream: Sendable, Equatable {
     var profileId: String
     var headers: [String: String]
     var expiresAt: Date?
+    /// Reuse the probe performed during format selection or a race.
+    var probeCheck: StreamURLProbe.Check?
 
     var resolved: ResolvedYouTubeStream {
         ResolvedYouTubeStream(
@@ -34,7 +36,7 @@ enum ExtractionOutcome: Sendable, Equatable {
     /// - permanent: a verdict about the track, when the answers support one.
     /// - offered: whether any client listed a format of the wanted container at all.
     /// - unavailable: some client called it unavailable (UNPLAYABLE or ERROR, no specific reason) or region-locked.
-    case exhausted(permanent: PermanentReason?, offered: Bool, detail: String, unavailable: Bool)
+    case exhausted(permanent: PermanentReason?, offered: Bool, detail: String, unavailable: Bool, allRefused: Bool)
 }
 
 /// Walks the client catalog for one videoId and returns the first usable stream. Port of
@@ -51,6 +53,7 @@ actor InnerTubeStreamExtractor {
     private let cipher: StreamCipherSolver?
     private let poTokens: StreamPoTokenProvider?
     private let auth: StreamAuthProvider?
+    private let preferAuthenticated: @Sendable () -> Bool
     private let language: @Sendable () -> String
     private let now: @Sendable () -> Date
 
@@ -61,6 +64,9 @@ actor InnerTubeStreamExtractor {
     /// Clients whose URLs keep failing the probe across tracks, and until when. See `noteProbe`.
     private var benchedUntil: [String: Date] = [:]
     private var consecutiveFailures: [String: Int] = [:]
+    /// Pause only the priority boost. The account remains available for tracks that need it.
+    private var musicPriorityPausedUntil: Date = .distantPast
+    private var musicMisses = 0
 
     static let excludeDuration: TimeInterval = 10 * 60
     static let benchDuration: TimeInterval = 10 * 60
@@ -70,6 +76,7 @@ actor InnerTubeStreamExtractor {
     static let requestTimeout: TimeInterval = 10
 
     init(
+        preferAuthenticated: @escaping @Sendable () -> Bool = { false },
         session: URLSession, catalog: [StreamClientProfile], visitorData: StreamVisitorDataStore,
         cipher: StreamCipherSolver?, poTokens: StreamPoTokenProvider?, auth: StreamAuthProvider?,
         language: @escaping @Sendable () -> String, now: @escaping @Sendable () -> Date,
@@ -82,32 +89,52 @@ actor InnerTubeStreamExtractor {
         self.cipher = cipher
         self.poTokens = poTokens
         self.auth = auth
+        self.preferAuthenticated = preferAuthenticated
         self.language = language
         self.now = now
     }
 
     /// The first client in the catalog, not excluded or skipped, whose answer holds a usable
     /// format for `selection`.
-    func extract(videoId: String, selection: StreamSelection, skip: Set<String>) async -> ExtractionOutcome {
-        let probe: UUID?
-        do { probe = try await networkBlock.beginPlayer() }
+    func extract(videoId: String, selection: StreamSelection, skip: Set<String>, preferAuthenticated: Bool = false,
+                 probe: StreamURLProbe? = nil) async -> ExtractionOutcome {
+        var pending = Pending()
+        return await extract(videoId: videoId, selection: selection, skip: skip, preferAuthenticated: preferAuthenticated,
+                             probe: probe, pending: &pending)
+    }
+
+    /// Keep the other answer across probe failures, scoped to one playback or download walk.
+    struct Pending: Sendable {
+        fileprivate var answers: [String: Attempt] = [:]
+        var accountAgeGate = false
+    }
+
+    func extract(videoId: String, selection: StreamSelection, skip: Set<String>, preferAuthenticated: Bool,
+                 probe: StreamURLProbe?, pending: inout Pending) async -> ExtractionOutcome {
+        let ticket: UUID?
+        do { ticket = try await networkBlock.beginPlayer() }
         catch let error as YouTubeNetworkError { return .networkBlocked(error) }
-        catch { return .exhausted(permanent: nil, offered: false, detail: error.localizedDescription, unavailable: false) }
-        let outcome = await walk(videoId: videoId, selection: selection, skip: skip, probe: probe)
-        await networkBlock.playerFailed(probe: probe)
+        catch { return .exhausted(permanent: nil, offered: false, detail: error.localizedDescription, unavailable: false, allRefused: false) }
+        let outcome = await walk(videoId: videoId, selection: selection, skip: skip, preferAuthenticated: preferAuthenticated, probe: probe, pending: &pending, ticket: ticket)
+        await networkBlock.playerFailed(probe: ticket)
         if case .exhausted = outcome, let retryAt = await networkBlock.cooldown {
             return .networkBlocked(.blocked(retryAt: retryAt))
         }
         return outcome
     }
 
-    private func walk(videoId: String, selection: StreamSelection, skip: Set<String>, probe: UUID?) async -> ExtractionOutcome {
+    private func walk(videoId: String, selection: StreamSelection, skip: Set<String>, preferAuthenticated: Bool,
+                 probe: StreamURLProbe?, pending: inout Pending, ticket: UUID?) async -> ExtractionOutcome {
         let authSession = await auth?.streamAuthSession()
         let ruledOut = excludedClients(for: videoId).union(skip)
         var permanent: [PermanentReason] = []
+        pending.accountAgeGate = false
+        var signedInPlayable = false
+        var prioritizedSession = false
         var answers = 0
         var offered = false
         var unavailable = false
+        var refusals = Set<String>()
         var refreshedVisitorData = false
         var timeouts = 0
         var details: [String] = []
@@ -117,17 +144,51 @@ actor InnerTubeStreamExtractor {
             // Everything benched: better to ask a benched client than nobody.
             queue = catalog.filter { !ruledOut.contains($0.id) }
         }
+        let prioritizeAccount = preferAuthenticated || self.preferAuthenticated()
+        if prioritizeAccount, authSession != nil {
+            queue = queue.filter { $0.sendsAuth } + queue.filter { !$0.sendsAuth }
+        } else if authSession != nil, skip.isEmpty, now() >= musicPriorityPausedUntil,
+                  let music = queue.firstIndex(where: { $0.id == StreamClientProfile.webRemix.id && $0.sendsAuth }) {
+            // Like Android, give the active Music account the first chance even without Premium.
+            // Moving only an eligible entry preserves the cooldown and per-track exclusions.
+            let profile = queue.remove(at: music)
+            queue.insert(profile, at: 0)
+        }
+        // Race only the first lookup. Premium requests keep their account/quality priority.
+        if skip.isEmpty, !prioritizeAccount, let probe, let first = queue.first,
+           !first.usesPlayerScript || cipher != nil {
+            let fallbackID = first.id == StreamClientProfile.visionOS.id
+                ? StreamClientProfile.androidVR.id : StreamClientProfile.visionOS.id
+            if let backup = queue.first(where: { $0.id == fallbackID && !$0.sendsAuth && !$0.usesPlayerScript }) {
+                pending.answers = await race(first, backup, videoId: videoId, selection: selection, auth: authSession, probe: probe, ticket: ticket)
+                if !Task.isCancelled, let winner = pending.answers.values.compactMap(\.stream).first(where: { $0.probeCheck?.verdict == .ok }) {
+                    if winner.profileId == backup.id, first.id == StreamClientProfile.webRemix.id,
+                       authSession != nil, let miss = pending.answers[first.id], miss.stream?.probeCheck?.verdict != .unreachable {
+                        noteMusicMiss()
+                    }
+                    remember(winner)
+                    return .found(winner)
+                }
+            }
+        }
         var index = 0
         while index < queue.count {
+            if Task.isCancelled { break }
             let profile = queue[index]
             if profile.usesPlayerScript && cipher == nil {
                 index += 1
                 continue
             }
+            let attempt: Attempt
+            if let prior = pending.answers.removeValue(forKey: profile.id) {
+                attempt = prior
+            } else {
+                attempt = await ask(profile, videoId: videoId, selection: selection, auth: authSession, probe: probe, ticket: ticket)
+            }
+            if Task.isCancelled { break }
             let response: PlayerResponse
             do {
-                try await networkBlock.checkPlayer(probe: probe)
-                response = try await requestPlayer(profile, videoId: videoId, auth: authSession)
+                response = try attempt.response.get()
             } catch let error as YouTubeNetworkError {
                 return .networkBlocked(error)
             } catch {
@@ -138,6 +199,9 @@ actor InnerTubeStreamExtractor {
                 // be one slow host, so it takes a second in a row, from the next client, to end
                 // the walk: a client that answers in between shows the network is up.
                 if Self.isOffline(error) { break }
+                if !Task.isCancelled, authSession != nil, profile.id == StreamClientProfile.webRemix.id {
+                    noteMusicMiss()
+                }
                 if (error as? URLError)?.code == .timedOut {
                     timeouts += 1
                     if timeouts >= 2 { break }
@@ -147,7 +211,8 @@ actor InnerTubeStreamExtractor {
             }
             answers += 1
             timeouts = 0
-            switch PlayabilityVerdict.classify(response.playabilityStatus) {
+            let verdict = PlayabilityVerdict.classify(response.playabilityStatus)
+            switch verdict {
             case .botCheck:
                 details.append("\(profile.id): bot check")
                 if !refreshedVisitorData {
@@ -158,42 +223,150 @@ actor InnerTubeStreamExtractor {
                 }
             case .refused(let why):
                 details.append("\(profile.id): \(why)")
-                TrackLog.w(StreamResolver.logCategory, "YouTube: \(profile.id) refused: \(why)", about: videoId)
-                if response.playabilityStatus?.status == "UNPLAYABLE" { unavailable = true }
+                if response.playabilityStatus?.status == "UNPLAYABLE" {
+                    unavailable = true
+                    refusals.insert(profile.id)
+                }
             case .permanent(let reason):
                 details.append("\(profile.id): \(reason)")
                 permanent.append(reason)
                 if reason == .geoBlocked || reason == .removed { unavailable = true }
-            case .playable:
-                let formats = response.audioFormats
-                if selection.offersContainer(formats) { offered = true }
-                guard let format = selection.pick(from: formats) else {
-                    // Direct links in another container say the client works; only this request can't use them.
-                    if response.streamingData?.serverAbrStreamingUrl != nil,
-                       !formats.contains(where: { $0.url != nil || $0.signatureCipher != nil || $0.cipher != nil }) {
-                        details.append("\(profile.id): no usable format (SABR-only)")
-                        TrackLog.w(StreamResolver.logCategory, "YouTube: \(profile.id) returned SABR-only (no direct/cipher format)", about: videoId)
-                        recordClientFailure(profileId: profile.id)
-                    } else {
-                        details.append("\(profile.id): no usable format")
-                    }
-                    break
+                if reason == .ageRestricted, profile.sendsAuth, authSession != nil { pending.accountAgeGate = true }
+                // An anonymous age prompt is a reason to ask the active account immediately.
+                // Include temporarily benched account clients, respecting this track's exclusions.
+                if reason == .ageRestricted, authSession != nil, !profile.sendsAuth, !prioritizedSession {
+                    prioritizedSession = true
+                    let tried = Set(queue.prefix(index + 1).map(\.id))
+                    let remaining = catalog.filter { $0.sendsAuth && !tried.contains($0.id) && !ruledOut.contains($0.id) }
+                    queue = Array(queue.prefix(index + 1)) + remaining + queue.dropFirst(index + 1).filter { !$0.sendsAuth }
                 }
-                do {
-                    let stream = try await makeStream(format, response: response, profile: profile, videoId: videoId)
+            case .playable:
+                if authSession != nil, profile.sendsAuth { signedInPlayable = true }
+                if selection.offersContainer(response.audioFormats) { offered = true }
+                if let stream = attempt.stream {
                     remember(stream)
                     return .found(stream)
-                } catch {
-                    details.append("\(profile.id): \(error.localizedDescription)")
-                    streamLog.warning("\(profile.id, privacy: .public) format for \(videoId, privacy: .public) unusable: \(error.localizedDescription, privacy: .public)")
                 }
+                let formats = response.audioFormats
+                // Direct links in another container say the client works; only this request can't use them.
+                if response.streamingData?.serverAbrStreamingUrl != nil,
+                   !formats.contains(where: { $0.url != nil || $0.signatureCipher != nil || $0.cipher != nil }) {
+                    details.append("\(profile.id): no usable format (SABR-only)")
+                    recordClientFailure(profileId: profile.id)
+                } else {
+                    details.append("\(profile.id): no usable format")
+                }
+            }
+            if !Task.isCancelled, authSession != nil, profile.id == StreamClientProfile.webRemix.id {
+                noteMusicMiss()
             }
             index += 1
         }
+        var reason = Self.verdict(permanent, answers: answers)
+        // Only the account's own player response can confirm an age gate for it.
+        if reason == .ageRestricted, authSession != nil, !pending.accountAgeGate || signedInPlayable {
+            reason = nil
+        }
         return .exhausted(
-            permanent: Self.verdict(permanent, answers: answers), offered: offered,
-            detail: details.isEmpty ? "no client to ask" : details.joined(separator: "; "), unavailable: unavailable
+            permanent: reason, offered: offered,
+            detail: details.isEmpty ? "no client to ask" : details.joined(separator: "; "), unavailable: unavailable,
+            allRefused: !catalog.isEmpty && refusals.count == catalog.count
         )
+    }
+
+    fileprivate struct Attempt: Sendable {
+        let response: Result<PlayerResponse, Error>
+        var stream: ExtractedStream?
+    }
+
+    /// A fast answer (including a failure) resumes the normal walk immediately. Once both
+    /// requests are running, a failure must never cancel a potentially playable answer.
+    private func race(_ first: StreamClientProfile, _ backup: StreamClientProfile, videoId: String,
+                      selection: StreamSelection, auth: StreamAuthSession?, probe: StreamURLProbe, ticket: UUID?) async -> [String: Attempt] {
+        await withTaskGroup(of: (String, Attempt)?.self) { group in
+            group.addTask {
+                (first.id, await self.ask(first, videoId: videoId, selection: selection, auth: auth, probe: probe, ticket: ticket, racing: true))
+            }
+            group.addTask {
+                // A nil result is the deadline. On early completion the loop has already exited.
+                try? await Task.sleep(for: .milliseconds(1500))
+                return nil
+            }
+            var answers: [String: Attempt] = [:]
+            var startedBackup = false
+            for await result in group {
+                if Task.isCancelled { break }
+                guard let (id, answer) = result else {
+                    startedBackup = true
+                    TrackLog.d("Streams", "Still waiting for \(first.id) after 1.5s, also asking \(backup.id)", about: videoId)
+                    group.addTask {
+                        (backup.id, await self.ask(backup, videoId: videoId, selection: selection, auth: nil, probe: probe, ticket: ticket, racing: true))
+                    }
+                    continue
+                }
+                answers[id] = answer
+                if !startedBackup || answer.stream?.probeCheck?.verdict == .ok { break }
+            }
+            group.cancelAll()
+            return answers
+        }
+    }
+
+    private func ask(_ profile: StreamClientProfile, videoId: String, selection: StreamSelection,
+                     auth: StreamAuthSession?, probe: StreamURLProbe?, ticket: UUID?, racing: Bool = false) async -> Attempt {
+        do {
+            try Task.checkCancellation()
+            try await networkBlock.checkPlayer(probe: ticket)
+            let response = try await requestPlayer(profile, videoId: videoId, auth: auth)
+            var answer = Attempt(response: .success(response))
+            if PlayabilityVerdict.classify(response.playabilityStatus) == .playable {
+                answer.stream = await candidate(response, profile: profile, videoId: videoId, selection: selection,
+                                                probe: probe, racing: racing)
+            }
+            return answer
+        } catch {
+            if !Task.isCancelled {
+                TrackLog.w("Streams", "/player client=\(profile.id) request failed (\((error as NSError).code))", about: videoId)
+            }
+            return Attempt(response: .failure(error))
+        }
+    }
+
+    private func candidate(_ response: PlayerResponse, profile: StreamClientProfile, videoId: String,
+                           selection: StreamSelection, probe: StreamURLProbe?, racing: Bool) async -> ExtractedStream? {
+        let formats = response.audioFormats
+        guard let preferred = selection.pick(from: formats) else {
+            return nil
+        }
+        // A playable response can offer both Opus and AAC, including on the direct
+        // path. Keep the same recording, codec policy and download container.
+        var candidates = [preferred]
+        if probe != nil {
+            let others = formats.filter { $0.itag != preferred.itag && $0.kbps <= selection.maxKbps }
+            if let alternate = selection.pick(from: others.filter { $0.isMP4Audio }) ?? selection.pick(from: others) {
+                candidates.append(alternate)
+            }
+        }
+        var refused: ExtractedStream?
+        for format in candidates {
+            if Task.isCancelled { break }
+            do {
+                var stream = try await makeStream(format, response: response, profile: profile, videoId: videoId)
+                if let probe, racing || (candidates.count > 1 && format.itag == preferred.itag) {
+                    stream.probeCheck = await probe.check(stream.url, headers: stream.headers, videoId: videoId)
+                    if stream.probeCheck?.verdict == .refused, candidates.count > 1, format.itag == preferred.itag {
+                        TrackLog.d("Streams", "Preferred audio format refused, trying alternate encoding", about: videoId)
+                        refused = stream
+                        continue
+                    }
+                }
+                return stream
+            } catch {
+                if Task.isCancelled { return nil }
+                streamLog.warning("\(profile.id, privacy: .public) format for \(videoId, privacy: .public) unusable: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        return refused
     }
 
     /// The device has no network at all. Fast, possibly host-specific failures (a refused
@@ -251,6 +424,16 @@ actor InnerTubeStreamExtractor {
         minted.removeAll()
         benchedUntil.removeAll()
         consecutiveFailures.removeAll()
+        musicMisses = 0
+        musicPriorityPausedUntil = .distantPast
+    }
+
+    private func noteMusicMiss() {
+        musicMisses += 1
+        if musicMisses >= Self.benchAfterFailures {
+            musicPriorityPausedUntil = now().addingTimeInterval(30 * 60)
+            musicMisses = 0
+        }
     }
 
     /// Feeds the probe's verdict back. A client whose URLs are refused on three different tracks
@@ -258,6 +441,14 @@ actor InnerTubeStreamExtractor {
     /// one-minute URLs, today) costs three tracks a wasted request each rather than every track.
     /// An HTTP 400/404 or a SABR-only answer counts the same way. One success clears the count.
     func noteProbe(profileId: String, ok: Bool) {
+        if profileId == StreamClientProfile.webRemix.id {
+            if ok {
+                musicMisses = 0
+                musicPriorityPausedUntil = .distantPast
+            } else {
+                noteMusicMiss()
+            }
+        }
         if ok {
             consecutiveFailures[profileId] = nil
             benchedUntil[profileId] = nil
@@ -343,21 +534,25 @@ actor InnerTubeStreamExtractor {
             signatureTimestamp: signatureTimestamp, auth: sessionAuth,
             language: language(), cpn: Self.newCpn(), now: now(), embed: embed
         )
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.musicSession().data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else {
             if YouTubeNetworkBlock.isBlock(status: status, url: response.url, body: data) {
                 throw await networkBlock.recordBlock(body: data)
             }
-            if Self.isUnusableClientStatus(status) {
-                let snippet = String(decoding: data.prefix(200), as: UTF8.self).replacingOccurrences(of: "\n", with: " ")
-                TrackLog.w(StreamResolver.logCategory, "YouTube: \(profile.id) player HTTP \(status): \(snippet)", about: videoId)
-                recordClientFailure(profileId: profile.id)
-            }
+            TrackLog.w("Playability", "/player client=\(profile.id) HTTP=\(status)", about: videoId)
+            if Self.isUnusableClientStatus(status) { recordClientFailure(profileId: profile.id) }
             throw StreamResolutionError.noPlayableStream(detail: "\(profile.clientName) player HTTP \(status)")
         }
         await networkBlock.playerSucceeded()
         var decoded = try PlayerResponse.decode(data)
+        if !Task.isCancelled, decoded.playabilityStatus?.status != "OK" {
+            let state = decoded.playabilityStatus?.status ?? "missing"
+            let reason = (decoded.playabilityStatus?.explanation ?? "")
+                .replacingOccurrences(of: #"(?i)https?://\S+"#, with: "[link]", options: .regularExpression)
+                .split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(240)
+            TrackLog.w("Playability", "/player client=\(profile.id) status=\(state) reason=\(reason.isEmpty ? "unspecified" : String(reason))", about: videoId)
+        }
         if let poToken { decoded.attachedPoToken = poToken }
         return decoded
     }
@@ -383,7 +578,7 @@ actor InnerTubeStreamExtractor {
         request.setValue(EmbedConfig.embedUrl, forHTTPHeaderField: "Referer")
         request.setValue("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", forHTTPHeaderField: "Accept")
         request.setValue("en-us,en;q=0.5", forHTTPHeaderField: "Accept-Language")
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.musicSession().data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if YouTubeNetworkBlock.isBlock(status: status, url: response.url, body: data) {
             throw await networkBlock.recordBlock(body: data)

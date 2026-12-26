@@ -8,6 +8,7 @@ final class FakeRenditionProvider: AutomixRenditionProvider, @unchecked Sendable
     private(set) var requestedHeads: [URL] = []
     private(set) var discarded: [String] = []
     var allowsDiscard = true
+    var headsFail = false
 
     func set(_ renditions: [AutomixRendition], for videoId: String) {
         lock.lock()
@@ -28,6 +29,8 @@ final class FakeRenditionProvider: AutomixRenditionProvider, @unchecked Sendable
         requestedHeads.append(uri)
         lock.unlock()
     }
+
+    func analysisHeadFailed(for uri: URL) -> Bool { headsFail }
 
     func discardBadRendition(for uri: URL, key: String) -> Bool {
         lock.lock()

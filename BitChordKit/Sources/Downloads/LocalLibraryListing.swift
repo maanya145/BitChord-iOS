@@ -26,14 +26,39 @@ public struct LocalAlbumGroup: Hashable, Sendable, Identifiable {
     /// The release's own id where it has one (`asked:<id>`), else `tagged:<album>`. Not the title:
     /// an album and a playlist can share one, and two rows sharing a key breaks a `ForEach`.
     public var key: String
+    /// Set for directory rows only. A picked root has an empty parent.
+    public var folderParent: String?
     public var id: String { key }
+
+    /// Device playlists use the same covers, counts and layouts as downloaded playlists.
+    public static func devicePlaylist(id: String, title: String, songs: [Song]) -> Self {
+        Self(title: title, artist: "", thumbnailUrl: songs.lazy.compactMap(\.thumbnailUrl).first,
+             playlist: true, songs: songs, asked: false, key: id)
+    }
 }
 
 /// Sorting, searching and grouping the Downloads page's songs into its Songs / Artists / Albums tabs.
 public enum LocalLibraryListing {
     /// `songs` in the order the sort menu asks for. Date orders are newest first, with the title
+    /// Comparable quality tuple `(tier, bitDepth, sampleRateHz, kbps)` where lower `tier` means higher audio quality.
+    public struct QualityRank: Equatable, Hashable, Sendable {
+        public var tier: Int
+        public var bitDepth: Int
+        public var sampleRateHz: Int
+        public var kbps: Int
+
+        public init(tier: Int, bitDepth: Int, sampleRateHz: Int, kbps: Int) {
+            self.tier = tier
+            self.bitDepth = bitDepth
+            self.sampleRateHz = sampleRateHz
+            self.kbps = kbps
+        }
+    }
+
     /// breaking ties; a track with no date sorts last.
-    public static func sorted(_ songs: [Song], by order: LocalMusicSort) -> [Song] {
+    public static func sorted(_ songs: [Song], by order: LocalMusicSort,
+                              qualityOverrides: [String: QualityRank] = [:],
+                              customOrder: [String] = []) -> [Song] {
         let indexed = Array(songs.enumerated())
         func titleAscending(_ a: Song, _ b: Song) -> Bool? {
             let result = a.title.compare(b.title, options: .caseInsensitive)
@@ -59,8 +84,112 @@ public enum LocalLibraryListing {
                 if a != b { return a > b }
                 return titleAscending(lhs.element, rhs.element) ?? (lhs.offset < rhs.offset)
             }
+        case .qualityDesc:
+            let keys = songs.map { song -> QualityRank in
+                if let measured = qualityOverrides[song.videoId] { return measured }
+                let parsed = qualitySortKey(for: song)
+                return QualityRank(tier: parsed.tier, bitDepth: parsed.bitDepth,
+                                   sampleRateHz: parsed.sampleRateHz, kbps: parsed.kbps)
+            }
+            ordered = indexed.sorted { lhs, rhs in
+                let a = keys[lhs.offset], b = keys[rhs.offset]
+                if a.tier != b.tier { return a.tier < b.tier }
+                if a.bitDepth != b.bitDepth { return a.bitDepth > b.bitDepth }
+                if a.sampleRateHz != b.sampleRateHz { return a.sampleRateHz > b.sampleRateHz }
+                if a.kbps != b.kbps { return a.kbps > b.kbps }
+                return titleAscending(lhs.element, rhs.element) ?? (lhs.offset < rhs.offset)
+            }
+        case .custom:
+            var rankById: [String: Int] = [:]
+            rankById.reserveCapacity(customOrder.count)
+            for id in customOrder where rankById[id] == nil {
+                rankById[id] = rankById.count
+            }
+            ordered = indexed.sorted { lhs, rhs in
+                switch (rankById[lhs.element.videoId], rankById[rhs.element.videoId]) {
+                case let (leftRank?, rightRank?):
+                    return leftRank != rightRank ? leftRank < rightRank : lhs.offset < rhs.offset
+                case (_?, nil):
+                    return true
+                case (nil, _?):
+                    return false
+                case (nil, nil):
+                    return titleAscending(lhs.element, rhs.element) ?? (lhs.offset < rhs.offset)
+                }
+            }
         }
         return ordered.map(\.element)
+    }
+
+    /// Sort key `(tier, bitDepth, sampleRateHz, kbps)` parsed from `downloadFormat`, `sourceQuality`,
+    /// or file extension so quality sorting works deterministically across downloads and local files.
+    public static func qualitySortKey(for song: Song) -> (tier: Int, bitDepth: Int, sampleRateHz: Int, kbps: Int) {
+        let format = song.downloadFormat?.uppercased() ?? ""
+        let pathExt = (song.localPath ?? song.localUri ?? "")
+            .split(separator: ".")
+            .last?
+            .lowercased() ?? ""
+
+        let isLosslessFormat = format.contains("FLAC") || format.contains("ALAC")
+            || format.contains("WAV") || format.contains("PCM") || format.contains("LOSSLESS")
+            || ["flac", "alac", "wav", "aiff", "aif"].contains(pathExt)
+        let isDolby = song.sourceQuality == .dolby
+            || format.contains("DOLBY") || format.contains("ATMOS")
+            || format.contains("EC-3") || format.contains("E-AC-3") || format.contains("AC-4")
+
+        var bitDepth = 0
+        var sampleRateHz = 0
+        var kbps = 0
+
+        let tokens = format.replacingOccurrences(of: "·", with: " ")
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+        for (idx, token) in tokens.enumerated() {
+            if token.contains("/") {
+                let parts = token.split(separator: "/")
+                if parts.count == 2, let bits = Int(parts[0]), let khz = Double(parts[1]) {
+                    bitDepth = max(bitDepth, bits)
+                    sampleRateHz = max(sampleRateHz, Int((khz * 1_000.0).rounded()))
+                }
+            }
+            if token.hasSuffix("-BIT"), let bits = Int(token.dropLast(4)) {
+                bitDepth = max(bitDepth, bits)
+            } else if token == "BIT", idx > 0, let bits = Int(tokens[idx - 1]) {
+                bitDepth = max(bitDepth, bits)
+            } else if token == "KHZ", idx > 0, let khz = Double(tokens[idx - 1]) {
+                sampleRateHz = max(sampleRateHz, Int((khz * 1_000.0).rounded()))
+            } else if token.hasSuffix("KHZ"), let khz = Double(token.dropLast(3)) {
+                sampleRateHz = max(sampleRateHz, Int((khz * 1_000.0).rounded()))
+            } else if token == "KBPS", idx > 0, let rate = Int(tokens[idx - 1]) {
+                kbps = max(kbps, rate)
+            } else if token.hasSuffix("KBPS"), let rate = Int(token.dropLast(4)) {
+                kbps = max(kbps, rate)
+            } else if let plainNumber = Int(token), idx > 0,
+                      ["AAC", "OPUS", "MP3", "M4A", "VORBIS"].contains(tokens[idx - 1]) {
+                kbps = max(kbps, plainNumber)
+            }
+        }
+
+        let isHiRes = song.sourceQuality == .hiRes
+            || format.contains("HI-RES")
+            || (isLosslessFormat && (bitDepth > 16 || sampleRateHz > 48_000))
+
+        let tier: Int
+        if isDolby {
+            tier = 2
+        } else if isHiRes {
+            tier = 0
+        } else if song.sourceQuality == .lossless || isLosslessFormat {
+            tier = 1
+        } else if song.sourceQuality == .high || kbps >= 220 {
+            tier = 3
+        } else if song.sourceQuality == .low || kbps > 0 || !format.isEmpty
+            || ["aac", "m4a", "mp3", "opus", "ogg"].contains(pathExt) {
+            tier = 4
+        } else {
+            tier = 5
+        }
+        return (tier, bitDepth, sampleRateHz, kbps)
     }
 
     /// Whether `song` is a hit for a query typed into the search field: title, artist or album,
@@ -90,6 +219,24 @@ public enum LocalLibraryListing {
             .map { (key: $0.lowercased(), name: $0) }
             .sorted { $0.key < $1.key }
             .map { LocalArtistGroup(name: $0.name, songs: groups[$0.name] ?? []) }
+    }
+
+    /// Match Android's directory groups. Media Library assets have no Files directory.
+    public static func folders(in songs: [Song], paths: [String: String], importedTitle: String) -> [LocalAlbumGroup] {
+        let files = songs.filter { LocalMusicImporter.isImportedID($0.videoId) }
+        let groups = Dictionary(grouping: files) { paths[$0.videoId] ?? "" }
+        return groups.map { path, tracks in
+            let components = path.split(separator: "/")
+            let parent = components.dropLast().joined(separator: "/")
+            let title = components.last.map(String.init) ?? importedTitle
+            return LocalAlbumGroup(title: title, artist: "", thumbnailUrl: tracks.lazy.compactMap(\.thumbnailUrl).first,
+                                   playlist: false, songs: sorted(tracks, by: .titleAsc), asked: false,
+                                   key: "folder:\(path)", folderParent: parent)
+        }.sorted { lhs, rhs in
+            let order = lhs.title.localizedStandardCompare(rhs.title)
+            if order != .orderedSame { return order == .orderedAscending }
+            return lhs.key.localizedStandardCompare(rhs.key) == .orderedAscending
+        }
     }
 
     /// The Albums tab: the releases downloaded whole, then whatever else the files' own album tags

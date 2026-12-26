@@ -141,7 +141,7 @@ struct PartyPrimaryLabel: View {
             Text(title)
         }
         .font(.headline)
-        .foregroundStyle(.white.opacity(enabled ? 1 : 0.7))
+        .foregroundStyle(AppTheme.onAccent.opacity(enabled ? 1 : 0.7))
         .frame(maxWidth: .infinity, minHeight: 52)
         .background(Color.accentColor.opacity(enabled ? 1 : 0.35), in: Capsule())
         .contentShape(Capsule())
@@ -418,7 +418,7 @@ struct MemberAvatarStack: View {
             if extra > 0 {
                 Text("+\(extra)")
                     .font(.headline)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(AppTheme.onAccent)
                     .frame(width: faceSize, height: faceSize)
                     .background(Circle().fill(Color.accentColor))
                     .overlay(Circle().strokeBorder(Color(.systemBackground), lineWidth: 2))

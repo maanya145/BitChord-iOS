@@ -9,6 +9,15 @@ import XCTest
 /// onto the plate, and never widen the box past the frame its caller gave it.
 @MainActor
 final class ArtworkCropTests: XCTestCase {
+    func testPortraitCropKeepsTheImageIdentifierAndReplacesOnlyAnExistingSize() {
+        let base = "https://is1-ssl.mzstatic.com/image/thumb/Music/album.jpg"
+        for url in [base, base + "/300x300bb.jpg"] {
+            XCTAssertEqual(croppedArtworkURL(url, width: 540, height: 720), base + "/540x720cc.jpg")
+        }
+        XCTAssertEqual(croppedArtworkURL("https://lh3.googleusercontent.com/a=w90-h90", width: 540, height: 720),
+                       "https://lh3.googleusercontent.com/a=w540-h720-p-l90-rj")
+    }
+
     /// A 160×90 picture, solid red — a colour nothing else in the view draws.
     private func widePicture() -> UIImage {
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: 160, height: 90))

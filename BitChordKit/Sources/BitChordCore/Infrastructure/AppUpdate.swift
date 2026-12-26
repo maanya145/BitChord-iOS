@@ -1,6 +1,7 @@
 import Foundation
 
-/// The first release in our AltStore source, independent of networking and preferences.
+/// The first release in our AltStore source (`source.json`), which lists the newest first. Only
+/// ``fetch(currentVersion:currentBuild:session:)`` goes to the network.
 public struct AppUpdate: Decodable, Hashable, Sendable {
     public let version: String
     public let buildVersion: String

@@ -20,12 +20,29 @@ public struct AddonManifest: Decodable, Hashable, Sendable {
     /// declared defaults are what the reference host sends. That is what reaches an addon that
     /// gates its lossless tier behind a `quality` setting.
     var settings: [AddonSetting]
+    /// Whether the addon allows its streams to be saved (`allowDownloads`). Defaults to true when absent.
+    public var allowDownloads: Bool
+    /// Whether the addon declares it requires a lossless-capable output (`checkValidLossless`).
+    public var checkValidLossless: Bool
+    /// Whether the addon requires BitChord app verification (`bitchordAuth`).
+    public var bitchordAuth: Bool
 
-    public init(id: String = "", name: String = "", version: String = "", resources: [String] = []) {
+    public init(
+        id: String = "",
+        name: String = "",
+        version: String = "",
+        resources: [String] = [],
+        allowDownloads: Bool = true,
+        checkValidLossless: Bool = false,
+        bitchordAuth: Bool = false
+    ) {
         self.id = id
         self.name = name
         self.version = version
         self.resources = resources
+        self.allowDownloads = allowDownloads
+        self.checkValidLossless = checkValidLossless
+        self.bitchordAuth = bitchordAuth
         settings = []
     }
 
@@ -36,6 +53,9 @@ public struct AddonManifest: Decodable, Hashable, Sendable {
         version = c.lenientString("version") ?? ""
         resources = c.lenientStrings("resources")
         settings = c.lenientArray("settings", of: AddonSetting.self)
+        allowDownloads = c.lenientFlag("allowDownloads") ?? true
+        checkValidLossless = c.lenientFlag("checkValidLossless") ?? false
+        bitchordAuth = c.lenientFlag("bitchordAuth") ?? false
     }
 
     public func declares(_ resource: String) -> Bool {
@@ -54,16 +74,32 @@ public struct AddonManifest: Decodable, Hashable, Sendable {
 /// One declared setting, reduced to what the app uses: its default (sent) and its options (what a
 /// `quality` request is matched against).
 struct AddonSetting: Decodable, Hashable, Sendable {
+    struct Option: Hashable, Sendable {
+        var value: String
+        var label: String?
+
+        var searchText: String {
+            guard let label = label?.nonBlank else { return value }
+            return "\(value) \(label)"
+        }
+    }
+
     var key: String
     var defaultValue: String?
-    var options: [String]
+    var optionChoices: [Option]
+    var options: [String] { optionChoices.map(\.value) }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: AnyCodingKey.self)
         key = c.lenientString("key") ?? ""
         defaultValue = c.json("default")?.queryValue
-        options = c.lenientArray("options", of: JSONValue.self).compactMap { option in
-            option.objectValue?["value"]?.queryValue
+        optionChoices = c.lenientArray("options", of: JSONValue.self).compactMap { option in
+            if let object = option.objectValue {
+                guard let value = object["value"]?.queryValue else { return nil }
+                let label = object["label"]?.queryValue ?? object["name"]?.queryValue
+                return Option(value: value, label: label)
+            }
+            return option.queryValue.map { Option(value: $0, label: nil) }
         }
     }
 }
@@ -257,21 +293,24 @@ struct AddonStream: Decodable, Hashable, Sendable {
         }
     }
 
-    /// From the field when filled in, else from the quality label ("24-bit / 96 kHz"). The live
-    /// addon states neither field on a Hi-Res FLAC and puts everything in free text.
+    /// From the field when filled in, else from the quality label ("24-bit / 96 kHz" or "24/96").
+    /// The live addon states neither field on a Hi-Res FLAC and puts everything in free text.
     var sampleRateHz: Int? {
         if let sampleRate, sampleRate > 0 {
             // Some publishers state kHz where the field is specified in Hz.
             return sampleRate < 1_000 ? Int(sampleRate * 1_000) : Int(sampleRate)
         }
-        guard let label = Self.khzLabel.firstGroup(in: qualityText), let khz = Double(label), khz > 0 else { return nil }
+        let raw = Self.khzLabel.firstGroup(in: qualityText)
+            ?? Self.slashResolution.firstGroup(2, in: qualityText)
+        guard let raw, let khz = Double(raw), khz > 0 else { return nil }
         return Int(exactly: (khz * 1_000).rounded(.towardZero))
     }
 
     var bits: Int? {
         if let bitDepth, bitDepth > 0 { return Int(bitDepth) }
-        guard let label = Self.bitDepthLabel.firstGroup(in: qualityText), let depth = Int(label),
-              (8...32).contains(depth) else { return nil }
+        let raw = Self.bitDepthLabel.firstGroup(in: qualityText)
+            ?? Self.slashResolution.firstGroup(1, in: qualityText)
+        guard let raw, let depth = Int(raw), (8...32).contains(depth) else { return nil }
         return depth
     }
 
@@ -294,6 +333,10 @@ struct AddonStream: Decodable, Hashable, Sendable {
     private static let kbpsLabel = Pattern(#"(\d{2,4})\s*kbps"#, caseInsensitive: true)
     private static let khzLabel = Pattern(#"([\d.]+)\s*kHz"#, caseInsensitive: true)
     private static let bitDepthLabel = Pattern(#"(\d{1,2})\s*-?\s*bit"#, caseInsensitive: true)
+    private static let slashResolution = Pattern(
+        #"\b(16|20|24|32)\s*/\s*(44\.1|48|88\.2|96|176\.4|192|352\.8|384)\b"#,
+        caseInsensitive: true
+    )
 }
 
 /// What an addon's stream URL points at when it is not the audio itself.

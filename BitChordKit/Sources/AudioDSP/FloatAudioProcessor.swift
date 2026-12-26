@@ -6,7 +6,7 @@
 ///   and never concurrently with `process`.
 /// - `process` and `flush` run on the audio thread. They never allocate, lock or
 ///   log, and they read settings through lock-free hand-offs.
-/// - Settings (`setTuning`, `isEnabled`, `setCutoffs`, ...) may be changed from
+/// - Settings (`setTuning`, `isEnabled`, `apply`, ...) may be changed from
 ///   any other thread at any time; the audio thread picks the change up at its
 ///   next block.
 public protocol FloatAudioProcessor: AnyObject {

@@ -50,6 +50,18 @@ final class ReplayAggregationTests: XCTestCase {
         XCTAssertEqual(summary.label, "August 2026")
     }
 
+    func testPodcastTimeCountsWithoutAddingSongPlays() throws {
+        let (stats, _) = try makeStats()
+        let at = replayUTCDate(2026, 8, 14, 17)
+        var episode = replaySong("episode")
+        episode.isPodcast = true
+        stats.record(episode, playedMs: 60_000, countsAsPlay: true, at: at)
+        stats.record(replaySong("song"), playedMs: 60_000, countsAsPlay: true, at: at)
+        let summary = stats.summary(for: .thisMonth, today: at)
+        XCTAssertEqual(summary.totalMs, 120_000)
+        XCTAssertEqual(summary.totalPlays, 1)
+    }
+
     func testEmptyWhenNothingRecorded() throws {
         let (stats, _) = try makeStats()
         let summary = stats.summary(for: .allTime, today: replayUTCDate(2026, 8, 14))

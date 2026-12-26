@@ -1,22 +1,20 @@
 import AudioCache
 import BitChordCore
+import Combine
 import Downloads
 import Foundation
 import PlaybackPolicy
 import Sources
 
-/// Offline backup: the songs already whole on this device, most recent first — what still plays
-/// with no connection (Spotify's "Offline Backup").
-///
-/// Nothing is fetched for it. The audio cache keeps every track that played and reads the next one
-/// ahead in full; this remembers who those tracks are (the cache knows bytes, not titles) and lists
-/// the ones whose bytes are all there. A track leaves the list when the cache evicts it, and comes
-/// back when it plays again. Downloads have their own page and aren't repeated here.
+/// Matches playback metadata with audio still on disk. The folder includes partial songs,
+/// while offline search only offers complete copies the player can open.
 @MainActor
 final class OfflineBackup {
     private struct Entry: Codable, Sendable {
         var song: Song
         var seenAt: Date
+        /// Missing on older indexes, which did not distinguish read-ahead from played tracks.
+        var played: Bool?
     }
 
     /// How many tracks are remembered: far more than a cache at its default limit holds whole.
@@ -37,6 +35,7 @@ final class OfflineBackup {
     private let cache: AudioStreamCache?
     private let file: URL?
     private var entries: [String: Entry]
+    private let playbackChanges = PassthroughSubject<Void, Never>()
     private var saveTask: Task<Void, Never>?
     private var writeTask: Task<Void, Never>?
 
@@ -49,9 +48,69 @@ final class OfflineBackup {
 
     /// The cache's name for `song`'s recording, or nil for a file on this device (never cached).
     static func trackID(of song: Song) -> String? {
-        if PlaybackSourceFactory.localFileURL(of: song) != nil { return nil }
+        if PlaybackSourceFactory.isLocalDeviceTrack(song) { return nil }
         if let key = SourceRegistry.parseTrackKey(song.videoId) { return AudioCacheKey.source(key.configId, track: key.trackId).trackID }
         return song.videoId.isEmpty ? nil : song.videoId
+    }
+
+    /// Recheck the cache at worker time. The displayed copy may have been evicted or replaced.
+    func downloadSource(for song: Song, requireYouTubeAAC: Bool = false) async throws -> DownloadManager.CachedAudio? {
+        guard let cache, let id = Self.trackID(of: song) else { return nil }
+        let pinned = isPinned(song.videoId)
+        let atmos = atmosAllowed()
+        do {
+            // Renditions are sorted by length. Prefer the largest playable whole recording.
+            for reader in await cache.exportReaders(ofTrack: id) {
+                try Task.checkCancellation()
+                guard reader.key.rendition != "download",
+                      PlaybackSourceFactory.playsOffDisk(reader.key, pinned: pinned, atmosAllowed: atmos) else { continue }
+                // Auto can cache AAC or remuxed Opus under the same key. Only reuse a YouTube
+                // MP4 with an AAC sample entry when compatibility is requested.
+                let checkAAC = requireYouTubeAAC && SourceRegistry.parseTrackKey(song.videoId) == nil
+                    && !reader.key.isSubstitute && !PlaybackSourceFactory.isUpgradeCopy(reader.key)
+                let header = await reader.read(at: 0, count: checkAAC ? 4096 : 16)
+                let ext: String
+                switch AudioContentType.sniff(header) {
+                case AudioContentType.mpeg4Audio, AudioContentType.mpeg4:
+                    if checkAAC && header.range(of: Data("mp4a".utf8)) == nil { continue }
+                    ext = "m4a"
+                case AudioContentType.flac: ext = "flac"
+                case AudioContentType.wave: ext = "wav"
+                case AudioContentType.mp3: ext = "mp3"
+                case AudioContentType.aac: ext = "aac"
+                default: continue
+                }
+                return (ext, reader.size, { url in try await Self.copyAudio(reader, to: url) })
+            }
+            return nil
+        } catch {
+            DebugLog.d("AudioCache", "Cancelled cached rendition lookup")
+            throw error
+        }
+    }
+
+    /// Keep memory bounded for lossless files. A hole or eviction invalidates the whole copy.
+    private nonisolated static func copyAudio(_ reader: AudioCacheReader, to url: URL) async throws -> Bool {
+        do {
+            let file = try FileHandle(forWritingTo: url)
+            var closed = false
+            defer { if !closed { try? file.close() } }
+            var offset: Int64 = 0
+            while offset < reader.size {
+                try Task.checkCancellation()
+                let count = Int(min(512 * 1024, reader.size - offset))
+                let chunk = await reader.read(at: offset, count: count)
+                guard chunk.count == count else { return false }
+                try file.write(contentsOf: chunk)
+                offset += Int64(count)
+            }
+            try file.close()
+            closed = true
+            return true
+        } catch {
+            if !(error is CancellationError) { DebugLog.e("AudioCache", "Failed to copy cached audio", error: error) }
+            throw error
+        }
     }
 
     /// Remembers tracks the cache is about to hold: the one that started, and the ones read ahead.
@@ -61,8 +120,8 @@ final class OfflineBackup {
             guard let id = Self.trackID(of: song) else { continue }
             // A track only read ahead doesn't outrank the last time it was actually played.
             let seenAt = date.addingTimeInterval(-TimeInterval(index))
-            if index > 0, let known = entries[id], known.seenAt > seenAt { continue }
-            entries[id] = Entry(song: song, seenAt: seenAt)
+            if index > 0, let known = entries[id], known.played != false || known.seenAt > seenAt { continue }
+            entries[id] = Entry(song: song, seenAt: seenAt, played: index == 0)
         }
         if entries.count > Self.limit {
             for id in entries.sorted(by: { $0.value.seenAt < $1.value.seenAt }).prefix(entries.count - Self.limit).map(\.key) {
@@ -70,6 +129,8 @@ final class OfflineBackup {
             }
         }
         scheduleSave()
+        // Starting a fully preloaded track changes its visibility without writing audio.
+        playbackChanges.send()
     }
 
     /// Where each row sits on the page for one visit. A row's place is its own (by video id), so
@@ -187,6 +248,85 @@ final class OfflineBackup {
             song.downloadFormat = "\(Self.sourceLabel(for: largest.key, kindOfConfig: kindOfConfig)) · \(DownloadStorageUsage.formatted(bytes))"
             return song
         }
+    }
+
+    struct CachedSong: Identifiable, Equatable {
+        let song: Song
+        let bytes: Int64
+        let isComplete: Bool
+        let source: CachedAudioFile
+        let qualityFile: CachedAudioFile
+        let added: Date?
+        let modified: Date?
+        var id: String { song.videoId }
+    }
+
+    /// Deliver an initial snapshot request, then coalesce bursts of range writes and evictions.
+    var changes: AnyPublisher<Void, Never> {
+        NotificationCenter.default.publisher(for: AudioStreamCache.contentsDidChange)
+            .map { @Sendable _ in () }
+            .debounce(for: .milliseconds(350), scheduler: RunLoop.main)
+            .merge(with: playbackChanges)
+            .prepend(())
+            .eraseToAnyPublisher()
+    }
+
+    /// Library search must never offer a partial copy for offline playback.
+    func songs() async -> [Song] {
+        await cachedSongs(offlineOnly: true).map(\.song)
+    }
+
+    func cachedSongs(offlineOnly: Bool = false, includeFileMetadata: Bool = false) async -> [CachedSong] {
+        guard let cache else { return [] }
+        let byTrack: [String: [CachedAudioFile]]
+        do {
+            let files = await cache.inventory(includeFileMetadata: includeFileMetadata)
+            try Task.checkCancellation()
+            byTrack = Dictionary(grouping: files.filter { $0.key.rendition != "download" }, by: { $0.key.trackID })
+        } catch is CancellationError {
+            return []
+        } catch {
+            DebugLog.e("AudioCache", "Could not load cached songs", error: error)
+            return []
+        }
+        let downloads = savedSongs()
+        let saved = Set(downloads.map(\.videoId))
+        let atmos = atmosAllowed()
+        let recent = entries.filter { byTrack[$0.key] != nil }.sorted { $0.value.seenAt > $1.value.seenAt }
+        let downloadedKeys = Set(downloads.filter { !$0.isVideo }.map(Self.foldKey))
+        var listed: [CachedSong] = []
+        var firstRow: [String: Int] = [:]
+        for (id, entry) in recent {
+            let song = entry.song
+            guard let copies = byTrack[id], !saved.contains(song.videoId),
+                  offlineOnly || entry.played != false else { continue }
+            let pinned = isPinned(song.videoId)
+            let eligible = copies.filter { PlaybackSourceFactory.playsOffDisk($0.key, pinned: pinned, atmosAllowed: atmos) }
+            guard !eligible.isEmpty else { continue }
+            let complete = eligible.contains(where: \.isComplete)
+            if offlineOnly && !complete { continue }
+            let displayed = complete ? eligible.filter(\.isComplete) : copies
+            guard let largest = displayed.max(by: { ($0.bytes, $0.key) < ($1.bytes, $1.key) }) else { continue }
+            // Sort a recording by its first saved rendition and most recent write. Inspect a
+            // playable whole file in preference to a larger, incomplete alternate encoding.
+            let qualityFile = complete ? largest : eligible.max { ($0.bytes, $0.key) < ($1.bytes, $1.key) } ?? largest
+            let row = CachedSong(song: song, bytes: displayed.reduce(0) { $0 + $1.bytes },
+                                 isComplete: complete, source: largest, qualityFile: qualityFile,
+                                 added: copies.compactMap(\.created).min(), modified: copies.compactMap(\.modified).max())
+            // A video and its converted song share a row. Prefer an offline-ready copy,
+            // then the song over the video. Keep distinct recordings with the same title.
+            let key = Self.foldKey(song)
+            if song.isVideo, downloadedKeys.contains(key) { continue }
+            if let twin = firstRow[key], listed[twin].song.isVideo != song.isVideo {
+                let existing = listed[twin]
+                let preferNew = existing.isComplete == complete ? existing.song.isVideo : complete
+                if preferNew { listed[twin] = row }
+                continue
+            }
+            if firstRow[key] == nil { firstRow[key] = listed.count }
+            listed.append(row)
+        }
+        return listed
     }
 
     private static func foldKey(_ song: Song) -> String {

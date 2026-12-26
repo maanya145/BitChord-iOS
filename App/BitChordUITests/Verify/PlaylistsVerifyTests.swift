@@ -15,11 +15,11 @@ final class PlaylistsVerifyTests: XCTestCase {
         let app = launchForVerify(["-collectionsDemo"])
         capture(app, "1-launched")
 
-        let searchTab = app.tabBars.buttons.element(boundBy: 3)
+        let searchTab = app.tabBars.buttons["Search"]
         XCTAssertTrue(searchTab.waitForExistence(timeout: 15), "no Search tab")
         searchTab.tap()
-        let field = app.textFields["search.field"]
-        XCTAssertTrue(field.waitForExistence(timeout: 10), "search.field is missing")
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "the search field is missing")
         field.typeText("daft punk\n")
 
         let row = app.descendants(matching: .any).matching(identifier: "songRow").firstMatch
@@ -76,7 +76,7 @@ final class PlaylistsVerifyTests: XCTestCase {
         continueAfterFailure = false
         let app = launchForVerify(["-collectionsDemo"])
 
-        let libraryTab = app.tabBars.buttons.element(boundBy: 2)
+        let libraryTab = app.tabBars.buttons["Library"]
         XCTAssertTrue(libraryTab.waitForExistence(timeout: 15), "no Library tab")
         libraryTab.tap()
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "screen.library").firstMatch
@@ -85,11 +85,11 @@ final class PlaylistsVerifyTests: XCTestCase {
 
         // An album from Search rather than a Library card: the On device shelf's cards carry the
         // same `libraryCard` identifier and open Downloads, not a release page.
-        let searchTab = app.tabBars.buttons.element(boundBy: 3)
+        let searchTab = app.tabBars.buttons["Search"]
         XCTAssertTrue(searchTab.waitForExistence(timeout: 10), "no Search tab")
         searchTab.tap()
-        let field = app.textFields["search.field"]
-        XCTAssertTrue(field.waitForExistence(timeout: 10), "search.field is missing")
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "the search field is missing")
         field.typeText("daft punk\n")
 
         let albums = app.descendants(matching: .any).matching(identifier: "search.filter.ALBUMS").firstMatch

@@ -375,6 +375,7 @@ final class WordSyncTests: XCTestCase {
 
     func testLyricsPlusSyllablesInAScriptWithoutSpacesKeepAWordEach() throws {
         // Glued, the whole line would lift as one word.
+        XCTAssertEqual(try plusWords(["𠀀", "𠀁", "豈", "更"]), ["𠀀", "𠀁", "豈", "更"])
         XCTAssertEqual(try plusWords(["星", "の", "灯", "り"]), ["星", "の", "灯", "り"])
     }
 

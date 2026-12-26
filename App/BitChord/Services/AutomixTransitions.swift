@@ -17,27 +17,42 @@ protocol AutomixAnalysisProviding: AnyObject {
     func analysis(for trackId: String) -> TrackAnalysis
     func state(of trackId: String) -> AutomixAnalysisState
     func request(trackId: String, uri: URL, durationSeconds: Double)
+    /// A stretch of the song as three bands, for the mix view; nil when its audio can't be read.
+    func mixWaveform(trackId: String, uri: URL, durationSeconds: Double, from start: Double, to end: Double) async -> MixWaveform.Bands?
+}
+
+extension AutomixAnalysisProviding {
+    func mixWaveform(trackId: String, uri: URL, durationSeconds: Double, from start: Double, to end: Double) async -> MixWaveform.Bands? { nil }
 }
 
 extension TrackAnalyzer: AutomixAnalysisProviding {}
 
-/// Where the current Automix pair stands, for stats for nerds and the scrubber.
-struct AutomixPairStatus: Hashable {
-    var currentId: String
-    var nextId: String
+/// Where the current Automix pair stands: what stats for nerds, the scrubber and the mix view read.
+struct AutomixPairStatus: Equatable {
+    var currentSong: Song
+    var nextSong: Song
     var current: AutomixAnalysisState
     var next: AutomixAnalysisState
-    /// The planner's last verdict ("before-smart-duration", "smart-analysis-fallback", …).
-    var reason: String
-    var style: TransitionStyle
-    var isRealMix: Bool
+    var plan: MixPlan
+    /// Both songs' lengths as planned with, in seconds; 0 when unknown.
+    var currentDuration: TimeInterval
+    var nextDuration: TimeInterval
+
+    var currentId: String { currentSong.videoId }
+    var nextId: String { nextSong.videoId }
+
+    /// Measured far enough for the plan to stand still. The outgoing song needs its whole-track pass
+    /// (a head-only result has no mix-out anchors, so the window would slide once it lands); of the
+    /// incoming one the plan only reads what a head pass measures.
+    var isMeasured: Bool { current == .analysed && (next == .analysed || next == .refining) }
 }
 
 /// Automix's planner behind Playback's ``TransitionPlanning``.
 ///
-/// Before analysis lands, or when the evidence supports nothing better, the planner answers with
-/// the plain equal-power fade of the fallback length — the crossfade stays the floor. A pair
-/// involving a video row never reaches here (the engine keeps those to the plain crossfade).
+/// Before analysis lands, or when the evidence supports nothing better, the planner answers with a
+/// plain equal-power fade — the crossfade stays the floor. A join it wants gapless is no transition
+/// at all here: the engine's queue plays those without a gap by itself. A pair involving a video row
+/// never reaches here.
 @MainActor
 @Observable
 final class AutomixTransitionPlanner: TransitionPlanning {
@@ -47,6 +62,13 @@ final class AutomixTransitionPlanner: TransitionPlanning {
     @ObservationIgnored private var analyzerStorage: AutomixAnalysisProviding?
     /// True while nothing should be measured (a Listen Together party, Automix off).
     @ObservationIgnored private let isStopped: @MainActor () -> Bool
+
+    /// "Mix album tracks": whether two songs in a row from one album blend too.
+    @ObservationIgnored var mixesAlbumTracks: @MainActor () -> Bool = { false }
+    /// Whether the next song's stream is in hand. A marker drawn before that can still move.
+    @ObservationIgnored var isNextStreamReady: @MainActor () -> Bool = { true }
+    /// The song after the one on repeat.
+    @ObservationIgnored var songAfterLoop: @MainActor () -> Song? = { nil }
 
     /// The pair the engine last asked about, published only when it changes.
     private(set) var pairStatus: AutomixPairStatus?
@@ -64,6 +86,9 @@ final class AutomixTransitionPlanner: TransitionPlanning {
         return made
     }
 
+    /// Whether anything is planned and measured at all right now.
+    var isOff: Bool { isStopped() }
+
     /// Whether the analyzer has been created (tests; the app releases nothing before that).
     var hasAnalyzer: Bool { analyzerStorage != nil }
 
@@ -73,75 +98,112 @@ final class AutomixTransitionPlanner: TransitionPlanning {
         guard let outgoing = context.outgoing.song, let incoming = context.incoming.song else {
             return Self.fallbackSpec(context)
         }
-        let analyzer = self.analyzer
-        let incomingDuration = context.incomingDuration ?? Self.catalogueSeconds(incoming)
-        if !isStopped() {
-            // Every tick: a no-op once analysed or in flight, and how a track that finishes
-            // caching mid-song gets picked up.
-            analyzer.request(trackId: outgoing.videoId, uri: Self.analysisURI(for: outgoing), durationSeconds: context.duration)
-            analyzer.request(trackId: incoming.videoId, uri: Self.analysisURI(for: incoming), durationSeconds: incomingDuration ?? 0)
-        }
+        let incomingDuration = context.incomingDuration ?? Self.catalogueSeconds(incoming) ?? 0
+        request(outgoing, duration: context.duration)
+        request(incoming, duration: incomingDuration)
         let current = analyzer.analysis(for: outgoing.videoId)
         let next = analyzer.analysis(for: incoming.videoId)
-        let plan = TransitionPlanner.plan(
-            analysis: current,
-            nextAnalysis: next,
-            currentTrack: Self.info(outgoing, durationSeconds: context.duration),
-            nextTrack: Self.info(incoming, durationSeconds: incomingDuration ?? 0),
-            currentTime: context.position,
-            duration: context.duration,
-            fadeSeconds: context.fallbackOverlap,
-            mode: .smart
+        var input = MixPlanInput(
+            out: current, into: next, outID: outgoing.videoId, inID: incoming.videoId,
+            outDuration: context.duration, inDuration: incomingDuration, earliest: context.position + Self.planLead
         )
-        let currentState = analyzer.state(of: outgoing.videoId)
-        let nextState = analyzer.state(of: incoming.videoId)
-        publish(AutomixPairStatus(
-            currentId: outgoing.videoId, nextId: incoming.videoId, current: currentState, next: nextState,
-            reason: plan.reason, style: plan.transitionStyle, isRealMix: plan.isRealMix
-        ))
+        var plan = MixPlanner.plan(input)
+        input.seamReason = seamReason(context, from: outgoing, to: incoming, mixOut: plan.mixOut)
+        if input.seamReason != nil { plan = MixPlanner.plan(input) }
+        let status = AutomixPairStatus(
+            currentSong: outgoing, nextSong: incoming,
+            current: analyzer.state(of: outgoing.videoId), next: analyzer.state(of: incoming.videoId),
+            plan: plan, currentDuration: context.duration, nextDuration: incomingDuration
+        )
+        if pairStatus != status { pairStatus = status }
         log(plan, from: outgoing.videoId, to: incoming.videoId, current: current, next: next)
-        return Self.spec(for: plan, currentState: currentState, nextState: nextState)
+        return Self.spec(for: plan, from: current, to: next, markable: status.isMeasured && isNextStreamReady())
     }
 
-    /// The engine's spec for an Automix plan, or nil for "no transition here" (blocked: a speech or
-    /// live track, too short to mix).
-    ///
-    /// The scrubber marker waits for the outgoing track's whole-track pass (a head-only result has
-    /// no mix-out anchors, so the window would slide once it lands) but only for the incoming
-    /// track's head — its tempo and cue are exactly what a head pass measures.
-    static func spec(for plan: TransitionPlan, currentState: AutomixAnalysisState, nextState: AutomixAnalysisState) -> TransitionSpec? {
-        guard !plan.blocked, plan.fadeSeconds > 0 else { return nil }
-        let markable = plan.markerVisible && currentState == .analysed && (nextState == .analysed || nextState == .refining)
+    var isMeasuring: Bool {
+        guard let pairStatus, !isStopped() else { return false }
+        let settled: Set<AutomixAnalysisState> = [.analysed, .failed]
+        return !settled.contains(pairStatus.current) || !settled.contains(pairStatus.next) || !isNextStreamReady()
+    }
+
+    func prepareAfterLoop(of item: PlayableItem, duration: TimeInterval) {
+        guard let current = item.song, let next = songAfterLoop(), !next.isVideoOrigin, !next.isVideo else { return }
+        request(current, duration: duration)
+        request(next, duration: Self.catalogueSeconds(next) ?? 0)
+    }
+
+    /// Every tick: a no-op once analysed or in flight, and how a song that finishes caching mid-song
+    /// gets picked up.
+    private func request(_ song: Song, duration: TimeInterval) {
+        guard !isStopped() else { return }
+        analyzer.request(trackId: song.videoId, uri: Self.analysisURI(for: song), durationSeconds: duration)
+    }
+
+    /// A blend is planned at least this far ahead of the playhead.
+    private static let planLead: TimeInterval = 1
+    /// A seek that leaves less of the song than this, or lands this close before its mix, joins
+    /// gapless instead of rushing a blend.
+    private static let seekTooLate: TimeInterval = 10
+    private static let seekGuard: TimeInterval = 10.5
+
+    /// Why the coming join has to be gapless whatever the analysis says, or nil.
+    private func seamReason(_ context: TransitionContext, from outgoing: Song, to incoming: Song, mixOut: TimeInterval) -> String? {
+        if !mixesAlbumTracks(), Self.sameAlbum(outgoing, incoming) { return "same album: gapless, as the album runs" }
+        guard let sought = context.seekedTo else { return nil }
+        if context.duration > 0, context.duration - sought < Self.seekTooLate { return "seeked too near the end: gapless" }
+        if sought < mixOut, mixOut < sought + Self.seekGuard - 1e-6 { return "seeked just before the mix: gapless" }
+        return nil
+    }
+
+    /// By the album's id as well as its name, which Android goes by alone: one album credits its songs
+    /// to different line-ups.
+    static func sameAlbum(_ a: Song, _ b: Song) -> Bool {
+        if let id = a.albumId, !id.isEmpty, id == b.albumId { return true }
+        func key(_ text: String?) -> String { (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        return !key(a.albumName).isEmpty && key(a.albumName) == key(b.albumName) && key(a.artist) == key(b.artist)
+    }
+
+    /// The engine's spec for a plan, or nil for a gapless join.
+    static func spec(for plan: MixPlan, from current: TrackAnalysis, to next: TrackAnalysis, markable: Bool) -> TransitionSpec? {
+        let style = plan.style
+        guard style.id != .seam, plan.duration > 0 else { return nil }
+        var beats: TransitionSpec.Beats?
+        if style.beatMatched, let outgoing = beatGrid(current), let incoming = beatGrid(next) {
+            beats = .init(outgoing: outgoing, incoming: incoming)
+        }
         return TransitionSpec(
-            startTime: plan.transitionStart,
-            overlap: plan.fadeSeconds,
-            incomingCueTime: plan.incomingCueTime,
-            incomingRate: plan.incomingPlaybackRate,
-            outgoingGain: .equalPowerFall,
-            incomingGain: .equalPowerRise,
-            filters: .ride(TransitionFilterRide(
-                style: rideStyle(plan.transitionStyle),
-                bassSwap: plan.bassSwap,
-                bassSwapFraction: plan.bassSwapFraction,
-                filterSweep: plan.filterSweep,
-                vocalOverlap: plan.vocalOverlap
-            )),
+            startTime: plan.mixOut,
+            overlap: plan.duration,
+            incomingCueTime: plan.mixIn,
+            incomingRate: plan.rate,
+            outgoing: style.out,
+            incoming: style.into,
+            incomingStart: style.inStartsAt,
+            // Where the incoming song takes the bass, or the middle; never before it is heard.
+            handoff: max(style.bassSwapAt ?? 0.5, style.inStartsAt + 0.05),
+            echoSeconds: plan.echoSeconds,
+            beats: beats,
+            isRealMix: style.id != .crossfade || plan.mixIn > 0 || plan.rate != 1,
             markerVisible: markable
         )
     }
 
-    static func rideStyle(_ style: TransitionStyle) -> TransitionFilterRide.Style {
-        switch style {
-        case .equalPower: return .equalPower
-        case .gapless: return .gapless
-        case .djBlend: return .djBlend
-        case .djFilter: return .djFilter
-        }
+    /// The song's beats for holding two songs in phase: the measured interval where it agrees with the
+    /// tempo, counted within the bars its downbeats bound.
+    static func beatGrid(_ analysis: TrackAnalysis) -> BeatGrid? {
+        guard analysis.bpm > 0 else { return nil }
+        let beat = 60 / analysis.bpm
+        let measured = analysis.beatInterval
+        return BeatGrid(
+            beat: abs(measured - beat) < beat * 0.25 ? measured : beat,
+            downbeats: analysis.downbeats,
+            firstBeat: analysis.firstBeat
+        )
     }
 
     /// A row without a song (never the case for queue items): the plain fade.
     private static func fallbackSpec(_ context: TransitionContext) -> TransitionSpec? {
-        let fade = min(context.fallbackOverlap, context.duration / 3)
+        let fade = min(8, context.duration / 3)
         return fade > 0 ? .crossfade(endingAt: context.duration, overlap: fade) : nil
     }
 
@@ -162,32 +224,21 @@ final class AutomixTransitionPlanner: TransitionPlanning {
                 URLQueryItem(name: "title", value: song.title),
                 URLQueryItem(name: "artist", value: song.artist),
                 URLQueryItem(name: "d", value: song.durationMillis > 0 ? String(song.durationMillis / 1_000) : nil),
+                URLQueryItem(name: "album", value: song.albumName),
+                URLQueryItem(name: "explicit", value: song.isExplicit.map { $0 ? "1" : "0" }),
             ]
             if let url = components.url { return url }
         }
         return URL(string: "bitchord://watch?v=\(song.videoId)")!
     }
 
-    static func info(_ song: Song, durationSeconds: Double) -> TransitionTrackInfo {
-        let ms = durationSeconds > 0 ? Int64(durationSeconds * 1_000) : Int64(song.durationMillis)
-        return TransitionTrackInfo(id: song.videoId, durationMs: ms, title: song.title, artist: song.artist,
-                                   album: song.albumName ?? "", albumId: song.albumId ?? "")
-    }
-
     static func catalogueSeconds(_ song: Song) -> Double? {
         song.durationMillis > 0 ? Double(song.durationMillis) / 1_000 : nil
     }
 
-    // MARK: Publishing
-
-    private func publish(_ status: AutomixPairStatus) {
-        if pairStatus != status { pairStatus = status }
-    }
-
     /// One line per distinct verdict rather than one per tick (as Android logged it).
-    private func log(_ plan: TransitionPlan, from: String, to: String, current: TrackAnalysis, next: TrackAnalysis) {
-        let verdict = "\(plan.reason)|\(plan.transitionStyle.rawValue)|fade=\(plan.fadeMs)|cue=\(plan.incomingCueTime)"
-            + "|rate=\(plan.incomingPlaybackRate)|blocked=\(plan.blocked)|policy=\(plan.policyReasons.joined(separator: ","))"
+    private func log(_ plan: MixPlan, from: String, to: String, current: TrackAnalysis, next: TrackAnalysis) {
+        let verdict = String(format: "%@|out=%.2f|length=%.2f|cue=%.2f|rate=%.4f|bars=%d", plan.summary, plan.mixOut, plan.duration, plan.mixIn, plan.rate, plan.bars ?? 0)
         guard verdict != lastVerdict else { return }
         lastVerdict = verdict
         DebugLog.d("Automix", "plan \(from)->\(to): \(verdict) bpm=\(current.bpm)/\(next.bpm) conf=\(current.beatConfidence)/\(next.beatConfidence)")
@@ -198,17 +249,21 @@ final class AutomixTransitionPlanner: TransitionPlanning {
 /// `TrackAnalyzer.youtubeVideoIdFor`, over the same search and matcher AutoPlay's seed uses).
 struct AutomixYouTubeMatcher: AutomixCatalogMatcher {
     let search: @Sendable (String) async throws -> [Song]
+    /// Whether a configured source is an add-on. A song picked from one is never measured: that would
+    /// put a YouTube search and its audio on the network for a song chosen for not being YouTube's.
+    var isAddon: @Sendable (String) -> Bool = { _ in false }
 
     func youTubeVideoId(forSourceURI sourceURI: URL) async -> String? {
         let items = URLComponents(url: sourceURI, resolvingAgainstBaseURL: false)?.queryItems ?? []
         func value(_ name: String) -> String? { items.first { $0.name == name }?.value }
         guard let title = value("title"), !title.isEmpty else { return nil }
-        let artist = value("artist") ?? ""
-        let seconds = value("d").flatMap(Int.init)
-        let song = Song(videoId: value("id") ?? "", title: title, artist: artist,
-                        durationText: seconds.map { DurationText.format(seconds: $0) })
-        let candidates = (try? await search("\(title) \(artist)")) ?? []
-        return TrackMatcher.best(candidates, TrackMatcher.targetOf(song))?.videoId
+        if let source = value("id").flatMap(SourceRegistry.parseTrackKey), isAddon(source.configId) { return nil }
+        let target = TrackMatcher.Target(title, value("artist") ?? "", durationSec: value("d").flatMap(Int.init),
+                                         album: value("album"), isExplicit: value("explicit").map { $0 == "1" })
+        for query in TrackMatcher.queries(target) {
+            if let match = TrackMatcher.best((try? await search(query)) ?? [], target) { return match.videoId }
+        }
+        return nil
     }
 }
 

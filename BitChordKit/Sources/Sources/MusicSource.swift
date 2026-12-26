@@ -74,6 +74,8 @@ public enum SourceHealth: Hashable, Sendable {
     case ok(detail: String? = nil)
     case unreachable(String)
     case rejected(String)
+    case verificationRequired
+    case addressBlocked(AddonAddress.Failure)
 
     public var isOk: Bool {
         if case .ok = self { return true }
@@ -85,6 +87,8 @@ public enum SourceHealth: Hashable, Sendable {
         switch self {
         case .ok(let detail): return detail
         case .unreachable(let reason), .rejected(let reason): return reason
+        case .verificationRequired: return AddonClient.bitChordAuthUnsupportedReason
+        case .addressBlocked(let failure): return failure.localizedDescription
         }
     }
 }
@@ -108,6 +112,7 @@ public protocol MusicSource: AnyObject, Sendable {
     /// The config this instance was built from, so the registry can tell a real edit from a no-op
     /// and keep a warm instance across unrelated edits. Nil for sources built outside the registry.
     var config: SourceConfig? { get }
+    var allowsDownloads: Bool { get }
 
     /// Reachability and credentials, for the Sources screen and for skipping dead sources.
     func health() async -> SourceHealth
@@ -122,7 +127,7 @@ public protocol MusicSource: AnyObject, Sendable {
     ///   - tier: the stream this search is on behalf of. A catalogue that describes rows per tier
     ///     answers a different question at each one. Nil is the search box: the best the catalogue
     ///     has is exactly what should be shown.
-    func search(_ query: String, limit: Int, waitForAll: Bool, tier: StreamRequest.Tier?) async throws -> [Song]
+    func search(_ query: String, limit: Int, waitForAll: Bool, tier: StreamRequest.Tier?, target: TrackMatcher.Target?) async throws -> [Song]
 
     /// An openable stream for one of this source's own track ids, or nil when this source turns
     /// out not to have it after all — a miss, not an error.
@@ -137,11 +142,16 @@ public protocol MusicSource: AnyObject, Sendable {
 
 extension MusicSource {
     public var config: SourceConfig? { nil }
+    public var allowsDownloads: Bool { true }
     public func release() {}
     public func clearCompletedTrackCalls() async {}
 
+    public func search(_ query: String, limit: Int, waitForAll: Bool, tier: StreamRequest.Tier?) async throws -> [Song] {
+        try await search(query, limit: limit, waitForAll: waitForAll, tier: tier, target: nil)
+    }
+
     public func search(_ query: String, limit: Int = 25) async throws -> [Song] {
-        try await search(query, limit: limit, waitForAll: false, tier: nil)
+        try await search(query, limit: limit, waitForAll: false, tier: nil, target: nil)
     }
 }
 

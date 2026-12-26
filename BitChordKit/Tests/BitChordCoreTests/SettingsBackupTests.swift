@@ -138,7 +138,7 @@ final class SettingsBackupTests: XCTestCase {
         XCTAssertEqual(s.repeatMode, .all)
         XCTAssertFalse(s.autoplay)
         XCTAssertEqual(s.themeMode, .light)
-        XCTAssertEqual(s.lyricsSources, [.lrcLib, .lrcRed, .genius], "the backup predates lrc.red, so it comes on")
+        XCTAssertEqual(s.lyricsSources, [.lrcLib, .lrcRed, .spicyLyrics, .genius], "new sources come on by default")
         XCTAssertEqual(s.detailSongSort(for: "MPREb_abc"), .titleDesc)
         XCTAssertEqual(s.pinnedPlaylists, ["VLPL1", "VLPL2"])
         XCTAssertEqual(s.scrobbleDelayPercent, 0.75)
@@ -177,6 +177,30 @@ final class SettingsBackupTests: XCTestCase {
         XCTAssertEqual(s.crossfadeSeconds, 4)
         XCTAssertEqual(s.audioCacheLimitBytes, 1_073_741_824)
         XCTAssertEqual(s.playbackSpeed, 2)
+    }
+
+    func testAValueRestoredOutOfRangeIsClampedIntoStorageToo() {
+        let s = makeSettings(makeEphemeralDefaults())
+        s.importPrefs([
+            "crossfade_seconds": .int(50),
+            "playback_speed": .float(4),
+            "lyrics_offset_ms": .int(-9_000),
+            "equalizer_bands": .string("30,0,0,0,0,0,0"),
+        ])
+
+        XCTAssertEqual(s.crossfadeSeconds, 12, "clamped in memory first")
+        XCTAssertEqual(s.playbackSpeed, 2)
+        XCTAssertEqual(s.lyricsOffsetMs, -5_000)
+        XCTAssertEqual(s.equalizerBands.first, AppSettings.equalizerBandRangeDb)
+
+        // Storage has to agree with what the app uses, or a backup exported after a restore carries
+        // the raw number again and the next device repeats the clamp.
+        let reexported = s.exportPrefs()
+        XCTAssertEqual(reexported["crossfade_seconds"], .int(12))
+        XCTAssertEqual(reexported["playback_speed"], .float(2))
+        XCTAssertEqual(reexported["lyrics_offset_ms"], .int(-5_000))
+        XCTAssertEqual(reexported["equalizer_bands"],
+                       .string(s.equalizerBands.map { $0.description }.joined(separator: ",")))
     }
 
     func testBackupKeysListEveryConfigurationKeyButNotDeviceState() {

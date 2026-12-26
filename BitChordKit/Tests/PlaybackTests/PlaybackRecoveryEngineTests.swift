@@ -179,6 +179,13 @@ final class PlaybackStatsEngineTests: EngineTestCase {
         await waitUntil("new stats") { h.engine.stats?.itemID == second.id }
     }
 
+    func testABitrateThatIsNotARealNumberIsLeftOut() {
+        XCTAssertEqual(PlaybackStatsSampler.kbps(256_400), 256)
+        for unusable in [Double.infinity, .nan, .greatestFiniteMagnitude, 0, -1] {
+            XCTAssertNil(PlaybackStatsSampler.kbps(unusable))
+        }
+    }
+
     func testCodecNamesFollowTheContainer() {
         XCTAssertEqual(PlaybackStatsSampler.codecName(kAudioFormatMPEG4AAC_HE), "aac")
         XCTAssertEqual(PlaybackStatsSampler.codecName(kAudioFormatFLAC), "flac")

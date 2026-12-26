@@ -114,6 +114,23 @@ final class SearchTests: XCTestCase {
 
     // MARK: - Rules (scripted)
 
+    func testMediaAppearsWhileSuggestionsArePending() async {
+        let catalog = ScriptedCatalog()
+        let (answers, pending) = AsyncStream<[String]>.makeStream()
+        catalog.suggestionsAnswer = { _ in
+            var iterator = answers.makeAsyncIterator()
+            return await iterator.next() ?? []
+        }
+        catalog.typeaheadAnswer = { _ in .init(rows: [track("preview")], continuation: nil) }
+        let search = model(catalog)
+        search.onQueryChange("blur")
+        await waitUntil("preview before suggestions") { catalog.calls.contains("suggest:blur") && search.showsTypeahead }
+        pending.yield(["blur song"])
+        pending.finish()
+        await waitUntil("late suggestions") { search.suggestions.contains("blur song") }
+        XCTAssertEqual(search.typeahead.count, 1)
+    }
+
     func testTypeaheadIsCappedAndGoesAwayOnSubmit() async throws {
         let catalog = ScriptedCatalog()
         catalog.suggestionsAnswer = { input in ["\(input) one", "\(input) two"] }
@@ -144,6 +161,30 @@ final class SearchTests: XCTestCase {
         await waitUntil("suggestions for blu") { search.suggestions.first == "blu" }
         try await Task.sleep(for: .milliseconds(120))
         XCTAssertEqual(search.suggestions, ["blu", "blu!"])
+    }
+
+    func testAWordInsideAnotherTitleDoesNotBlockAnExactMatch() async {
+        let catalog = ScriptedCatalog()
+        catalog.searchAnswer = { _, _ in
+            .init(rows: [.track(Song(videoId: "other", title: "Glove", artist: "Artist")),
+                         .track(Song(videoId: "match", title: "Love", artist: "Artist"))], continuation: nil)
+        }
+        let search = model(catalog)
+        search.searchFor("Love")
+        await waitUntil("results") { search.results?.value != nil }
+        XCTAssertEqual(search.results?.value?.first?.song?.videoId, "match")
+    }
+
+    func testLanguageBeforeSongStillPromotesTheMatchingTitle() async {
+        let catalog = ScriptedCatalog()
+        catalog.searchAnswer = { _, _ in
+            .init(rows: [track("other"), .track(Song(videoId: "match", title: "Bindaas", artist: "Artist"))],
+                  continuation: nil)
+        }
+        let search = model(catalog)
+        search.searchFor("Bindaas Punjabi song")
+        await waitUntil("results") { search.results?.value != nil }
+        XCTAssertEqual(search.results?.value?.first?.song?.videoId, "match")
     }
 
     func testPickingASuggestionSearchesIt() async throws {
@@ -333,11 +374,17 @@ final class SearchTests: XCTestCase {
         await host(SearchScreen(), app: app, timeout: 0.5)
 
         app.router.pendingSearch = AppRouter.PendingSearch(query: "daft punk", play: false)
-        await host(SearchScreen(), app: app, timeout: 5) {
+        let page = await host(SearchScreen(), app: app, timeout: 5) {
             InnerTubeStub.requests.contains { $0.hasSuffix("/search daft punk") }
         }
+        XCTAssertEqual(searchBarText(under: page), "daft punk", "the bar's own field shows it")
         XCTAssertTrue(InnerTubeStub.requests.contains { $0.hasSuffix("/search daft punk") }, "a handed-over search runs")
         XCTAssertNil(app.router.pendingSearch, "and is consumed")
         await host(SearchScreen().environment(\.dynamicTypeSize, .accessibility2), app: app, colorScheme: .light, timeout: 0.5)
+    }
+
+    private func searchBarText(under root: UIViewController) -> String? {
+        root.navigationItem.searchController?.searchBar.text
+            ?? root.children.lazy.compactMap { self.searchBarText(under: $0) }.first
     }
 }

@@ -14,6 +14,7 @@ struct LyricsPanelChrome {
     /// Whether the player's controls are showing under the panel. The translate and romanize
     /// discs ride on them, and a tap on the lower half brings them back when they're away.
     var controlsOpen = true
+    var onKaraokeInteraction: (Bool) -> Void = { _ in }
     var onRevealControls: () -> Void = {}
     var onHideControls: () -> Void = {}
     /// Whether the list is mid-scroll, so the player can stand down its own swipe gestures.
@@ -61,6 +62,9 @@ enum LyricsPanelMetrics {
     static let controlsScrollSlop: CGFloat = 20
     /// The fade at the list's top and bottom edges (fadingEdges).
     static let edgeFade: CGFloat = 28
+    /// The part of the top fade that shows nothing. A line that has scrolled away otherwise left the
+    /// feet of its letters standing in a row under the edge.
+    static let topClear: CGFloat = 12
     /// The translation discs' row at the panel's foot, the height of one disc's touch target.
     static let discRow: CGFloat = 44
 

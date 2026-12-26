@@ -6,6 +6,29 @@ import SwiftUI
 import Theming
 import UIKit
 
+extension AppSettings {
+    /// Only music videos use widescreen artwork. Audio covers keep their original layout.
+    func thumbnailAspect(isVideo: Bool) -> CGFloat {
+        isVideo && !squareVideoThumbnails ? 16.0 / 9.0 : 1
+    }
+}
+
+private struct TrackThumbnailFrame: ViewModifier {
+    @Environment(AppSettings.self) private var settings
+    let isVideo: Bool
+    let height: CGFloat
+
+    func body(content: Content) -> some View {
+        content.frame(width: height * settings.thumbnailAspect(isVideo: isVideo), height: height)
+    }
+}
+
+extension View {
+    func trackThumbnailFrame(isVideo: Bool, height: CGFloat) -> some View {
+        modifier(TrackThumbnailFrame(isVideo: isVideo, height: height))
+    }
+}
+
 // Ports ui/components/RemoteArtwork.kt and the image loader BitChordApplication.kt configured for
 // Coil: a memory cache sized to a share of RAM under an absolute ceiling, a 100 MB disk cache
 // under Caches, and a short fade so covers develop rather than flicker in.
@@ -173,7 +196,7 @@ final class ArtworkImageCache: @unchecked Sendable {
             touch(file)
             return data
         }
-        guard let (data, response) = try? await session.data(from: url),
+        guard let (data, response) = try? await session.musicSession().data(from: url),
               (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
               // An error page served with a 200 must not be cached as the cover.
               CGImageSourceCreateWithData(data as CFData, nil).flatMap(CGImageSourceGetType) != nil
@@ -332,6 +355,7 @@ extension View {
 /// into its fixed square box.
 struct ArtworkImage: View {
     let url: URL?
+    private var onLoadFailure: (() -> Void)?
     /// The box's long edge in pixels, which the cover is decoded to; nil decodes it whole.
     var pixels: Int?
     var cornerRadius: CGFloat = AppTheme.artCorner
@@ -346,8 +370,15 @@ struct ArtworkImage: View {
     /// A raw artwork string, resized to `pixels` on its long edge.
     init(_ raw: String?, pixels: Int, cornerRadius: CGFloat = AppTheme.artCorner, placeholderSymbol: String = AppSymbol.musicNote,
          contentMode: ContentMode = .fill, cropAnchor: Alignment = .center) {
+        self.init(raw, pixels: pixels, cornerRadius: cornerRadius, placeholderSymbol: placeholderSymbol,
+                  contentMode: contentMode, cropAnchor: cropAnchor, onLoadFailure: nil)
+    }
+
+    init(_ raw: String?, pixels: Int, cornerRadius: CGFloat = AppTheme.artCorner, placeholderSymbol: String = AppSymbol.musicNote,
+         contentMode: ContentMode = .fill, cropAnchor: Alignment = .center, onLoadFailure: (() -> Void)?) {
         self.cropAnchor = cropAnchor
         self.url = Artwork.resized(raw, to: pixels).flatMap(URL.init(string:))
+        self.onLoadFailure = onLoadFailure
         self.pixels = pixels
         self.cornerRadius = cornerRadius
         self.placeholderSymbol = placeholderSymbol
@@ -403,12 +434,16 @@ struct ArtworkImage: View {
             .overlay(shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
             .task(id: url) {
                 guard let url else {
-                    if !keepsImage { image = nil }
+                    if !keepsImage {
+                        image = nil
+                        onLoadFailure?()
+                    }
                     return
                 }
                 if loadedURL == url, image != nil { return }
                 let fetched = await ArtworkImageCache.shared.image(for: url, pixels: pixels)
                 guard !Task.isCancelled else { return }
+                if fetched == nil { onLoadFailure?() }
                 withAnimation(.easeOut(duration: 0.2)) {
                     image = fetched
                     loadedURL = url

@@ -190,6 +190,11 @@ public struct ArtworkSeed: Hashable, Sendable {
         return ThemeColor(red8: red / count, green8: green / count, blue8: blue / count)
     }
 
+    private static func greyIfBlack(_ color: ThemeColor) -> ThemeColor {
+        let argb = color.argb
+        return max(redOf(argb), greenOf(argb), blueOf(argb)) <= 8 ? color.withHSL(saturation: { _ in 0 }) : color
+    }
+
     static func topBandRelativeLuminance(_ pixels: ArtworkPixels) -> Double {
         let band = constrain(Int(Float(pixels.height) * topBand), 1, pixels.height)
         return StatusBarContrast.averageRelativeLuminance(pixels.argb[0..<(band * pixels.width)])
@@ -198,10 +203,10 @@ public struct ArtworkSeed: Hashable, Sendable {
     /// The finished page colours for this sleeve in a dark or light theme.
     public func palette(dark: Bool) -> ArtworkPalette {
         // The quantiser counts in steps of 8, so a black cover can come out as (0, 8, 8): one rounding
-        // step, which HSL calls full turquoise. Android tints the page with it.
-        let argb = self.dominant.argb
-        let isBlack = max(redOf(argb), greenOf(argb), blueOf(argb)) <= 8
-        let dominant = isBlack ? self.dominant.withHSL(saturation: { _ in 0 }) : self.dominant
+        // step, which HSL calls full turquoise. Android tints the page with it. The edge's mean of a
+        // black band is as close to grey, and as far off it in HSL.
+        let dominant = Self.greyIfBlack(self.dominant)
+        let edge = Self.greyIfBlack(self.edge)
         if dark {
             return ArtworkPalette(
                 // Deep enough that white body text clears contrast on any sleeve, but

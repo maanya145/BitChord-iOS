@@ -248,6 +248,21 @@ final class NetworkStatusTests: XCTestCase {
         let first = await updates.next()
         XCTAssertNotNil(first, "the stream starts with the current status")
     }
+
+    func testCancellingTheRealMonitorEndsItsStreams() async {
+        let monitor = NetworkMonitor()
+        let updates = monitor.statusUpdates()
+        monitor.cancel()
+
+        // A reader left waiting on a monitor that has stopped would never wake: the stream has to
+        // end, not just go quiet.
+        let ended = expectation(description: "the stream ends")
+        Task {
+            for await _ in updates {}
+            ended.fulfill()
+        }
+        await fulfillment(of: [ended], timeout: 5)
+    }
 }
 
 final class TrackLogTests: XCTestCase {

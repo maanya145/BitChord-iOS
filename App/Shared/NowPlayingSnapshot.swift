@@ -31,6 +31,14 @@ struct NowPlayingSnapshot: Codable, Hashable {
     var durationMs: Int64
     /// When ``positionMs`` was sampled, so a widget can extrapolate a progress bar while playing.
     var updatedAt: Date
+    /// Active audio route display name (for example "Phone speaker" or connected AirPods).
+    var outputName: String? = nil
+    /// Serialized pipeline state ("idle", "resolving", "buffering", "playing", "paused", "ended", "failed").
+    var playbackStatus: String? = nil
+    /// Optional human-readable error/unavailable message when `playbackStatus == "failed"`.
+    var statusMessage: String? = nil
+    /// Whether the active track carries an explicit advisory label.
+    var isExplicit: Bool? = nil
 
     /// Where snapshots live: the App Group's defaults.
     static let defaultsKey = "now_playing_snapshot"
@@ -58,6 +66,12 @@ struct NowPlayingSnapshot: Codable, Hashable {
     /// Nothing is playing any more (the queue was cleared).
     static func clear(from defaults: UserDefaults? = sharedDefaults) {
         defaults?.removeObject(forKey: defaultsKey)
+    }
+
+    /// Removes the cached widget cover image from the App Group container.
+    static func clearArtwork() {
+        guard let root = containerURL else { return }
+        try? FileManager.default.removeItem(at: root.appending(path: artworkFileName))
     }
 
     /// The saved cover, when there is one.

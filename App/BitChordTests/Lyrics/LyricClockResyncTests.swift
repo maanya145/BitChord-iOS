@@ -211,6 +211,25 @@ final class LyricClockResyncTests: XCTestCase {
         XCTAssertEqual(clock.positionMs, 40_110, "and carried on between reports from there")
     }
 
+    /// A frame that takes the engine's live position tells the lines once, at where the frame
+    /// carried the words, not once for the sample and again for the frame.
+    func testAFrameThatTakesTheLivePositionPublishesOnce() {
+        var now: CFTimeInterval = 10
+        let clock = LyricFrameClock()
+        clock.now = { now }
+        clock.isRunnable = false
+        clock.live = { 40_010 }
+        clock.reset(positionMs: 1_000, isPlaying: true)
+        clock.report(positionMs: 40_000, isPlaying: true)
+        clock.isRunnable = true
+        var published: [Int] = []
+        clock.onTick = { published.append($0) }
+        now += 1.0 / 60
+        clock.advance(to: now)
+        XCTAssertEqual(published, [40_010])
+        clock.isRunnable = false
+    }
+
     /// A frame is drawn a frame before it is seen: it shows where the song will be by then, carried
     /// from a report taken now, so the words are not a frame behind the sound.
     func testAFrameShowsTheSongWhereItWillBeWhenTheFrameIsSeen() {

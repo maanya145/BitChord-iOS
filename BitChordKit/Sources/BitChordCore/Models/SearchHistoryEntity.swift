@@ -27,6 +27,8 @@ public struct SearchHistoryEntity: Codable, Hashable, Sendable, Identifiable {
     public var subtitle: String
     public var artworkUrl: String?
     public var entityType: EntityType
+    /// Stored separately by SearchHistory to preserve Android's strict entry schema.
+    public var isVideo: Bool = false
     /// Epoch milliseconds; refreshed on each re-tap to bubble the entry to the top.
     public var timestamp: Int64
 
@@ -36,6 +38,7 @@ public struct SearchHistoryEntity: Codable, Hashable, Sendable, Identifiable {
         subtitle: String,
         artworkUrl: String?,
         entityType: EntityType,
+        isVideo: Bool = false,
         timestamp: Int64 = Int64(Date().timeIntervalSince1970 * 1_000)
     ) {
         self.id = id
@@ -43,6 +46,7 @@ public struct SearchHistoryEntity: Codable, Hashable, Sendable, Identifiable {
         self.subtitle = subtitle
         self.artworkUrl = artworkUrl
         self.entityType = entityType
+        self.isVideo = isVideo
         self.timestamp = timestamp
     }
 

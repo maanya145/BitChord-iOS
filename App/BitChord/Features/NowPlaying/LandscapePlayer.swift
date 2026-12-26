@@ -2,6 +2,10 @@ import BitChordCore
 import PlaybackQueue
 import SwiftUI
 
+extension EnvironmentValues {
+    @Entry var playerControlScale: CGFloat = 1
+}
+
 /// The player in a landscape window — a phone on its side, or a tablet (ports
 /// ui/player/LandscapePlayer.kt).
 ///
@@ -25,9 +29,20 @@ struct LandscapePlayer: View {
     @GestureState private var dragging = false
     @GestureState private var swiping = false
     @State private var sleeveDragAxis: Axis?
+    /// The sleeve's side, and the height of the button row under it with the gap above.
+    @State private var sleeveSide: CGFloat?
+    @State private var actionsHeight: CGFloat = 0
 
     /// The widest the two columns get between them; lyrics are read down, not across.
     static let maxWidth: CGFloat = 1100
+    /// The space either side of the glyph in its 44 pt button: the outer buttons reach this far past
+    /// the sleeve, so what lines up with its edges is what is drawn.
+    private static let glyphInset: CGFloat = 11
+
+    /// A roomy tablet window draws the title and the controls larger.
+    static func controlScale(for size: CGSize) -> CGFloat {
+        UIDevice.current.userInterfaceIdiom == .pad && size.width >= 880 && size.height >= 560 ? 1.18 : 1
+    }
 
     var body: some View {
         let compact = size.height < NowPlayingLayout.landscapeCompactHeight
@@ -35,6 +50,16 @@ struct LandscapePlayer: View {
         ZStack(alignment: .top) {
             PlayerArtworkBlurBackdrop(url: PlayerArtworkLoader.url(for: song), palettes: app.palettes)
                 .dockFade()
+            if model.panes.lyricsOpen, let canvas = model.canvas.canvas, !settings.reduceDynamicBlur {
+                PlayerCanvasBlurBackdrop(
+                    canvas: canvas.lyricsBackdropCanvas,
+                    isPlaying: player.isPlaying,
+                    pausedForTransition: router.nowPlaying.isMoving || model.sheet != nil,
+                    blurRadius: CGFloat(settings.lyricsCanvasBlurRadius)
+                )
+                .dockFade()
+                .transition(.opacity.animation(.easeInOut(duration: 0.36)))
+            }
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
                     GeometryReader { geo in
@@ -42,8 +67,12 @@ struct LandscapePlayer: View {
                         sleeve(side: side)
                             .frame(width: geo.size.width, height: geo.size.height)
                     }
-                    Spacer().frame(height: compact ? 10 : 22)
+                    .onGeometryChange(for: CGFloat.self) { min($0.size.width, $0.size.height) } action: { sleeveSide = $0 }
                     PlayerActions(song: song, model: model)
+                        .frame(maxWidth: sleeveSide.map { $0 + Self.glyphInset * 2 })
+                        .padding(.horizontal, -Self.glyphInset)
+                        .padding(.top, compact ? 10 : 22)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { actionsHeight = $0 }
                 }
                 .padding(.horizontal, gutter)
                 .frame(maxWidth: .infinity)
@@ -51,9 +80,16 @@ struct LandscapePlayer: View {
                 ZStack {
                     switch model.panes.pane {
                     case .main:
-                        mainPane(compact: compact)
-                            .padding(.horizontal, gutter)
-                            .transition(.opacity)
+                        // Centred beside the sleeve: the button row's height stays free below, as
+                        // far as the window has room for it.
+                        VStack(spacing: 0) {
+                            Spacer(minLength: 0)
+                            mainPane(compact: compact).layoutPriority(1)
+                            Spacer(minLength: 0)
+                            Color.clear.frame(maxHeight: actionsHeight).layoutPriority(1)
+                        }
+                        .padding(.horizontal, gutter)
+                        .transition(.opacity)
                     case .lyrics:
                         LyricsPanel()
                             .padding(.horizontal, NowPlayingLayout.gutter)
@@ -76,9 +112,7 @@ struct LandscapePlayer: View {
             Button {
                 router.nowPlaying.close()
             } label: {
-                Capsule()
-                    .fill(Color.white.opacity(0.7))
-                    .frame(width: 38, height: 5)
+                PlayerHandle()
                     .frame(width: 88, height: 20)
                     .contentShape(Rectangle())
             }
@@ -119,19 +153,19 @@ struct LandscapePlayer: View {
             if !now {
                 sleeveDragAxis = nil
                 withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) { model.swipeTranslation = 0 }
-                router.nowPlaying.abandonHold(settlingOpen: true)
+                if !dragging { router.nowPlaying.abandonHold(settlingOpen: true) }
             }
         }
     }
 
-    /// The sleeve's place: this column's square, the same in every state. The artwork itself is
+    /// The sleeve's place in the left column stays the same in every state. The artwork itself is
     /// drawn by ``artworkOverlay``: the still cover with the clip over it, which keeps playing
     /// whichever pane is up. With a panel up, tapping it is the way back. Sideways drags skip,
-    /// here only: the right column is full of horizontal sliders.
+    /// vertical drags dismiss: here only, because the right column is full of horizontal sliders.
     private func sleeve(side: CGFloat) -> some View {
         let panelOpen = model.panes.panelOpen
         return Color.clear
-            .frame(width: side, height: side)
+            .frame(width: side, height: side / settings.thumbnailAspect(isVideo: song.isVideo))
             .artworkSlot(.landscape)
             .contentShape(Rectangle())
             .onTapGesture {
@@ -148,16 +182,18 @@ struct LandscapePlayer: View {
                         case .horizontal:
                             model.swipeTranslation = value.translation.width
                         case .vertical:
+                            let down = value.translation.height > 0
                             let dock = router.nowPlaying
                             let reach = PlayerDockMotion.reach(value.translation.height, from: value.startLocation.y, toward: dock.travel, travel: dock.travel)
-                            dock.hold(offset: value.translation.height > 0 ? reach : 0)
+                            dock.hold(offset: down ? reach : 0)
                         case nil:
                             break
                         }
                     }
                     .onEnded { value in
-                        defer { sleeveDragAxis = nil }
-                        switch sleeveDragAxis {
+                        let axis = sleeveDragAxis
+                        sleeveDragAxis = nil
+                        switch axis {
                         case .horizontal:
                             switch PlayerSkipSwipe.outcome(translation: model.swipeTranslation, controlsLocked: player.controlsLocked, rightToLeft: layoutDirection == .rightToLeft) {
                             case .next:
@@ -197,12 +233,15 @@ struct LandscapePlayer: View {
                     scale: PlayerArtworkPose.landscapeScale(isPlaying: player.playWhenReady, scrubbing: model.scrub.scrubbing),
                     offset: CGSize(width: PlayerSkipSwipe.artworkOffset(translation: model.swipeTranslation), height: 0)
                 )
+                let sleeveCanvas = model.panes.lyricsOpen
+                    ? (model.canvas.canvas?.squareCoverArtwork ?? model.canvas.canvas)
+                    : model.canvas.canvas
                 ZStack {
                     PlayerSleeve(
                         image: image,
-                        canvas: model.canvas.canvas,
+                        canvas: sleeveCanvas,
                         isPlaying: player.isPlaying,
-                        pausedForTransition: router.nowPlaying.isMoving,
+                        pausedForTransition: router.nowPlaying.isMoving || model.sheet != nil,
                         onCanvasRendered: { model.canvas.rendered = $0 }
                     )
                     .docked(open: rect, shape: ArtworkShape(corner: 10, castsShadow: image != nil), pose: pose)
@@ -218,17 +257,18 @@ struct LandscapePlayer: View {
     }
 
     /// Where the session came from, the credits, the scrubber, the transport and the volume — the
-    /// portrait deck less the row the left column already has. Centred: there's no artwork above
-    /// it to hand spare height to.
+    /// portrait deck less the row the left column already has.
     private func mainPane(compact: Bool) -> some View {
-        VStack(alignment: .leading, spacing: compact ? 2 : 8) {
+        let scale = Self.controlScale(for: size)
+        let roomy = scale > 1
+        return VStack(alignment: .leading, spacing: compact ? 2 : 8 * scale) {
             if !settings.hideSongStatus, let caption = player.playingFrom?.caption {
                 // Tappable, as LandscapeMainPane's `onOpenCaption`: back to where the music came from.
                 Button {
                     PlayerPlaybackOrigin.open(song: song, player: player, router: router, model: model)
                 } label: {
                     Text(caption)
-                        .font(.caption2.weight(.semibold))
+                        .font((roomy ? Font.footnote : .caption2).weight(.semibold))
                         .foregroundStyle(.white)
                         .shadow(color: .black.opacity(0.55), radius: 2, y: 1)
                         .lineLimit(1)
@@ -239,7 +279,7 @@ struct LandscapePlayer: View {
             PlayerCredits(song: song, model: model)
             PlayerDeck(song: song, model: model, showsActions: false, compact: compact)
         }
+        .environment(\.playerControlScale, scale)
         .frame(maxWidth: NowPlayingLayout.maxWidth)
-        .frame(maxHeight: .infinity)
     }
 }

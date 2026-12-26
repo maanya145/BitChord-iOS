@@ -145,6 +145,8 @@ struct InitSegmentGate {
     private var buffer = Data()
     private(set) var isOpen = false
 
+    var bufferedCount: Int { buffer.count }
+
     /// The bytes ready to go on, or nil while the opening is still being held. `patch` runs on
     /// the complete init segment before it is released (use
     /// `FragmentedMP4Durations/patchYouTubeInitSegment(_:)` for a YouTube stream, or nothing for

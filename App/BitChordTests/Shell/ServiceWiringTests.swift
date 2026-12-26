@@ -14,9 +14,10 @@ import XCTest
 // "WebDAV network library" and "Scrobbling".)
 
 /// An app container that never restores a queue, integrates with the system or reaches the network
-/// by itself: `innerTube` and `settings` are what a test answers for.
+/// by itself: `innerTube` and `settings` are what a test answers for. Its last-played queue is
+/// kept in a temporary folder unless a test passes its own store.
 @MainActor
-func makeAppModel(_ test: XCTestCase, settings: AppSettings? = nil, innerTube: InnerTubeClient? = nil, restoresQueue: Bool = false, lastPlayed: LastPlayedStore = .standard()) -> AppModel {
+func makeAppModel(_ test: XCTestCase, settings: AppSettings? = nil, innerTube: InnerTubeClient? = nil, restoresQueue: Bool = false, lastPlayed: LastPlayedStore? = nil) -> AppModel {
     var launch = AppLaunchOptions()
     launch.restoresQueue = restoresQueue
     launch.integratesWithSystem = false
@@ -29,7 +30,7 @@ func makeAppModel(_ test: XCTestCase, settings: AppSettings? = nil, innerTube: I
         innerTube: innerTube ?? InnerTubeClient(session: makeAccountOfflineSession()),
         audioCache: nil,
         launch: launch,
-        lastPlayed: lastPlayed
+        lastPlayed: lastPlayed ?? LastPlayedStore(store: JSONFileStore(directory: makeTemporaryDirectory(test)))
     )
     let engine = model.engine
     test.addTeardownBlock { @MainActor in engine.shutdown() }

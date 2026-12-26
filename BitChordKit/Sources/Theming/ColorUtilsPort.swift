@@ -1,3 +1,8 @@
+// Swift adaptation of AndroidX Core ColorUtils for BitChord for iOS.
+// Copyright 2015 The Android Open Source Project
+// Licensed under the Apache License, Version 2.0. See LICENSES/Apache-2.0.txt.
+// Distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND.
+
 import Foundation
 
 /// The parts of `androidx.core.graphics.ColorUtils` the Android colour code leans

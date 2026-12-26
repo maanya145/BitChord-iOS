@@ -17,6 +17,7 @@ public enum BrowseType: String, Codable, Hashable, Sendable, CaseIterable {
     /// anything unrecognised returns `fallback`.
     public static func of(browseId: String, fallback: BrowseType = .other) -> BrowseType {
         if browseId.hasPrefix(LocalBrowseID.playlistPrefix) { return .playlist }
+        if browseId.hasPrefix("spotify:playlist:") { return .playlist }
         if browseId.hasPrefix("UC") { return .artist }
         if browseId.hasPrefix("MPREb") || browseId.hasPrefix("VLOLAK") || browseId.hasPrefix("OLAK") {
             return .album
@@ -136,17 +137,32 @@ public struct ShelfItem: Codable, Hashable, Sendable {
     public var videoId: String?
     public var browseId: String?
 
-    public init(title: String, subtitle: String, thumbnailUrl: String?, videoId: String?, browseId: String?) {
+    public var isVideo: Bool
+
+    public init(title: String, subtitle: String, thumbnailUrl: String?, videoId: String?, browseId: String?, isVideo: Bool = false) {
         self.title = title
         self.subtitle = subtitle
         self.thumbnailUrl = thumbnailUrl
         self.videoId = videoId
         self.browseId = browseId
+        self.isVideo = isVideo
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        title = try values.decode(String.self, forKey: .title)
+        subtitle = try values.decode(String.self, forKey: .subtitle)
+        thumbnailUrl = try values.decodeIfPresent(String.self, forKey: .thumbnailUrl)
+        videoId = try values.decodeIfPresent(String.self, forKey: .videoId)
+        browseId = try values.decodeIfPresent(String.self, forKey: .browseId)
+        isVideo = try values.decodeIfPresent(Bool.self, forKey: .isVideo) ?? false
     }
 }
 
 /// One carousel of the Home feed, Library or an artist page.
 public struct HomeShelf: Codable, Hashable, Sendable {
+    public enum Layout: String, Codable, Sendable { case cards, list, video }
+    public var layout: Layout?
     public var title: String
     public var items: [ShelfItem]
     /// YouTube's "strapline": the grey line Apple Music runs under a heading.
@@ -159,8 +175,10 @@ public struct HomeShelf: Codable, Hashable, Sendable {
         items: [ShelfItem],
         subtitle: String = "",
         moreBrowseId: String? = nil,
-        moreParams: String? = nil
+        moreParams: String? = nil,
+        layout: Layout? = nil
     ) {
+        self.layout = layout
         self.title = title
         self.items = items
         self.subtitle = subtitle
@@ -169,14 +187,28 @@ public struct HomeShelf: Codable, Hashable, Sendable {
     }
 }
 
+/// A category offered by the current listener's YouTube Music Home feed.
+public struct HomeChip: Codable, Hashable, Sendable, Identifiable {
+    public let title: String
+    public let params: String
+    public var id: String { title }
+
+    public init(title: String, params: String) {
+        self.title = title
+        self.params = params
+    }
+}
+
 /// A page of the Home feed, plus the token for the next one (nil once exhausted).
 public struct HomeFeed: Codable, Hashable, Sendable {
     public var shelves: [HomeShelf]
     public var continuation: String?
+    public var chips: [HomeChip]
 
-    public init(shelves: [HomeShelf], continuation: String?) {
+    public init(shelves: [HomeShelf], continuation: String?, chips: [HomeChip] = []) {
         self.shelves = shelves
         self.continuation = continuation
+        self.chips = chips
     }
 }
 
@@ -199,7 +231,12 @@ public struct MoodGenre: Codable, Hashable, Sendable, Identifiable {
     /// First real cover from the category's playlist shelves, loaded in the background.
     public var thumbnailUrl: String?
 
-    public init(title: String, browseId: String, params: String?, thumbnailUrl: String? = nil) {
+    public init(
+        title: String,
+        browseId: String,
+        params: String?,
+        thumbnailUrl: String? = nil
+    ) {
         self.title = title
         self.browseId = browseId
         self.params = params
@@ -208,4 +245,30 @@ public struct MoodGenre: Codable, Hashable, Sendable, Identifiable {
 
     /// Browse id and params together: every mood shares one browse id and differs by params.
     public var id: String { "\(browseId)|\(params ?? "")" }
+
+    public static func == (lhs: MoodGenre, rhs: MoodGenre) -> Bool {
+        lhs.title == rhs.title
+            && lhs.browseId == rhs.browseId
+            && lhs.params == rhs.params
+            && lhs.thumbnailUrl == rhs.thumbnailUrl
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(title)
+        hasher.combine(browseId)
+        hasher.combine(params)
+        hasher.combine(thumbnailUrl)
+    }
+}
+
+/// One card from `FEmusic_mixed_for_you`, paired with its English title so non-English locales can
+/// group signature stations, personal mixes, and mood mixes by stable names.
+public struct KeyedMix: Codable, Hashable, Sendable {
+    public var item: ShelfItem
+    public var englishTitle: String
+
+    public init(item: ShelfItem, englishTitle: String) {
+        self.item = item
+        self.englishTitle = englishTitle
+    }
 }

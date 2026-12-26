@@ -40,7 +40,7 @@ Where iOS cannot do what Android does, the port uses the closest iOS equivalent 
 - Search, browse and play the YouTube Music catalogue: Home, Explore, moods and genres, artist, album and playlist pages.
 - Separate streaming quality for Wi-Fi and mobile data, plus a Dolby Atmos option.
 - Optional add-on sources for lossless and Atmos streams, with YouTube Music as the fallback. Sources can be added, tested and reordered.
-- Crossfade from 0 to 12 seconds, and Automix, which plans each transition from the beat grid and vocal activity of both tracks.
+- Crossfade from 0 to 12 seconds, and Automix, which picks a mix for each pair of songs from their beats, tempo, key and vocals.
 - Loudness normalization, skip silence, stereo widening and a built-in equalizer.
 - A sleep timer: 15, 30, 45 or 60 minutes, or the end of the current track.
 - An on-device song cache with an adjustable size limit.
@@ -48,7 +48,7 @@ Where iOS cannot do what Android does, the port uses the closest iOS equivalent 
 
 ### Lyrics
 
-- Synced lyrics with line and word highlighting, gathered from several providers: lrc.red, LRCLIB, Genius, KuGou, BetterLyrics, BiniLyrics, LyricsPlus, Unison and YouTube Music.
+- Synced lyrics with line and word highlighting, gathered from several providers: lrc.red, LRCLIB, Genius, KuGou, BetterLyrics, BetterLyrics Portato, BiniLyrics, LyricsPlus, Unison, YouTube Music and YouTube captions.
 - Choose and reorder providers, adjust the timing offset, and translate lyrics into another language.
 - Share selected lines as an image card.
 - Lyrics are kept on the device per track.
@@ -187,7 +187,7 @@ BitChordKit/              Swift package with all non-UI logic, one module per su
     Playback              the AVPlayer engine, crossfade and system media controls
     AudioCache            on-disk cache for streamed audio
     AudioDSP              equalizer, loudness, skip silence and spatial audio
-    Automix               transition planning with the beat and vocal models
+    Automix               song analysis with the beat and vocal models, and the mix planner
     AutomixAnalyzer       C++ audio analyzer behind a C header
     Lyrics                lyrics providers, parsing, storage and translation
     Downloads             offline downloads, tagging and Files imports
@@ -207,7 +207,7 @@ The top of `BitChordKit/Package.swift` lists the Android source each module port
 
 ## Contributing
 
-Contributions are welcome. Read the [contributing guide](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md) before you open a pull request. Pull requests target `nightly`; `main` is the latest release. For anything larger than a bug fix, open an issue first.
+Contributions are welcome. Read the [contributing guide](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md) before you open a pull request. Pull requests target `main`. For anything larger than a bug fix, open an issue first.
 
 ## Credits
 
@@ -233,7 +233,7 @@ Thanks also to the [contributors to BitChord for Android](https://github.com/kus
 
 ### Services
 
-Lyrics come from lrc.red, LRCLIB, Genius, KuGou, BetterLyrics, BiniLyrics, LyricsPlus, Unison and YouTube Music; earlier builds also asked SimpMusic and Megalobiz. Animated covers come from Apple Music, Tidal, Spotify and a community canvas index. Listen Together uses the BitChord Listen Together backend from the Android project. Thanks to the people who run these services.
+Lyrics come from lrc.red, LRCLIB, Genius, KuGou, BetterLyrics, BetterLyrics Portato, BiniLyrics, LyricsPlus, Unison, YouTube Music and YouTube captions; earlier builds also asked SimpMusic and Megalobiz. Animated covers come from Apple Music, Tidal, Spotify and a community canvas index. Listen Together uses the BitChord Listen Together backend from the Android project. Thanks to the people who run these services.
 
 ## Disclaimer and legal notice
 

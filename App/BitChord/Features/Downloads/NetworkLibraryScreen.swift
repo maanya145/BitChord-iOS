@@ -19,6 +19,7 @@ struct NetworkLibraryScreen: View {
         let service = context.service
         LocalMusicView(
             title: kind.title,
+            subtitle: L10n.library,
             browseId: kind.browseId,
             songs: listing.value ?? [],
             isDownloads: false,
@@ -27,7 +28,6 @@ struct NetworkLibraryScreen: View {
             isDownloaded: { service.isDownloaded($0) }
         )
         .environment(\.remoteArtworkResolver) { song in await service.remoteArtwork(for: song) }
-        .navigationTitle(kind.title)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: reloadKey(service: service, context: context)) {
             // A failure is the old settings' answer; a list stays up while it is refreshed.

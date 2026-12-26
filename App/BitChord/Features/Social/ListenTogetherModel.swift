@@ -538,7 +538,7 @@ enum PartyHealthProbe {
         request.httpMethod = "GET"
         let start = ContinuousClock.now
         do {
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await session.musicSession().data(for: request)
             guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
                   String(decoding: data, as: UTF8.self).contains("\"ok\":true")
             else { return PartyProbeResult(isOnline: false) }

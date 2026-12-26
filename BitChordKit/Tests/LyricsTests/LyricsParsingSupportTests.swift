@@ -4,6 +4,15 @@ import XCTest
 /// The small JSON, XML and HTML readers the providers are built on.
 final class LyricsParsingSupportTests: XCTestCase {
 
+    func testOverlappingRunsKeepTheLongestEnd() throws {
+        let word = try XCTUnwrap(gluedWords([
+            TimedRun(startMs: 1000, endMs: 2000, raw: "hel"),
+            TimedRun(startMs: 1400, endMs: 1500, raw: "lo ")
+        ]).first)
+        XCTAssertEqual(word.endMs, 2000)
+        XCTAssertEqual(word.text, "hello")
+    }
+
     func testJSONKeepsKeyOrderAndNumberLiterals() throws {
         let json = try XCTUnwrap(LyricsJSON.parse(#"{"b":1,"a":248.0,"c":[true,null,"xé🎵"],"d":{"e":"\n"}}"#))
         XCTAssertEqual(json.object?.keys, ["b", "a", "c", "d"])

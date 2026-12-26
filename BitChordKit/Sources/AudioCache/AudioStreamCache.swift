@@ -59,9 +59,8 @@ public final class AudioStreamCache: Sendable {
         /// (Android keeps it in `noBackupFilesDir` for the same reason). Eviction already keeps it
         /// clear of the last ``minimumFreeBytes``.
         public var directory: URL
-        /// The disk budget (``AppSettings/audioCacheLimitBytes``: 512 MB by default, up to 10 GB).
-        /// Least-recently-used spans are dropped past it, so it's a ceiling rather than something
-        /// the listener has to manage.
+        /// The fixed disk budget (512 MB by default, up to 10 GB), or `Int64.max` for Unlimited.
+        /// The store still applies its free-space reserve when the user removes the fixed limit.
         public var limitBytes: Int64
         /// Free space the cache never eats into, whatever the limit says: a 10 GB limit on a phone
         /// with 3 GB free must not fill it.
@@ -182,8 +181,7 @@ public final class AudioStreamCache: Sendable {
         self.store = store
         self.readAhead = AudioCacheReadAhead(store: store, configuration: configuration)
         self.heads = AudioCacheAnalysisHeads(store: store)
-        // Fetched again on demand, so never worth a slot in the listener's iCloud backup. Set on
-        // every open: the version-update wipe makes the directory afresh, without it.
+        // Keep cached audio out of iCloud backups, including directories migrated from legacy builds.
         var directory = configuration.directory
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
@@ -286,7 +284,12 @@ public final class AudioStreamCache: Sendable {
             if !stream.headers.isEmpty { merged["AVURLAssetHTTPHeaderFieldsKey"] = stream.headers }
             return AVURLAsset(url: stream.url, options: merged)
         }
-        let source = HTTPAudioSource(stream: stream, session: session, refresh: refresh, onRefused: onRefused)
+        let raw = HTTPAudioSource(stream: stream, session: session, refresh: refresh, onRefused: onRefused)
+        let isWebM = AudioContentType.uti(mimeType: stream.mimeType) == AudioContentType.webm
+            || stream.mimeType?.lowercased().contains("webm") == true
+        let source: any AudioRangeDataSource = (isWebM || stream.origin == .youtube)
+            ? WebMToFMP4AudioSource(upstream: raw, key: key)
+            : raw
         return makeAsset(for: key, source: source, options: options)
     }
 
@@ -345,10 +348,12 @@ public final class AudioStreamCache: Sendable {
         let store = store
         guard !ranges.isEmpty, let info = try? await store.contentInfo(for: key, source: source) else { return }
         let started = ContinuousClock.now
-        let failed = await withTaskGroup(of: Bool.self, returning: Int.self) { group in
+        let (fetched, failed) = await withTaskGroup(of: Bool.self, returning: (Int, Int).self) { group in
             var pending = ranges.map { $0.clamped(to: 0..<info.contentLength) }.filter { !$0.isEmpty }[...]
+            var fetched = 0
             func addNext() async {
                 guard await keepGoing(), let range = pending.popFirst() else { return }
+                fetched += 1
                 group.addTask { (try? await store.fill(key, range: range, source: source, info: info, exact: true)) != nil }
             }
             for _ in 0..<max(1, concurrency) { await addNext() }
@@ -357,16 +362,17 @@ public final class AudioStreamCache: Sendable {
                 if !filled { failed += 1 }
                 await addNext()
             }
-            return failed
+            return (fetched, failed)
         }
-        TrackLog.d(AudioCacheStore.category, "warmed \(ranges.count) blocks of \(key) in \(TrackLog.ms(since: started))ms"
+        TrackLog.d(AudioCacheStore.category, "warmed \(fetched) of \(ranges.count) blocks of \(key) in \(TrackLog.ms(since: started))ms"
             + (failed > 0 ? ", \(failed) failed" : ""), about: key.trackID)
     }
 
-    /// Gets every byte of `key` onto disk now (no delay, no retries). True when it's all there.
+    /// Gets every byte of `key` onto disk now (no delay, no retries). True when it's all there. Asks
+    /// for nothing more while `isHeld` says playback needs the connection.
     @discardableResult
-    public func cacheCompletely(_ key: AudioCacheKey, source: any AudioRangeDataSource) async -> Bool {
-        (try? await readAhead.cacheWholeOnce(key, source: source, onlyWhileTarget: false)) ?? false
+    public func cacheCompletely(_ key: AudioCacheKey, source: any AudioRangeDataSource, isHeld: @escaping @Sendable () async -> Bool = { false }) async -> Bool {
+        (try? await readAhead.cacheWholeOnce(key, source: source, onlyWhileTarget: false, isHeld: isHeld)) ?? false
     }
 
     // MARK: Inspecting
@@ -412,6 +418,24 @@ public final class AudioStreamCache: Sendable {
     /// can be a different cut of the same song.
     public func renditions(ofTrack trackID: String) async -> [AudioCacheRendition] {
         await store.renditions(ofTrack: trackID)
+    }
+
+    /// Posted on the store queue when committed bytes change. No track or request data is included.
+    public static let contentsDidChange = Notification.Name("AudioStreamCache.contentsDidChange")
+
+    /// One snapshot of committed song bytes. Reading it never fetches audio or touches LRU order.
+    public func inventory(includeFileMetadata: Bool = false) async -> [CachedAudioFile] {
+        do {
+            return try await store.inventory(includeFileMetadata: includeFileMetadata)
+        } catch {
+            // The store logs read failures. Cancelled views discard the snapshot.
+            return []
+        }
+    }
+
+    /// Whole, committed files for one recording, largest first. A replacement ends the read.
+    public func exportReaders(ofTrack trackID: String) async -> [AudioCacheReader] {
+        await store.exportReaders(ofTrack: trackID)
     }
 
     /// Every rendition that is whole on disk, across all tracks: what plays with no connection.
@@ -576,6 +600,9 @@ public final class AudioStreamCache: Sendable {
         await heads.request(key, source: source, fallback: fallback)
     }
 
+    /// Whether `key`'s own copy couldn't be had for analysis when it was last asked for.
+    public func analysisHeadFailed(for key: AudioCacheKey) async -> Bool { await heads.hasFailed(key) }
+
     /// Requests the analysis head if needed and waits until enough of the opening is on disk to
     /// align two versions of a track. False once no further round can improve on it.
     public func awaitAnalysisHead(
@@ -596,10 +623,24 @@ public struct AudioCacheUsage: Hashable, Sendable {
     /// clearing frees.
     public var diskBytes: Int64
     public var entryCount: Int
-    /// The user's limit.
+    /// The user's limit, or `Int64.max` when only the free-space reserve limits growth.
     public var limitBytes: Int64
     /// The limit after free-space awareness: what eviction is working to right now.
     public var ceilingBytes: Int64
+}
+
+/// One cached rendition, including partial files with a missing opening.
+public struct CachedAudioFile: Equatable, Sendable {
+    /// Only complete renditions may be inspected as audio files. The cache can evict them at any time.
+    public let inspectionURL: URL?
+    public let created: Date?
+    public let modified: Date?
+    public let contentLength: Int64?
+    public let mimeType: String?
+    public let key: AudioCacheKey
+    public let origin: StreamOrigin?
+    public let bytes: Int64
+    public let isComplete: Bool
 }
 
 /// One rendition of a recording, as the analyzer sees it. `key` names the entry, not a URL: the

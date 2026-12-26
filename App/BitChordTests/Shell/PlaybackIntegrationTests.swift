@@ -11,6 +11,7 @@ import PlaybackQueue
 import Sources
 import StreamResolution
 import XCTest
+import os
 @testable import BitChord
 
 // The four integration gaps the shell left: Automix's planner and the cache's renditions, the song
@@ -61,47 +62,92 @@ final class PlaybackIntegrationFixtures {}
 
 @MainActor
 final class AutomixPlannerWiringTests: XCTestCase {
-    private func context(outgoing: Song, incoming: Song, position: TimeInterval, duration: TimeInterval, incomingDuration: TimeInterval?) -> TransitionContext {
+    private func context(outgoing: Song, incoming: Song, position: TimeInterval, duration: TimeInterval, incomingDuration: TimeInterval?,
+                         seekedTo: TimeInterval? = nil) -> TransitionContext {
         TransitionContext(
             outgoing: PlayableItem(song: outgoing, source: .file(URL(fileURLWithPath: "/dev/null"))),
             incoming: PlayableItem(song: incoming, source: .file(URL(fileURLWithPath: "/dev/null"))),
             position: position,
             duration: duration,
             incomingDuration: incomingDuration,
-            fallbackOverlap: 6
+            seekedTo: seekedTo
         )
     }
 
-    func testTwoRecordedAnalysesBecomeABeatMatchedBlendTheEngineExecutes() throws {
+    /// A planner over the two recorded songs, and the pair it is asked about.
+    private func recordedPair(album: String? = nil) throws -> (planner: AutomixTransitionPlanner, analyzer: RecordedAnalyses, ask: (TimeInterval, TimeInterval?) -> TransitionSpec?) {
         let analyzer = RecordedAnalyses()
         let outgoing = try RecordedAnalyses.recorded("soundhelix-song-1", as: "shSong00001", test: self)
         let incoming = try RecordedAnalyses.recorded("soundhelix-song-2", as: "shSong00002", test: self)
         analyzer.analyses = ["shSong00001": outgoing, "shSong00002": incoming]
         let planner = AutomixTransitionPlanner { analyzer }
-        let first = Song(videoId: "shSong00001", title: "Song 1", artist: "SoundHelix")
-        let second = Song(videoId: "shSong00002", title: "Song 2", artist: "SoundHelix")
+        var first = Song(videoId: "shSong00001", title: "Song 1", artist: "SoundHelix")
+        var second = Song(videoId: "shSong00002", title: "Song 2", artist: "SoundHelix")
+        first.albumName = album
+        second.albumName = album
+        return (planner, analyzer, { [self] position, sought in
+            planner.transitionSpec(for: context(outgoing: first, incoming: second, position: position, duration: outgoing.duration,
+                                                incomingDuration: incoming.duration, seekedTo: sought))
+        })
+    }
 
-        let spec = try XCTUnwrap(planner.transitionSpec(for: context(
-            outgoing: first, incoming: second, position: 30, duration: outgoing.duration, incomingDuration: incoming.duration
-        )))
+    func testTwoRecordedAnalysesBecomeTheMixTheEngineExecutes() throws {
+        let (planner, analyzer, ask) = try recordedPair()
 
-        // What the live run planned from the same numbers (Automix's RecordedAnalysisPlanningTests),
-        // carried over into the engine's terms.
-        XCTAssertEqual(spec.startTime, 361.810, accuracy: 0.01, "the blend starts at the analysed mix-out")
-        XCTAssertEqual(spec.overlap, 5.329, accuracy: 0.01, "eight beats long")
-        XCTAssertEqual(spec.incomingCueTime, 40.576, accuracy: 0.01, "the incoming track is cued into its intro, not 0:00")
-        let expectedRate = (1 / (incoming.bpm / outgoing.bpm) * 10000).rounded() / 10000
-        XCTAssertEqual(spec.incomingRate, expectedRate, accuracy: 1e-9, "stretched onto the outgoing tempo")
-        guard case .ride(let ride) = spec.filters else { return XCTFail("a DJ blend rides the filters") }
-        XCTAssertEqual(ride.style, .djBlend)
-        XCTAssertTrue(ride.bassSwap, "the low end changes hands on the beat")
+        let spec = try XCTUnwrap(ask(30, nil))
+
+        let status = try XCTUnwrap(planner.pairStatus)
+        let plan = status.plan
+        XCTAssertEqual(spec.startTime, plan.mixOut, "the blend starts where the plan leaves the first song")
+        XCTAssertEqual(spec.overlap, plan.duration)
+        XCTAssertEqual(spec.incomingCueTime, plan.mixIn, "the next song is cued where the plan enters it")
+        XCTAssertEqual(spec.incomingRate, plan.rate)
+        XCTAssertEqual(spec.outgoing, plan.style.out)
+        XCTAssertEqual(spec.incoming, plan.style.into)
+        XCTAssertGreaterThan(spec.startTime, 0.75 * status.currentDuration, "near the end, not in the middle of the song")
+        XCTAssertLessThanOrEqual(spec.endTime, status.currentDuration)
+        XCTAssertGreaterThan(spec.handoff, spec.incomingStart, "the session moves once the next song is heard")
         XCTAssertTrue(spec.isRealMix)
         XCTAssertTrue(spec.markerVisible, "both sides measured: the window may be drawn")
+        XCTAssertFalse(planner.isMeasuring)
 
         XCTAssertEqual(Set(analyzer.requested.map(\.trackId)), ["shSong00001", "shSong00002"], "both sides are asked for")
         XCTAssertEqual(analyzer.requested.first?.uri.absoluteString, "bitchord://watch?v=shSong00001")
-        XCTAssertEqual(planner.pairStatus?.style, .djBlend)
-        XCTAssertEqual(planner.pairStatus?.current, .analysed)
+        XCTAssertEqual(status.current, .analysed)
+    }
+
+    func testSongsInARowFromOneAlbumStayGaplessUnlessTheListenerMixesAlbums() throws {
+        let (planner, _, ask) = try recordedPair(album: "SoundHelix Songs")
+        XCTAssertNil(ask(30, nil), "an album runs on without a gap")
+        planner.mixesAlbumTracks = { true }
+        XCTAssertNotNil(ask(30, nil))
+    }
+
+    func testASeekToJustBeforeTheMixOrTheEndJoinsGapless() throws {
+        let (planner, _, ask) = try recordedPair()
+        XCTAssertNotNil(ask(30, 30), "a seek with room left before the mix changes nothing")
+        let mixOut = try XCTUnwrap(planner.pairStatus?.plan.mixOut)
+        let length = try XCTUnwrap(planner.pairStatus?.currentDuration)
+        XCTAssertNil(ask(mixOut - 5, mixOut - 5), "five seconds is too short to bring a mix in")
+        XCTAssertNil(ask(length - 6, length - 6), "nor is there one in the last seconds")
+    }
+
+    func testTheMarkerWaitsForTheNextSongsOwnStream() throws {
+        let (planner, _, ask) = try recordedPair()
+        planner.isNextStreamReady = { false }
+        XCTAssertEqual(ask(30, nil)?.markerVisible, false, "the copy that will play can still move the mix")
+        XCTAssertTrue(planner.isMeasuring, "so a paused player keeps asking")
+        planner.isNextStreamReady = { true }
+        XCTAssertEqual(ask(30, nil)?.markerVisible, true)
+    }
+
+    func testASongOnRepeatGetsItsFollowerMeasured() {
+        let analyzer = RecordedAnalyses()
+        let planner = AutomixTransitionPlanner { analyzer }
+        let looping = Song(videoId: "loopSong001", title: "One", artist: "A")
+        planner.songAfterLoop = { Song(videoId: "afterLoop01", title: "Two", artist: "B") }
+        planner.prepareAfterLoop(of: PlayableItem(song: looping, source: .file(URL(fileURLWithPath: "/dev/null"))), duration: 200)
+        XCTAssertEqual(analyzer.requested.map(\.trackId), ["loopSong001", "afterLoop01"])
     }
 
     func testWithoutAnalysisTheCrossfadeIsTheFallback() {
@@ -112,8 +158,8 @@ final class AutomixPlannerWiringTests: XCTestCase {
 
         let spec = planner.transitionSpec(for: context(outgoing: first, incoming: second, position: 10, duration: 200, incomingDuration: 180))
 
-        XCTAssertEqual(spec?.startTime ?? 0, 194, accuracy: 0.01, "the fallback fade ends with the track")
-        XCTAssertEqual(spec?.overlap ?? 0, 6, accuracy: 0.01)
+        XCTAssertEqual(spec?.endTime ?? 0, 199.7, accuracy: 0.01, "the fallback fade ends just inside the track, as every mix does")
+        XCTAssertEqual(spec?.overlap ?? 0, 8, accuracy: 0.01)
         XCTAssertEqual(spec?.incomingCueTime, 0)
         XCTAssertEqual(spec?.incomingRate, 1)
         XCTAssertEqual(spec?.isRealMix, false)
@@ -142,6 +188,26 @@ final class AutomixPlannerWiringTests: XCTestCase {
         XCTAssertEqual(items.first { $0.name == "d" }?.value, "268")
     }
 
+    func testTheYouTubeMatchAsksAgainWithoutThePackagingAndNeverForAnAddonsSong() async {
+        let asked = LockedValue<[String]>([])
+        let matcher = AutomixYouTubeMatcher(search: { query in
+            asked.value.append(query)
+            // Only the title alone finds it: the catalogue credits the composer.
+            return query.lowercased().contains("arijit") ? [] : [Song(videoId: "ytKesariya1", title: "Kesariya", artist: "Arijit Singh", durationText: "4:28")]
+        }, isAddon: { $0 == "myAddon" })
+        func uri(_ source: String) -> URL {
+            AutomixTransitionPlanner.analysisURI(for: Song(videoId: "src:\(source)::abc", title: "Kesariya (From \"Brahmastra\")", artist: "Arijit Singh", durationText: "4:28"))
+        }
+        let match = await matcher.youTubeVideoId(forSourceURI: uri("jiosaavn"))
+        XCTAssertEqual(match, "ytKesariya1")
+        XCTAssertEqual(asked.value.count, 2)
+        XCTAssertFalse(asked.value.last?.lowercased().contains("brahmastra") ?? true, "\(asked.value)")
+
+        let addon = await matcher.youTubeVideoId(forSourceURI: uri("myAddon"))
+        XCTAssertNil(addon)
+        XCTAssertEqual(asked.value.count, 2, "no search leaves the phone for an add-on's song")
+    }
+
     func testThePlannerIsWiredIntoTheEngineAndCarriesTheCueAndRate() async throws {
         // End to end through the real engine: Automix on, the planner answers with a cued,
         // stretched blend, and the incoming track opens at its cue.
@@ -150,7 +216,7 @@ final class AutomixPlannerWiringTests: XCTestCase {
         let first = try harness.song("automixEnd1", seconds: 8)
         let second = try harness.song("automixEnd2", seconds: 12)
         let planner = FixedPlanner(spec: TransitionSpec(startTime: 3, overlap: 2, incomingCueTime: 4, incomingRate: 1.02,
-                                                        filters: .ride(TransitionFilterRide(style: .djBlend, bassSwap: true)), markerVisible: true))
+                                                        handoff: 0.5, isRealMix: true, markerVisible: true))
         harness.engine.transitionPlanner = planner
         settings.smartFadeEnabled = true
         await waitUntil("Automix on") { harness.engine.automixEnabled }
@@ -160,6 +226,7 @@ final class AutomixPlannerWiringTests: XCTestCase {
             harness.player.currentSong?.videoId == second.videoId && harness.engine.currentItem?.song?.videoId == second.videoId
         }
         XCTAssertGreaterThanOrEqual(harness.player.position, 4, "the incoming track entered at its cue, not 0:00")
+        XCTAssertNotNil(harness.player.blend, "the hand-over comes mid-blend, which the player can still show")
         XCTAssertGreaterThan(planner.asked, 0)
     }
 }
@@ -260,12 +327,48 @@ final class AudioCacheRenditionsTests: XCTestCase {
         XCTAssertTrue(provider.renditions(of: oldest).isEmpty, "the oldest snapshots were evicted, so the map stays within its bound")
     }
 
+    /// A network that refuses YouTube's streams costs a song its analysis only until the next try.
+    func testARefusedHeadIsAskedForAgainAfterAWhileAndNotBefore() async throws {
+        let directory = makeTemporaryDirectory(self)
+        let cache = try AudioStreamCache(configuration: .init(directory: directory.appending(path: "cache"), minimumFreeBytes: 0,
+                                                              availableCapacity: { _ in nil }))
+        let clock = SweepTestClock(), asks = OSAllocatedUnfairLock(initialState: 0)
+        let provider = AudioCacheRenditions(cache: cache, linkDirectory: directory.appending(path: "links"), headSource: { _ in
+            asks.withLock { $0 += 1 }
+            return RefusingAudioSource()
+        }, now: { clock.date })
+        let uri = URL(string: "bitchord://watch?v=refusedA1")!
+        provider.requestAnalysisHead(for: uri)
+        let deadline = Date().addingTimeInterval(10)
+        while !provider.analysisHeadFailed(for: uri), Date() < deadline {
+            _ = await provider.refresh(trackID: "refusedA1")
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(provider.analysisHeadFailed(for: uri))
+
+        provider.requestAnalysisHead(for: uri)
+        XCTAssertEqual(asks.withLock { $0 }, 1, "the planner asks every tick")
+        clock.date += AudioCacheRenditions.headRetryInterval
+        provider.requestAnalysisHead(for: uri)
+        XCTAssertEqual(asks.withLock { $0 }, 2)
+    }
+
     func testLinkExtensionsFollowTheCachedType() {
         XCTAssertEqual(AudioCacheRenditions.fileExtension(forMimeType: "audio/mp4"), "m4a")
         XCTAssertEqual(AudioCacheRenditions.fileExtension(forMimeType: "audio/flac"), "flac")
         XCTAssertEqual(AudioCacheRenditions.fileExtension(forMimeType: "audio/mpeg"), "mp3")
         XCTAssertEqual(AudioCacheRenditions.fileExtension(forMimeType: nil), "m4a")
     }
+}
+
+/// A source whose copy can't be had.
+private struct RefusingAudioSource: AudioRangeDataSource {
+    func contentInfo() async throws -> AudioContentInfo { throw URLError(.noPermissionsToReadFile) }
+    func read(_ range: Range<Int64>) async throws -> Data { throw URLError(.noPermissionsToReadFile) }
+    func stream(_ range: Range<Int64>) -> AsyncThrowingStream<Data, Error> { AsyncThrowingStream { $0.finish(throwing: URLError(.noPermissionsToReadFile)) } }
+    var maxRangeBytes: Int64 { Int64.max }
+    var requiresYouTubeDurationFix: Bool { false }
+    var isCacheable: Bool { true }
 }
 
 /// Bytes served from memory, as a network source would (a file source is never cached).
@@ -377,6 +480,7 @@ final class VersionSwitchWiringTests: XCTestCase {
         }
         XCTAssertNil(harness.player.notice, "no \"couldn't find\" for an automatic conversion")
         XCTAssertEqual(harness.player.songs.count, 1, "the queue slot now holds the audio version")
+        XCTAssertEqual(harness.player.currentSong?.isVideoOrigin, false, "Automix leaves video-origin songs out")
     }
 
     func testAVideoKeepsPlayingWhileTheMusicOnlyPreferenceIsOff() async throws {
@@ -638,6 +742,7 @@ final class VersionSwitchWiringTests: XCTestCase {
         XCTAssertLessThan(harness.player.position, 3, "from the top, not 4 s in")
         await waitUntil("the next video is already its audio version") { harness.player.songs.last?.videoId == secondAudio.videoId }
         await waitUntil("the engine preloads the song itself") { harness.engine.upcomingItem?.song?.videoId == secondAudio.videoId }
+        XCTAssertEqual(harness.player.songs.map(\.isVideoOrigin), [false, false], "Automix leaves video-origin songs out")
     }
 
     /// A video that arrives by crossfade becomes the playing song at the hand-over, while the mix is
@@ -1374,7 +1479,7 @@ final class QualityUpgradeWiringTests: XCTestCase {
     /// it, and the same second look must run.
     func testAFullyCachedTrackIsAdoptedAndLookedAtOnceTheDecoderReportsIt() async throws {
         let cache = try makeTestCache(in: makeTemporaryDirectory(self))
-        let harness = PlayerHarness(test: self, cache: cache)
+        let harness = PlayerHarness(test: self, cache: cache, youtubeCodec: .aac)
         let search = FakeUpgradeSearch()
         let upgrades = controller(harness, search: search)
         let song = try harness.song("cachedTrk01", seconds: 8)
@@ -1402,7 +1507,7 @@ final class QualityUpgradeWiringTests: XCTestCase {
     /// copy can swap in over YouTube's 128; asked against no floor, only lossless passed.
     func testAPressOnACachedRowWeighsALossyCopyAgainstItsMeasuredFloor() async throws {
         let cache = try makeTestCache(in: makeTemporaryDirectory(self))
-        let harness = PlayerHarness(test: self, cache: cache)
+        let harness = PlayerHarness(test: self, cache: cache, youtubeCodec: .aac)
         let search = FakeUpgradeSearch()
         let upgrades = controller(harness, search: search)
         let song = try harness.song("pressCached", seconds: 10)
@@ -1428,7 +1533,7 @@ final class QualityUpgradeWiringTests: XCTestCase {
     /// resolver either, and the adoption must happen from the progress sample or the track change.
     func testAFullyCachedTrackReachedByAdvancingIsAdopted() async throws {
         let cache = try makeTestCache(in: makeTemporaryDirectory(self))
-        let harness = PlayerHarness(test: self, cache: cache)
+        let harness = PlayerHarness(test: self, cache: cache, youtubeCodec: .aac)
         let search = FakeUpgradeSearch()
         let upgrades = controller(harness, search: search)
         let first = try harness.song("advanceCach1", seconds: 8)
@@ -1451,7 +1556,7 @@ final class QualityUpgradeWiringTests: XCTestCase {
     /// line is the only way a correct verdict can be told from one reached on the wrong track.
     func testAFullyCachedLosslessTrackGetsNoSecondLook() async throws {
         let cache = try makeTestCache(in: makeTemporaryDirectory(self))
-        let harness = PlayerHarness(test: self, cache: cache)
+        let harness = PlayerHarness(test: self, cache: cache, youtubeCodec: .aac)
         let search = FakeUpgradeSearch()
         let upgrades = controller(harness, search: search)
         let song = try harness.song("cachedFlac1", seconds: 6)
@@ -1505,7 +1610,7 @@ final class QualityUpgradeWiringTests: XCTestCase {
     /// stream row, so the refusal is the download guard and not the path being asleep.
     func testADownloadedTrackGetsNoSecondLook() async throws {
         let cache = try makeTestCache(in: makeTemporaryDirectory(self))
-        let harness = PlayerHarness(test: self, cache: cache)
+        let harness = PlayerHarness(test: self, cache: cache, youtubeCodec: .aac)
         let search = FakeUpgradeSearch()
         let upgrades = controller(harness, search: search)
         let downloaded = try harness.song("downloadRow", seconds: 8)
@@ -2299,7 +2404,7 @@ final class StubAddon: MusicSource, @unchecked Sendable {
 
     func health() async -> SourceHealth { .ok() }
 
-    func search(_ query: String, limit: Int, waitForAll: Bool, tier: StreamRequest.Tier?) async throws -> [Song] {
+    func search(_ query: String, limit: Int, waitForAll: Bool, tier: StreamRequest.Tier?, target: TrackMatcher.Target?) async throws -> [Song] {
         row.map { [$0] } ?? []
     }
 
@@ -2330,7 +2435,7 @@ final class HeldAddon: MusicSource, @unchecked Sendable {
 
     func health() async -> SourceHealth { .ok() }
 
-    func search(_ query: String, limit: Int, waitForAll: Bool, tier: StreamRequest.Tier?) async throws -> [Song] {
+    func search(_ query: String, limit: Int, waitForAll: Bool, tier: StreamRequest.Tier?, target: TrackMatcher.Target?) async throws -> [Song] {
         lock.withLock { asked += 1 }
         // Polled, so a search the race cancels ends at once instead of holding the race open.
         while !lock.withLock({ released }) { try await Task.sleep(for: .milliseconds(20)) }
@@ -2601,7 +2706,7 @@ private func blockThread(seconds: TimeInterval) {
 /// Answers the audio cache's range reads for a local file, so read-ahead can be driven in a test
 /// with no network. `HTTPAudioSource` fetches through `URLSession`, which won't open a `file://`
 /// URL unless a protocol class claims it.
-final class FileRangeProtocol: URLProtocol, @unchecked Sendable {
+final class FileRangeProtocol: URLProtocol {
     /// Local files standing behind `http` URLs: an upgrade rendition is remote in production and
     /// the cache only warms it over HTTP, so its stub must be a URL the cache will fetch rather
     /// than a file it would never cache.
@@ -2644,10 +2749,11 @@ final class FileRangeProtocol: URLProtocol, @unchecked Sendable {
     override func startLoading() {
         let delay = request.url.map { url in Self.lock.withLock { Self.delays[url.absoluteString] ?? 0 } } ?? 0
         guard delay > 0 else { return answer() }
-        DispatchQueue.global().asyncAfter(deadline: .now() + delay) { [weak self] in
+        let answer = DispatchWorkItem { [weak self] in
             guard let self, !self.stateLock.withLock({ self.stopped }) else { return }
             self.answer()
         }
+        DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: answer)
     }
 
     private func answer() {
@@ -2720,7 +2826,8 @@ final class FileRangeProtocol: URLProtocol, @unchecked Sendable {
 @MainActor
 final class ReadAheadWiringTests: XCTestCase {
     private func makeHarness(cache: AudioStreamCache) -> PlayerHarness {
-        PlayerHarness(test: self, cache: cache, session: FileRangeProtocol.session(), canSubstitute: { _ in false })
+        // These read-ahead fixtures serve M4A and check the untagged AAC cache entry.
+        PlayerHarness(test: self, cache: cache, session: FileRangeProtocol.session(), canSubstitute: { _ in false }, youtubeCodec: .aac)
     }
 
     private func waitForFullCache(_ cache: AudioStreamCache, _ key: AudioCacheKey, timeout: TimeInterval = 15) async -> Bool {
@@ -3226,7 +3333,7 @@ final class ReadAheadWiringTests: XCTestCase {
             let addons = FakeStreamResolver()
             addons.serve(song.videoId, from: URL(string: "https://addon.test/\(song.videoId).flac")!, format: StreamFormat(codec: "flac"))
             let factory = PlaybackSourceFactory(resolver: addons, youTube: FakeStreamResolver(), cache: cache, facts: StreamFactsBook(),
-                                                request: { .playback(.lossless, directSource: mode) }, atmosAllowed: { true })
+                                                request: { .playback(.lossless, directSource: mode) }, atmosAllowed: { true }, youtubeAudioCodec: { .aac })
             factory.isPinnedToOriginal = { _ in false }
             factory.streamChoice = StreamChoice()
             if refused { factory.streamChoice.refuseSubstitutes(for: song.videoId) }
@@ -3254,7 +3361,7 @@ final class ReadAheadWiringTests: XCTestCase {
         let addons = FakeStreamResolver()
         addons.serve(song.videoId, from: URL(string: "https://addon.test/\(song.videoId).flac")!, format: StreamFormat(codec: "flac"))
         let factory = PlaybackSourceFactory(resolver: addons, youTube: FakeStreamResolver(), cache: cache, facts: StreamFactsBook(),
-                                            request: { .playback(.lossless, directSource: .always) }, atmosAllowed: { true })
+                                            request: { .playback(.lossless, directSource: .always) }, atmosAllowed: { true }, youtubeAudioCodec: { .aac })
         factory.isPinnedToOriginal = { _ in false }
         factory.streamChoice = StreamChoice()
 
@@ -3273,7 +3380,7 @@ final class ReadAheadWiringTests: XCTestCase {
         let addons = FakeStreamResolver()
         addons.serve(song.videoId, from: URL(string: "https://addon.test/staleFacts01.flac")!, format: StreamFormat(codec: "flac"))
         let factory = PlaybackSourceFactory(resolver: addons, youTube: FakeStreamResolver(), cache: cache, facts: StreamFactsBook(),
-                                            request: { .playback(.lossless) }, atmosAllowed: { true })
+                                            request: { .playback(.lossless) }, atmosAllowed: { true }, youtubeAudioCodec: { .aac })
         factory.isPinnedToOriginal = { _ in false }
         factory.streamChoice = StreamChoice()
         guard case .resolvedAsset(let resolve) = factory.item(for: song).source else { return XCTFail("a streamed row opens an asset") }
@@ -3305,7 +3412,7 @@ final class ReadAheadWiringTests: XCTestCase {
                      format: StreamFormat(codec: "eac3-joc", kbps: 768, channels: 6))
         let facts = StreamFactsBook()
         let factory = PlaybackSourceFactory(resolver: addons, youTube: FakeStreamResolver(), cache: cache, facts: facts,
-                                            request: { .playback(.lossless) }, atmosAllowed: { true })
+                                            request: { .playback(.lossless) }, atmosAllowed: { true }, youtubeAudioCodec: { .aac })
         factory.isPinnedToOriginal = { _ in false }
         factory.streamChoice = StreamChoice()
         guard case .resolvedAsset(let resolve) = factory.item(for: song).source else { return XCTFail("a streamed row opens an asset") }
@@ -3347,7 +3454,7 @@ final class ReadAheadWiringTests: XCTestCase {
         do {
             // Not lossless: the add-on's copy this play leaves on disk would be picked over YouTube's.
             let first = PlayerHarness(test: self, lastPlayed: LastPlayedStore(store: store), cache: cache,
-                                      request: { .playback(.high) }, facts: facts)
+                                      request: { .playback(.high) }, facts: facts, youtubeCodec: .aac)
             song = try first.song("diskSource01", seconds: 8, streamFormat: StreamFormat(codec: "flac", sampleRateHz: 96_000, bitDepth: 24))
             first.player.play([song])
             await waitUntil("the add-on's stream is current") { first.player.currentStream?.origin == .addon }
@@ -3359,7 +3466,7 @@ final class ReadAheadWiringTests: XCTestCase {
 
         // Relaunched: the same row comes back and opens again, now off the disk.
         let harness = PlayerHarness(test: self, lastPlayed: LastPlayedStore(store: store), cache: cache,
-                                    request: { .playback(.high) }, facts: facts)
+                                    request: { .playback(.high) }, facts: facts, youtubeCodec: .aac)
         XCTAssertTrue(harness.player.restore())
         harness.player.play()
         await waitUntil("the replay is measured") {
@@ -3531,7 +3638,7 @@ final class ReadAheadWiringTests: XCTestCase {
         return await heldBytes(cache, key)
     }
 
-    private static let queueOnly = StreamRequest.playback(.lossless, directSource: .queueOnly)
+    nonisolated private static let queueOnly = StreamRequest.playback(.lossless, directSource: .queueOnly)
 
     private func queueOnlyFactory(_ resolver: StreamResolving) -> PlaybackSourceFactory {
         let factory = PlaybackSourceFactory(resolver: resolver, youTube: nil, cache: try? makeTestCache(in: makeTemporaryDirectory(self)),
@@ -3627,7 +3734,7 @@ final class ReadAheadWiringTests: XCTestCase {
         // With a source outranking YouTube, read-ahead must warm the stream URL only: fetching
         // bytes would write them into an entry a substitute is about to fill from another server.
         let cache = try makeTestCache(in: makeTemporaryDirectory(self), prefetchDelay: .zero)
-        let harness = PlayerHarness(test: self, cache: cache, session: FileRangeProtocol.session(), canSubstitute: { _ in true })
+        let harness = PlayerHarness(test: self, cache: cache, session: FileRangeProtocol.session(), canSubstitute: { _ in true }, youtubeCodec: .aac)
         let first = try harness.song("warmOnly01", seconds: 30, origin: .youtube)
         let next = try harness.song("warmOnly02", seconds: 30, origin: .youtube)
 

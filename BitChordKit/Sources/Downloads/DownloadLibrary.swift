@@ -64,6 +64,15 @@ public final class DownloadLibrary {
     }
     /// videoId → what the row said when it was saved.
     public private(set) var records: [String: SavedTrackRecord] = [:]
+    /// Clip references belong to the audio path so all video IDs for a file share them.
+    private struct SavedCanvas: Codable {
+        var cover: String?
+        var tall: String?
+        var spotify: String?
+        var paths: [String] { [cover, tall, spotify].compactMap { $0 } }
+    }
+    private var canvases: [String: SavedCanvas] = [:]
+    @ObservationIgnored public var onDownloadSaved: ((Song) -> Void)?
     /// The releases downloaded *as* releases, by the id they were asked for under.
     public private(set) var collections: [String: SavedCollection] = [:] {
         didSet { shelfPlaylists = nil }
@@ -81,11 +90,15 @@ public final class DownloadLibrary {
     public private(set) var requested: [String: Set<String>] = [:]
 
     @ObservationIgnored private var loadFailed = true
-    private var individualDownloads = Set<String>()
+    /// Tracks asked for on their own rather than only as part of a release: a track saved both
+    /// ways keeps its file when the release is deleted (``deleteCollection(_:)``), and the Drive
+    /// downloads backup carries the claims to another device.
+    public private(set) var individualDownloads: Set<String> = []
 
     private static let fileName = "library.json"
 
     private struct Persisted: Codable {
+        var canvases: [String: SavedCanvas]?
         var saved: [String: String] = [:]
         var records: [String: SavedTrackRecord] = [:]
         var collections: [String: SavedCollection] = [:]
@@ -116,6 +129,7 @@ public final class DownloadLibrary {
                 // downloads; earlier individual taps on a shared track cannot be reconstructed.
                 let standalone = Set(persisted.saved.keys).subtracting(persisted.collections.values.flatMap(\.videoIds))
                 individualDownloads.formUnion(persisted.individualDownloads ?? standalone)
+                canvases = (persisted.canvases ?? [:]).merging(canvases) { _, pending in pending }
             }
             loadFailed = false
             if hasPending { persist() }
@@ -141,6 +155,90 @@ public final class DownloadLibrary {
     public func isDownloaded(_ videoId: String) -> Bool {
         retryLoad()
         return saved[videoId] != nil
+    }
+
+    /// Resolve relative paths after an app container change. Missing clips fall back independently.
+    public func canvasFiles(for id: String) -> (cover: URL?, tall: URL?, spotify: URL?)? {
+        retryLoad()
+        guard let path = saved[id], let canvas = canvases[path], store.exists(relativePath: path) else { return nil }
+        func file(_ path: String?) -> URL? {
+            guard let path, path.hasPrefix(DownloadStore.artworkFolder + "/canvas-"),
+                  !path.contains(".."), store.size(relativePath: path) > 0 else { return nil }
+            return store.url(forRelativePath: path)
+        }
+        let files = (cover: file(canvas.cover), tall: file(canvas.tall), spotify: file(canvas.spotify))
+        return files.cover == nil && files.spotify == nil ? nil : files
+    }
+
+    /// Pin complete cache files in Downloads/Artwork. Evicting the cache removes only its link.
+    /// A clip that is not given, or can't be pinned, leaves the one already saved in place.
+    public func saveCanvas(for id: String, audioPath: String, cover: URL?, tall: URL?, spotify: URL?) {
+        retryLoad()
+        guard saved[id] == audioPath, records[id]?.origin == .download, store.exists(relativePath: audioPath) else { return }
+        let manager = FileManager.default
+        func pin(_ url: URL?) -> String? {
+            guard let url, url.isFileURL, DownloadStore.fileSize(url) > 0 else { return nil }
+            let relative = "\(DownloadStore.artworkFolder)/canvas-\(url.deletingPathExtension().lastPathComponent).mp4"
+            let target = store.url(forRelativePath: relative)
+            if store.size(relativePath: relative) > 0 { return relative }
+            do {
+                try manager.createDirectory(at: store.artworkDirectory, withIntermediateDirectories: true)
+                do {
+                    try manager.linkItem(at: url, to: target)
+                } catch {
+                    // Some volumes do not support hard links.
+                    try manager.copyItem(at: url, to: target)
+                }
+                return relative
+            } catch {
+                DebugLog.w("Downloads", "Unable to keep the animated cover offline", error: error)
+                return nil
+            }
+        }
+        func kept(_ path: String?) -> String? { path.flatMap { store.size(relativePath: $0) > 0 ? $0 : nil } }
+        let earlier = canvases[audioPath]
+        let coverPath = pin(cover) ?? kept(earlier?.cover)
+        let spotifyPath = pin(spotify) ?? kept(earlier?.spotify)
+        guard coverPath != nil || spotifyPath != nil else { return }
+        canvases[audioPath] = SavedCanvas(cover: coverPath, tall: coverPath == nil ? nil : pin(tall) ?? kept(earlier?.tall),
+                                          spotify: spotifyPath)
+        persist()
+    }
+
+    /// Whether `videoId` already has a verified file on disk that satisfies `quality`.
+    /// Returns `false` when the saved download is lossy, `quality == .lossless`, and the record
+    /// has not already been checked at `.lossless`, or when `.standard` is superseded by `.high`.
+    public func satisfiesQuality(_ videoId: String, target quality: DownloadQuality) -> Bool {
+        guard savedFileURL(for: videoId) != nil else { return false }
+        guard let record = records[videoId] else { return false }
+        if record.origin == .imported { return true }
+        let ext = (record.path as NSString).pathExtension.lowercased()
+        let badge = record.downloadFormat?.uppercased() ?? ""
+        let isLosslessOrAtmos = ext == "flac" || ext == "wav"
+            || badge.contains("FLAC") || badge.contains("ALAC")
+            || badge.contains("DOLBY") || badge.contains("HI-RES")
+        if quality.keepsLossless {
+            return isLosslessOrAtmos || record.requestedQuality == .lossless
+        }
+        if quality == .high, record.requestedQuality == .standard {
+            return isLosslessOrAtmos
+        }
+        return true
+    }
+
+    /// Marks an existing saved download as verified against `quality` when no higher rendition was found.
+    public func markCheckedQuality(_ videoId: String, quality: DownloadQuality) {
+        retryLoad()
+        guard let path = saved[videoId] else { return }
+        var changed = false
+        for (id, var record) in records where id == videoId || record.path == path {
+            if record.requestedQuality != quality {
+                record.requestedQuality = quality
+                records[id] = record
+                changed = true
+            }
+        }
+        if changed { persist() }
     }
 
     /// The file saved for `videoId`, or nil — pruning the record if the file has been deleted from
@@ -187,6 +285,14 @@ public final class DownloadLibrary {
     /// in a batch lands; on the main actor that was a stall in the middle of a scroll.
     public func listSongs(includeImported: Bool = true) async -> [Song] {
         let records = listedRecords(includeImported: includeImported)
+        let store = store
+        let files = await Task.detached(priority: .userInitiated) { Self.inspect(records, store: store) }.value
+        return listing(files)
+    }
+
+    /// Only files imported into Local Music (`origin == .imported`), checked off the main actor.
+    public func listImportedSongs() async -> [Song] {
+        let records = listedRecords(includeImported: true).filter { $0.origin == .imported }
         let store = store
         let files = await Task.detached(priority: .userInitiated) { Self.inspect(records, store: store) }.value
         return listing(files)
@@ -320,7 +426,8 @@ public final class DownloadLibrary {
     /// those differ for a music video swapped for its catalogue track; on iOS the queue saves the
     /// exact row asked for (as Android now does too), but the two-id shape is kept so a resolver
     /// that does swap still files under both.
-    func remember(asked: Song, fetched: Song, file: URL, downloadFormat: String? = nil, artworkPath: String? = nil) {
+    func remember(asked: Song, fetched: Song, file: URL, requestedQuality: DownloadQuality? = nil,
+                  downloadFormat: String? = nil, artworkPath: String? = nil) {
         retryLoad()
         guard let path = store.relativePath(of: file) else {
             DebugLog.e("Downloads", "refusing to record \(file.lastPathComponent): outside the download folder")
@@ -346,10 +453,24 @@ public final class DownloadLibrary {
                 path: path,
                 downloadFormat: downloadFormat,
                 dateAddedSeconds: added,
-                origin: .download
+                origin: .download,
+                requestedQuality: requestedQuality ?? records[song.videoId]?.requestedQuality
             )
         }
         persist()
+        onDownloadSaved?(asked)
+    }
+
+    /// Removes `relativePath` from disk when no remaining saved record still points to it (e.g.
+    /// after upgrading a `.m4a` download to `.flac`).
+    func removeReplacedFileIfUnused(_ relativePath: String) {
+        guard !records.values.contains(where: { $0.path == relativePath }),
+              !saved.values.contains(relativePath) else { return }
+        store.delete(relativePath: relativePath)
+        if canvases.removeValue(forKey: relativePath) != nil {
+            _ = collectUnusedArtwork()
+            persist()
+        }
     }
 
     /// Keep a track when a collection containing it is removed, even if it was already saved.
@@ -368,6 +489,16 @@ public final class DownloadLibrary {
         persist()
     }
 
+    /// Restores the individual-download claims a Drive backup carried for the tracks it restored:
+    /// one saved both on its own and as part of a collection keeps its file when the collection is
+    /// deleted on this device.
+    public func rememberIndividuals(_ videoIds: some Collection<String>) {
+        retryLoad()
+        var changed = false
+        for videoId in videoIds where individualDownloads.insert(videoId).inserted { changed = true }
+        if changed { persist() }
+    }
+
     /// Whether `videoId` may take the file at `path`: no other id is recorded there, and the record
     /// could be read to say so. A download names its file by this, so it can't adopt or overwrite
     /// another track's file while the record is unreadable.
@@ -382,6 +513,41 @@ public final class DownloadLibrary {
         saved[record.videoId] = record.path
         records[record.videoId] = record
         persist()
+    }
+
+    /// A linked folder can be reorganized. Refresh those paths together without moving the audio.
+    func updateImportFolders(_ folders: [String: String]) {
+        var changed = false
+        for (id, folder) in folders where records[id]?.origin == .imported && records[id]?.sourceFolder != folder {
+            records[id]?.sourceFolder = folder
+            changed = true
+        }
+        if changed { persist() }
+    }
+
+    /// Registers a restored downloaded audio file (and any owning release collections) back into `library.json`.
+    @discardableResult
+    public func restoreDownloadedTrack(_ record: SavedTrackRecord, collections restoredCollections: [SavedCollection] = []) -> Bool {
+        guard store.exists(relativePath: record.path) else {
+            DebugLog.e("Downloads", "refusing to restore \(record.videoId): file missing at \(record.path)")
+            return false
+        }
+        saved[record.videoId] = record.path
+        records[record.videoId] = record
+        for collection in restoredCollections where collection.videoIds.contains(record.videoId) {
+            if var existing = collections[collection.id] {
+                var seen = Set(existing.videoIds)
+                let extra = collection.videoIds.filter { seen.insert($0).inserted }
+                existing.videoIds.append(contentsOf: extra)
+                if existing.artworkPath == nil { existing.artworkPath = collection.artworkPath }
+                if existing.thumbnailUrl == nil { existing.thumbnailUrl = collection.thumbnailUrl }
+                collections[collection.id] = existing
+            } else {
+                collections[collection.id] = collection
+            }
+        }
+        persist()
+        return true
     }
 
     /// The imported record whose file has these bytes, if any (dedupe on re-import).
@@ -425,6 +591,7 @@ public final class DownloadLibrary {
     /// Removes saved covers nothing refers to any more, returning the bytes freed.
     private func collectUnusedArtwork() -> Int64 {
         let used = Set(records.values.compactMap(\.artworkPath) + collections.values.compactMap(\.artworkPath))
+            .union(canvases.values.flatMap(\.paths))
         let fileManager = FileManager.default
         guard let names = try? fileManager.contentsOfDirectory(atPath: store.artworkDirectory.path(percentEncoded: false)) else { return 0 }
         var freed: Int64 = 0
@@ -450,7 +617,11 @@ public final class DownloadLibrary {
             saved.removeValue(forKey: id)
             records.removeValue(forKey: id)
         }
-        if persisting { persist() }
+        let hadCanvas = canvases.removeValue(forKey: path) != nil
+        if persisting {
+            if hadCanvas { _ = collectUnusedArtwork() }
+            persist()
+        }
     }
 
     // MARK: Releases
@@ -459,6 +630,18 @@ public final class DownloadLibrary {
     public func markRequested(_ browseId: String, videoIds: some Collection<String>) {
         guard !videoIds.isEmpty else { return }
         requested[browseId, default: []].formUnion(videoIds)
+    }
+
+    /// Repair a restored request in place without moving a track already present in the playlist.
+    func replacePlaceholder(_ oldID: String, with videoID: String, in collectionID: String?) {
+        guard let collectionID, var collection = collections[collectionID],
+              collection.videoIds.contains(oldID) else { return }
+        var seen = Set<String>()
+        collection.videoIds = collection.videoIds.map { $0 == oldID ? videoID : $0 }.filter { seen.insert($0).inserted }
+        collections[collectionID] = collection
+        requested[collectionID]?.remove(oldID)
+        requested[collectionID, default: []].insert(videoID)
+        persist()
     }
 
     /// Remember that `songs` were asked for as one release rather than one at a time.
@@ -496,6 +679,20 @@ public final class DownloadLibrary {
         retryLoad()
         guard var existing = collections[id], existing.artworkPath != artworkPath else { return }
         existing.artworkPath = artworkPath
+        collections[id] = existing
+        persist()
+    }
+
+    /// Persists a custom track order for downloaded collection `id`, keeping any unloaded tracks intact.
+    public func reorderCollection(_ id: String, videoIds: [String]) {
+        retryLoad()
+        guard var existing = collections[id], !videoIds.isEmpty else { return }
+        var seen = Set<String>()
+        let leading = videoIds.filter { seen.insert($0).inserted }
+        let trailing = existing.videoIds.filter { seen.insert($0).inserted }
+        let updated = leading + trailing
+        guard updated != existing.videoIds else { return }
+        existing.videoIds = updated
         collections[id] = existing
         persist()
     }
@@ -637,7 +834,7 @@ public final class DownloadLibrary {
     private func persist() {
         guard !loadFailed else { return }
         do {
-            try store.records.save(Persisted(saved: saved, records: records, collections: collections, individualDownloads: individualDownloads), to: Self.fileName)
+            try store.records.save(Persisted(canvases: canvases, saved: saved, records: records, collections: collections, individualDownloads: individualDownloads), to: Self.fileName)
         } catch {
             DebugLog.e("Downloads", "could not save the download library", error: error)
         }

@@ -60,7 +60,8 @@ struct BrowseNavigator {
     func openRecent(_ entity: SearchHistoryEntity) {
         switch entity.entityType {
         case .track:
-            let song = Song(videoId: entity.id, title: entity.title, artist: entity.subtitle, thumbnailUrl: entity.artworkUrl)
+            let song = Song(videoId: entity.id, title: entity.title, artist: entity.subtitle,
+                            thumbnailUrl: entity.artworkUrl, isVideo: entity.isVideo)
             player.playSong(song, source: QueueSource(title: entity.title, type: .search))
         case .album, .artist, .playlist:
             let fallback: BrowseType = switch entity.entityType {

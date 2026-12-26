@@ -15,7 +15,7 @@ struct TimedRun {
 /// leaving the space out: an A2 line's `<00:31.83>e<00:31.99>nough `, QQ's
 /// `e(31839,157)nough(31996,533)`. A run that neither ends in whitespace nor is followed by
 /// a run starting with it is therefore the front of a word that carries on, and the word
-/// ends where its last run does. A blank run, such as the bare stamp that closes an A2
+/// ends at the latest end of its runs. A blank run, such as the bare stamp that closes an A2
 /// line, ends the word in hand.
 ///
 /// Two cases where a missing space says nothing:
@@ -30,13 +30,11 @@ struct TimedRun {
 func gluedWords(_ runs: [TimedRun], spacingIsExplicit: Bool = false) -> [LyricWord] {
     let glue = spacingIsExplicit || runs.contains { $0.raw.unicodeScalars.contains(where: \.kIsWhitespace) }
 
-    var words = [LyricWord]()
+    var builder = LyricWord.Builder()
     var current = ""
-    var start = 0
-    var end = 0
 
     func flush() {
-        if !current.isEmpty { words.append(LyricWord(startMs: start, endMs: max(start, end), text: current)) }
+        builder.flush()
         current = ""
     }
 
@@ -51,16 +49,12 @@ func gluedWords(_ runs: [TimedRun], spacingIsExplicit: Bool = false) -> [LyricWo
             && current.unicodeScalars.last?.isInUnspacedScript == false
             && content.unicodeScalars.first?.isInUnspacedScript == false
         if !joins { flush() }
-        if current.isEmpty {
-            start = run.startMs
-            end = run.startMs
-        }
+        builder.append(content, start: run.startMs, end: run.endMs, explicitSpacing: true)
         current += content
-        end = max(end, run.startMs, run.endMs)
         if !glue || run.raw.unicodeScalars.last?.kIsWhitespace == true { flush() }
     }
     flush()
-    return words
+    return builder.words
 }
 
 extension Unicode.Scalar {
@@ -68,7 +62,8 @@ extension Unicode.Scalar {
     /// spaces between words.
     fileprivate var isInUnspacedScript: Bool {
         switch value {
-        case 0x3400...0x9FFF, 0x3040...0x30FF, 0x3000...0x303F, 0xFF00...0xFFEF, 0x0E00...0x0E7F: true
+        case 0x3400...0x9FFF, 0xF900...0xFAFF, 0x20000...0x3FFFF, 0x3040...0x30FF, 0x3000...0x303F,
+             0xFF00...0xFFEF, 0x0E00...0x0E7F: true
         default: false
         }
     }

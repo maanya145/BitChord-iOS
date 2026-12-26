@@ -1,3 +1,4 @@
+import BitChordCore
 import Foundation
 
 /// Turns Apple Music's motion artwork, served as HLS, into one local video file: the
@@ -189,7 +190,7 @@ public enum HLSClipAssembler {
     private static func download(
         _ request: URLRequest, session: URLSession
     ) async -> (status: Int, body: FileHandle, size: Int)? {
-        guard let (file, response) = try? await session.download(for: request),
+        guard let (file, response) = try? await session.musicSession().download(for: request),
               let status = (response as? HTTPURLResponse)?.statusCode else { return nil }
         // The open handle keeps reading the file after its name is gone.
         defer { try? FileManager.default.removeItem(at: file) }

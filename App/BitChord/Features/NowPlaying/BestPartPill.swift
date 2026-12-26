@@ -18,17 +18,19 @@ struct ArtworkFootOverlay: View {
     @Environment(AppModel.self) private var app
     @Environment(AppSettings.self) private var settings
 
+    /// Nil under Pure Audio too: it stands Automix down, so there is nothing to report on.
+    private var automixLine: (@MainActor () -> String)? {
+        guard settings.effectiveAutomix else { return nil }
+        return { PlayerNerdStatsText.automixLine(player: player, inParty: model.party.inParty, song: song) }
+    }
+
     var body: some View {
         if visible && (settings.showBestPart || settings.showNerdStats) {
             VStack(spacing: 0) {
                 if settings.showNerdStats {
                     PlayerNerdStatsOverlay(
                         statsLine: PlayerNerdStatsText.line(PlayerQuality.snapshot(player: player)),
-                        automixLine: PlayerNerdStatsText.automixLine(
-                            smartFadeEnabled: settings.smartFadeEnabled,
-                            inParty: model.party.inParty,
-                            song: song
-                        ),
+                        automixLine: automixLine,
                         lockArt: app.currentCanvas.diagnostic
                     )
                 }

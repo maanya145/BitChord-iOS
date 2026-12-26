@@ -1,5 +1,6 @@
 import AVFoundation
 import BitChordCore
+import Foundation
 import MediaPlayer
 
 extension AudioPlayerEngine {
@@ -17,6 +18,9 @@ extension AudioPlayerEngine {
         }
         artwork.load(item.artworkURL) { [weak self] _ in self?.publishNowPlaying() }
         let art = artwork.loadedURL == item.artworkURL ? artwork.artwork : nil
+        // Wait for the still preview to settle before publishing a Canvas under its stable ID.
+        let clips = (art != nil || item.artworkURL == nil || artwork.failedURL == item.artworkURL)
+            ? storedAnimatedArtworks.filter { $0.itemID == nil || $0.itemID == item.id } : []
         let info = NowPlayingInfoBuilder.info(.init(
             item: item,
             position: position,
@@ -25,14 +29,7 @@ extension AudioPlayerEngine {
             rate: rate,
             subtitleOverride: nowPlayingSubtitle,
             artwork: art,
-            // The system re-reads the preview only behind a changed artworkID, and the id
-            // already counted the cover it was resolved with — so the first offer to the system
-            // must not go out while the still cover is still loading: that would lock a nil
-            // preview behind an id that never changes. The load's own re-publish below lands it
-            // the moment the still is there. A track with no cover, or whose cover failed to load,
-            // has no still left to wait for.
-            animatedArtworks: (art != nil || item.artworkURL == nil || artwork.failedURL == item.artworkURL)
-                ? storedAnimatedArtworks.filter { $0.itemID == nil || $0.itemID == item.id } : []
+            animatedArtworks: clips
         ))
         publisher.publish(info)
         publisher.publishPlaybackState(isPlaying: playWhenReady, hasItem: true)
@@ -85,18 +82,24 @@ extension AudioPlayerEngine {
         switch event {
         case .interruptionBegan:
             // The system has already silenced us; remember whether to come back.
+            canResumeOnBluetooth = false
             resumeAfterInterruption = playWhenReady
             if playWhenReady { pausePlayback() }
         case .interruptionEnded(let shouldResume):
             if shouldResume, resumeAfterInterruption { play() }
             resumeAfterInterruption = false
         case .outputDeviceUnavailable:
-            // Headphones out: pause, and don't come back on our own.
+            // A disconnect must never turn a prior manual pause into a resumable one.
             resumeAfterInterruption = false
             if playWhenReady {
                 PlaybackLog.info("output went away; pausing", about: currentItem?.trackID)
                 pausePlayback()
+                canResumeOnBluetooth = true
             }
+        case .bluetoothOutputConnected:
+            guard canResumeOnBluetooth, currentItem != nil, !playWhenReady, !isPlaying,
+                  !hasEnded, lastError == nil, shouldResumeOnBluetooth?() == true else { return }
+            play()
         case .mediaServicesReset:
             PlaybackLog.warning("media services were reset; rebuilding the players", about: currentItem?.trackID)
             recovery.mediaServicesCameBack()

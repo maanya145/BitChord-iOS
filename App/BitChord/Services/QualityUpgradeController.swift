@@ -129,16 +129,16 @@ final class QualityUpgradeController {
 
     /// How long a proof may take before the upgrade is let go (Android `UPGRADE_AUDITION_MS`),
     /// unless its copy is still arriving faster than it plays (see ``proof(of:stream:tag:against:)``).
-    static let proveTimeout: Duration = .seconds(20)
+    nonisolated static let proveTimeout: Duration = .seconds(20)
     /// How often a proof past ``proveTimeout`` looks at how much of its copy has arrived.
-    static let proveCheck: Duration = .seconds(1)
+    nonisolated static let proveCheck: Duration = .seconds(1)
     /// How long a proof past ``proveTimeout`` goes on with nothing new arriving: longer than a
     /// segment takes at the rate it plays, so only a fetch that has stopped (a dropped connection
     /// whose retry never lands) trips it.
-    static let proveStall: Duration = .seconds(10)
+    nonisolated static let proveStall: Duration = .seconds(10)
     /// The longest any proof runs, however its copy is arriving: past it the track has mostly
     /// played without the copy.
-    static let proveCeiling: Duration = .seconds(120)
+    nonisolated static let proveCeiling: Duration = .seconds(120)
 
     /// The proof's clock: ``proveTimeout``, ``proveCheck``, ``proveStall`` and ``proveCeiling``. A test
     /// runs the same rules on a shorter one rather than waiting out real minutes.
@@ -148,10 +148,10 @@ final class QualityUpgradeController {
         var stall: Duration
         var ceiling: Duration
     }
-    static let standardProof = ProofClock(timeout: proveTimeout, check: proveCheck, stall: proveStall, ceiling: proveCeiling)
+    nonisolated static let standardProof = ProofClock(timeout: proveTimeout, check: proveCheck, stall: proveStall, ceiling: proveCeiling)
     /// How much of the track must be left for a swap to be worth its fetch (Android
     /// `UPGRADE_MIN_REMAINING_MS`).
-    static let minRemaining: TimeInterval = 20
+    nonisolated static let minRemaining: TimeInterval = 20
     /// How long a swap can hold the standby deck: the engine's crossover deadline (8 s) and a margin.
     /// A crossfade or Automix due meanwhile is held back by the engine, so it has to start after.
     static let swapHold: TimeInterval = 10
@@ -282,7 +282,7 @@ final class QualityUpgradeController {
             guard player.sources.playingFromCache(for: song.videoId),
                   player.sources.playingCacheKey(for: song.videoId)?.rendition != "hifi-2",
                   SourceRegistry.parseTrackKey(song.videoId) == nil,
-                  PlaybackSourceFactory.localFileURL(of: song) == nil,
+                  !PlaybackSourceFactory.isLocalDeviceTrack(song),
                   player.sources.savedFile(song) == nil,
                   upgrade.couldStillUpgrade(song.videoId, uri: playbackURI(for: song)) else { return }
         }
@@ -453,6 +453,31 @@ final class QualityUpgradeController {
         lookForBetterCopy()
     }
 
+    /// Drops stale upgrade searches when enabled sources change, and cancels any running search if
+    /// no higher-ranked sources remain active.
+    func sourcesChanged(canSubstitute: Bool) {
+        if !canSubstitute {
+            var swapped = false
+            if case .upgraded? = status?.phase, status?.videoId == jobVideoId { swapped = true }
+            if job != nil, let id = jobVideoId, !swapped {
+                nerdStats.onLosslessRaceEnd(id)
+                job?.cancel()
+                job = nil
+                jobVideoId = nil
+                candidate = nil
+                if status?.videoId == id, status?.isUpgrading == true { status = nil }
+            }
+            if let playing = player?.currentSong {
+                if upgrade.isPending(playing.videoId) {
+                    forget(playing)
+                } else {
+                    nerdStats.onLosslessRaceEnd(playing.videoId)
+                }
+            }
+        }
+        Task { await upgrade.clearCompletedAnswers() }
+    }
+
     // MARK: The second look
 
     private func start(for song: Song, playing: StreamFormat?, generation: Int, adoptCached: Bool = false, afresh: Bool = false, quiet: Bool = false) {
@@ -485,12 +510,17 @@ final class QualityUpgradeController {
         }
         nerdStats.onLosslessRaceEnd(song.videoId)
         guard status?.videoId == song.videoId, status?.isUpgrading == true else { return }
+        if case .upgraded? = status?.phase { return }
         TrackLog.w("PlaybackPolicy", "upgrade look for '\(song.title)' ended without a verdict; unavailable", about: song.videoId)
         finish(song, phase: .unavailable)
     }
 
     private func lookForBetterCopy(_ song: Song, playing: StreamFormat?, generation: Int, adoptCached: Bool, afresh: Bool = false, quiet: Bool = false) async {
         var quiet = quiet
+        let preservedPhase: QualityUpgradeStatus.Phase? = {
+            guard generation > 1, status?.videoId == song.videoId, case .upgraded = status?.phase else { return nil }
+            return status?.phase
+        }()
         defer {
             if jobVideoId == song.videoId, !Task.isCancelled {
                 jobVideoId = nil
@@ -505,7 +535,12 @@ final class QualityUpgradeController {
         // row with no catalogue length waits as long as a cached one: with neither length the
         // search refuses to run, and its "nothing better" would stand for the rest of the play.
         let catalogued = QualityUpgrade.Target(song: song).durationSec != nil
-        let playingSeconds = await playingDuration(of: song, within: adoptCached || !catalogued ? Self.decoderWait : Self.decoderGrace)
+        let needsAdoption = adoptCached && !upgrade.isPending(song.videoId)
+        let playingSeconds = await playingDuration(
+            of: song,
+            within: adoptCached || !catalogued ? Self.decoderWait : Self.decoderGrace,
+            awaitingMeasurement: needsAdoption
+        )
         guard !Task.isCancelled else { return }
         Self.log("second look for '\(song.title)' starts: the decoder's length "
             + (playingSeconds.map { "(\(Int($0.rounded())) s)" } ?? "never came") + " after \(TrackLog.ms(since: waited))ms", song)
@@ -521,6 +556,13 @@ final class QualityUpgradeController {
             case .refused:
                 if status?.videoId == song.videoId, status?.isUpgrading == true { status = nil }
                 return
+            case .awaitingMeasurement:
+                guard afresh, upgrade.settledForLess(song.videoId, target: QualityUpgrade.Target(song: song), playing: nil) else {
+                    if status?.videoId == song.videoId, status?.isUpgrading == true { status = nil }
+                    return
+                }
+                floor = nil
+                status = QualityUpgradeStatus(videoId: song.videoId, phase: .searching)
             case .adopted(let adoptedFloor):
                 floor = adoptedFloor
                 // An adoption that turns out to be a look for the mix alone keeps its quiet —
@@ -547,14 +589,14 @@ final class QualityUpgradeController {
         Self.log("second look for '\(song.title)' answered in \(TrackLog.ms(since: searched))ms: "
             + (found.map { "\($0.format.summary) from \($0.sourceConfigId ?? "\($0.origin)")" } ?? "nothing better"), song)
         guard let found else {
-            finish(song, phase: .unavailable)
+            finishUnavailable(song, restoring: preservedPhase)
             return
         }
         // Found or shelved under a higher ceiling (on Wi-Fi, before the listener left it): asked again
         // here, before it costs data, and again before the cut (Android `swapIn`).
         guard upgrade.permitsForPlayback(found) else {
             Self.log("upgrade dropped: the quality ceiling no longer allows \(found.sourceConfigId ?? found.origin.rawValue)", song)
-            finish(song, phase: .unavailable)
+            finishUnavailable(song, restoring: preservedPhase)
             return
         }
         // The mix stopped being wanted while the look was open (the switch was flipped, a device
@@ -574,14 +616,14 @@ final class QualityUpgradeController {
         // Everything that must still be true before the audio is cut (Android `swapPointFor`).
         guard isStillPlaying(song), !isPinned(song.videoId) else {
             // Proved nothing yet, but the answer is good: kept for a return visit.
-            shelve(song, stream: found)
+            shelve(song, stream: found, fallback: preservedPhase)
             return
         }
         // Too little track left to be worth the fetch, or to swap before a transition: kept for a
         // replay rather than spent on the last seconds (Android `UPGRADE_MIN_REMAINING_MS`).
         guard roomToSwap(length: decoded ?? player.engine.duration) else {
             Self.log("upgrade shelved: too near the end of the track to swap", song)
-            shelve(song, stream: found)
+            shelve(song, stream: found, fallback: preservedPhase)
             return
         }
         let tag = generation <= 1 ? "hifi" : "hifi-\(generation)"
@@ -628,7 +670,7 @@ final class QualityUpgradeController {
         guard let warmed else {
             upgrade.endAudition(song.videoId)
             TrackLog.w("PlaybackPolicy", "upgrade dropped before it was heard: its opening didn't arrive in \(Self.proveTimeout)", about: song.videoId)
-            finish(song, phase: .unavailable)
+            finishUnavailable(song, restoring: preservedPhase)
             return
         }
         let proving = ContinuousClock.now
@@ -641,7 +683,7 @@ final class QualityUpgradeController {
         guard let proved, lengthsAgree(proved, reference) else {
             TrackLog.w("PlaybackPolicy", "upgrade dropped before it was heard: \(proved.map { "\($0)s against \(reference ?? 0)s" } ?? "it didn't open as promised")",
                        about: song.videoId)
-            finish(song, phase: .unavailable)
+            finishUnavailable(song, restoring: preservedPhase)
             return
         }
         // Never cut into a crossfade (the engine would bail the blend to a cut), nor the instant one
@@ -670,30 +712,30 @@ final class QualityUpgradeController {
             guard ready == true else {
                 TrackLog.w("PlaybackPolicy", "upgrade dropped before it was heard: \(Int(UpgradeWarm.windowAfter)) s past the playhead weren't on disk "
                            + (ready == nil ? "within \(Self.proveTimeout)" : "after the warm"), about: song.videoId)
-                finish(song, phase: .unavailable)
+                finishUnavailable(song, restoring: preservedPhase)
                 return
             }
         }
         guard isStillPlaying(song), !isPinned(song.videoId) else {
-            shelve(song, stream: found)
+            shelve(song, stream: found, fallback: preservedPhase)
             return
         }
         // A blend that began during the hold: the proof is kept for next time rather than thrown away.
         guard !crossfadeReading().isRunning else {
             Self.log("upgrade shelved: a crossfade was still running", song)
-            shelve(song, stream: found)
+            shelve(song, stream: found, fallback: preservedPhase)
             return
         }
         // The proof and the warm take seconds: long enough for the ceiling to drop under them, or the
         // track to near its end (Android asks both again right before `replaceMediaItem`).
         guard upgrade.permitsForPlayback(found) else {
             Self.log("upgrade dropped: the quality ceiling no longer allows \(found.sourceConfigId ?? found.origin.rawValue)", song)
-            finish(song, phase: .unavailable)
+            finishUnavailable(song, restoring: preservedPhase)
             return
         }
         guard roomToSwap(length: reference) else {
             Self.log("upgrade shelved: too near the end of the track to swap", song)
-            shelve(song, stream: found)
+            shelve(song, stream: found, fallback: preservedPhase)
             return
         }
 
@@ -714,7 +756,7 @@ final class QualityUpgradeController {
             upgrade.forget(song.videoId)
             upgrade.refuseUpgrades(song.videoId)
             if isStillPlaying(song) { player.reopenCurrent(onRendition: previousTag, stream: previousStream) }
-            finish(song, phase: .unavailable)
+            finishUnavailable(song, restoring: preservedPhase)
             return
         }
         // A lossy win while lossless was asked for: one more look, with this stream as the floor.
@@ -730,10 +772,17 @@ final class QualityUpgradeController {
     /// The queue moved off the track (or it was pinned) with a good answer in hand: the answer is
     /// kept for a return visit and the badge goes out, rather than reading "Upgrading quality"
     /// the next time this track plays.
-    private func shelve(_ song: Song, stream: ResolvedStream) {
+    private func shelve(_ song: Song, stream: ResolvedStream, fallback: QualityUpgradeStatus.Phase? = nil) {
         upgrade.shelve(song.videoId, stream: stream)
         nerdStats.onLosslessRaceEnd(song.videoId)
-        if status?.videoId == song.videoId, status?.isUpgrading == true { status = nil }
+        if status?.videoId == song.videoId, status?.isUpgrading == true {
+            status = fallback.map { QualityUpgradeStatus(videoId: song.videoId, phase: $0) }
+        }
+    }
+
+    private func finishUnavailable(_ song: Song, restoring fallback: QualityUpgradeStatus.Phase?) {
+        upgrade.unshelve(song.videoId)
+        finish(song, phase: fallback ?? .unavailable)
     }
 
     private func finish(_ song: Song, phase: QualityUpgradeStatus.Phase) {
@@ -749,7 +798,7 @@ final class QualityUpgradeController {
     /// one due meanwhile came late or as a hard cut. Unknown length is a yes.
     private func roomToSwap(length: TimeInterval?) -> Bool {
         guard let player, let length, length > 0 else { return true }
-        let transition = settings.smartFadeEnabled ? TimeInterval(AppSettings.crossfadeRange.upperBound) : TimeInterval(settings.crossfadeSeconds)
+        let transition = settings.effectiveAutomix ? TimeInterval(AppSettings.crossfadeRange.upperBound) : TimeInterval(settings.effectiveCrossfadeSeconds)
         let room = max(minRemaining, transition > 0 ? transition + Self.swapHold : 0)
         return length - player.engine.position >= room
     }
@@ -781,16 +830,25 @@ final class QualityUpgradeController {
     /// The stream resolves while the engine is still opening the item, when `engine.duration` is
     /// only the catalogue's figure (PlayableItem's placeholder); the decoder's own length lands when
     /// the item has opened, so the wait is for that (Android read `player.duration`).
-    private func playingDuration(of song: Song, within wait: Duration) async -> TimeInterval? {
+    private func playingDuration(of song: Song, within wait: Duration, awaitingMeasurement: Bool = false) async -> TimeInterval? {
         let deadline = ContinuousClock.now + wait
+        var knownDuration: TimeInterval?
         while ContinuousClock.now < deadline, !Task.isCancelled, isStillPlaying(song) {
-            if let player, player.engine.currentItem?.id == player.sources.engineItemID(for: song),
-               !player.engine.isBuffering, player.engine.duration > 0 {
-                return player.engine.duration
+            if let player,
+               let itemID = Optional(player.sources.engineItemID(for: song)),
+               player.engine.currentItem?.id == itemID,
+               !player.engine.isBuffering,
+               let decoded = player.engine.decodedDuration, decoded > 0 {
+                knownDuration = decoded
+                let measurementReady = !awaitingMeasurement
+                    || player.sources.facts.stream(for: itemID) != nil
+                    || (player.engine.stats?.itemID == itemID
+                        && player.engine.stats.flatMap({ PlayerNerdStatsText.mimeType(forCodec: $0.codec) }) != nil)
+                if measurementReady { return decoded }
             }
             try? await Task.sleep(for: .milliseconds(100))
         }
-        return nil
+        return knownDuration
     }
 
     private func isStillPlaying(_ song: Song) -> Bool {
@@ -806,8 +864,10 @@ final class QualityUpgradeController {
     // MARK: The cached-track half (Android `adoptCachedTrack`)
 
     private enum CachedAdoption {
-        /// Not a candidate (no decoder verdict yet, already lossless, or a blank target).
+        /// Not a candidate (already lossless/Atmos, saved download, or blank target).
         case refused
+        /// Playing from cache without decoder format measurement yet.
+        case awaitingMeasurement
         /// Now pending. The floor is how good the bytes already on disk measured — nil when
         /// nothing could say.
         case adopted(StreamFormat?)
@@ -825,6 +885,7 @@ final class QualityUpgradeController {
     /// data replacing a file the user deliberately saved.
     private func adoptCachedTrack(_ song: Song) async -> CachedAdoption {
         guard let player else { return .refused }
+        guard player.sources.savedFile(song) == nil else { return .refused }
         let itemID = player.sources.engineItemID(for: song)
         // The stats are sampled off the main actor, so they can land just after the decoder's
         // length that started this look.
@@ -837,8 +898,7 @@ final class QualityUpgradeController {
         // upgrade for the rest of the session.
         guard player.engine.currentItem?.id == itemID,
               let stats = player.engine.stats, stats.itemID == itemID,
-              let mime = PlayerNerdStatsText.mimeType(forCodec: stats.codec) else { return .refused }
-        guard player.sources.savedFile(song) == nil else { return .refused }
+              let mime = PlayerNerdStatsText.mimeType(forCodec: stats.codec) else { return .awaitingMeasurement }
         // Dolby Atmos is final: a kept Atmos copy playing from disk is not "less than lossless" to
         // be searched past and swapped for the same mix as a stream.
         guard !mime.contains("eac3") else { return .refused }
@@ -992,7 +1052,12 @@ final class QualityUpgradeController {
         var landed = false
         while ContinuousClock.now < deadline {
             guard let player, isStillPlaying(song) else { return true }
-            if player.engine.lastError?.itemID == player.engine.currentItem?.id, player.engine.lastError?.isPermanent == true { return false }
+            let expectedItemID = player.sources.engineItemID(for: song)
+            if let error = player.engine.lastError,
+               error.itemID == player.engine.currentItem?.id || error.itemID == expectedItemID,
+               error.isPermanent || !error.willRetry || (!player.engine.isLoadingItem && !player.engine.playWhenReady) {
+                return false
+            }
             let current = player.engine.currentItem?.id == player.sources.engineItemID(for: song)
             // The engine gave up on the copy (it was still opening at its deadline) and kept the one
             // playing: nothing was upgraded.
@@ -1006,8 +1071,8 @@ final class QualityUpgradeController {
                 guard (try? await Task.sleep(for: .milliseconds(100))) != nil else { return true }
                 continue
             }
-            if current, !player.engine.isBuffering, player.engine.duration > 0 {
-                return lengthsAgree(player.engine.duration, previousSeconds)
+            if current, !player.engine.isBuffering, let decoded = player.engine.decodedDuration, decoded > 0 {
+                return lengthsAgree(decoded, previousSeconds)
             }
             guard (try? await Task.sleep(for: .milliseconds(100))) != nil else { return true }
         }

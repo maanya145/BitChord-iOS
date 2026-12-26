@@ -15,6 +15,22 @@ APP="$DIR/Payload/BitChord.app"
 
 # --deep covers the extensions and frameworks; --strict rejects a bundle changed after signing.
 codesign --verify --deep --strict --verbose=2 "$APP"
+
+# Check the packaged values after Xcode expansion, including command-line overrides.
+CLIENT_ID=$(plutil -extract GOOGLE_DRIVE_CLIENT_ID raw -o - "$APP/Info.plist" 2>/dev/null || true)
+if [[ -n "$CLIENT_ID" ]]; then
+  if [[ ! "$CLIENT_ID" =~ ^[0-9]+-[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$ ]]; then
+    echo "Missing or invalid GOOGLE_DRIVE_CLIENT_ID. Configure the iOS client in Local.xcconfig." >&2
+    exit 1
+  fi
+  CALLBACK="com.googleusercontent.apps.${CLIENT_ID%.apps.googleusercontent.com}"
+  if ! /usr/libexec/PlistBuddy -c "Print CFBundleURLTypes" "$APP/Info.plist" |
+    awk -v scheme="$CALLBACK" '$1 == "CFBundleURLSchemes" { inList=1 } /}/ { inList=0 } inList && $1 == scheme { found=1 } END { exit !found }'; then
+    echo "GOOGLE_DRIVE_CALLBACK_SCHEME must match the iOS client's REVERSED_CLIENT_ID." >&2
+    exit 1
+  fi
+  echo "Google Drive client and callback match."
+fi
 for b in "$APP" "$APP"/PlugIns/*.appex; do
   echo "== $(basename "$b")"
   codesign -dv "$b" 2>&1 | grep -E '^(Identifier|Signature|Format)=' || true

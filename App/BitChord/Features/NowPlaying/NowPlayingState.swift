@@ -289,7 +289,7 @@ struct PlayerHeroState: Equatable {
 enum NowPlayingLayout {
     /// The player's side margin (Android's `PLAYER_GUTTER`).
     static let gutter: CGFloat = 30
-    /// The widest the player's column gets on a big window.
+    /// Standard column width, also used to determine the full-bleed artwork cutoff.
     static let maxWidth: CGFloat = 560
     /// The least a landscape window has to offer before the player splits into two columns.
     static let landscapeMinWidth: CGFloat = 560
@@ -315,10 +315,10 @@ enum NowPlayingLayout {
         width <= maxWidth + gutter * 2
     }
 
-    /// The expanded sleeve's side: square, bounded by whichever axis runs out first once the
+    /// The expanded sleeve’s width, bounded by whichever axis runs out first once the
     /// credits and the gap above them have had theirs.
-    static func sleeveSide(width: CGFloat, height: CGFloat) -> CGFloat {
-        max(min(width, height - artTitleGap - headerHeight), thumbSize)
+    static func sleeveSide(width: CGFloat, height: CGFloat, aspect: CGFloat = 1) -> CGFloat {
+        max(min(width, (height - artTitleGap - headerHeight) * aspect), thumbSize)
     }
 }
 
@@ -348,9 +348,10 @@ enum PlayerTime {
     }
 
     /// Elapsed and "-remaining" for a handle at `fraction` of `duration`.
-    static func labels(fraction: Double, duration: TimeInterval) -> (elapsed: String, remaining: String) {
+    /// With `showTotal` the second label is the whole length instead (Android's show_total_duration).
+    static func labels(fraction: Double, duration: TimeInterval, showTotal: Bool = false) -> (elapsed: String, remaining: String) {
         let elapsed = max(duration, 0) * min(max(fraction, 0), 1)
-        return (format(elapsed), "-" + format(max(duration, 0) - floor(elapsed)))
+        return (format(elapsed), showTotal ? format(max(duration, 0)) : "-" + format(max(duration, 0) - floor(elapsed)))
     }
 }
 

@@ -1,4 +1,5 @@
 import AVFoundation
+import BitChordCore
 import CryptoKit
 import Foundation
 import ImageIO
@@ -105,6 +106,9 @@ enum NowPlayingInfoBuilder {
         ]
         if let album = snapshot.item.album, !album.isEmpty {
             info[MPMediaItemPropertyAlbumTitle] = album
+        }
+        if let isExplicit = snapshot.item.song?.isExplicit {
+            info[MPMediaItemPropertyIsExplicit] = isExplicit
         }
         if snapshot.duration > 0 {
             info[MPMediaItemPropertyPlaybackDuration] = snapshot.duration
@@ -281,14 +285,12 @@ final class NowPlayingArtworkLoader {
     /// success, with nil when the cover cannot be fetched or decoded.
     func load(_ url: URL?, completion: @escaping @MainActor (MPMediaItemArtwork?) -> Void) {
         guard url != loadedURL else { return }
-        task?.cancel()
+        cancel()
         loadedURL = url
-        artwork = nil
-        failedURL = nil
         guard let url else { return }
         let session = self.session
         task = Task { [weak self] in
-            let data = try? await session.data(from: url).0
+            let data = await Self.coverBytes(at: url, session: session)
             guard !Task.isCancelled, let self, self.loadedURL == url else { return }
             guard let data, let artwork = Self.artwork(from: data) else {
                 self.failedURL = url
@@ -314,6 +316,20 @@ final class NowPlayingArtworkLoader {
         loadedURL = nil
         artwork = nil
         failedURL = nil
+    }
+
+    nonisolated private static func coverBytes(at url: URL, session: URLSession) async -> Data? {
+        do {
+            if url.isFileURL { return try Data(contentsOf: url, options: .mappedIfSafe) }
+            let (data, response) = try await session.musicSession().data(from: url)
+            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                throw URLError(.badServerResponse)
+            }
+            return data
+        } catch {
+            if !Task.isCancelled { DebugLog.d("LockArtwork", "Unable to load cover") }
+            return nil
+        }
     }
 
     nonisolated static func artwork(from data: Data) -> MPMediaItemArtwork? {

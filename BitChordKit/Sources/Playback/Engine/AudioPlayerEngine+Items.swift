@@ -11,6 +11,7 @@ extension AudioPlayerEngine {
     /// (no announcement, and the retry budget carries over).
     func openItem(_ item: PlayableItem, at start: TimeInterval, reason: ItemChangeReason?, source: PlayableItem.Source? = nil) {
         loadGeneration += 1
+        pendingAdvancedFailure = nil
         let generation = loadGeneration
         // The item's own preload, still opening it (a skip or a track end that came first): the load
         // joins that open before the preload lets go of it. Cancelled first, the preload was its only
@@ -124,13 +125,19 @@ extension AudioPlayerEngine {
     }
 
     /// Where `entry`'s audio should go as things stand. Atmos never gets a tap; lossless gets one
-    /// only while the DSP chain would change it; everything else is processed (the tap also feeds
+    /// for active DSP or a reserved stereo tap; everything else is processed (the tap also feeds
     /// the live silence detector).
     func desiredSignalPath(for entry: DeckEntry, on deck: PlaybackDeck) -> PlaybackSignalPath {
+        // Keep the native Atmos path. For stereo, bypass the tap even for lossy sources.
         switch entry.content {
         case .dolbyAtmos:
             return .spatialPassthrough
+        case _ where bypassProcessing:
+            return .bitTransparent
         case .lossless:
+            if standbyStereoTap, entry.trackFormat.channels == 2, entry.audioTrack != nil {
+                return .processed
+            }
             let alters = deck.binding.processor?.altersSignal(for: entry.item, loudnessDb: entry.loudnessDb) ?? false
             return alters ? .processed : .bitTransparent
         case .lossy:
@@ -334,7 +341,9 @@ extension AudioPlayerEngine {
         let next = delegate?.audioPlayerEngine(self, itemAfter: current)
         upcomingItem = next
         crossfade.onUpcomingChanged(to: next?.id)
+        updateAdvancePolicy()
         preloadUpcoming()
+        syncBackgroundLoops()
     }
 
     /// Queues the upcoming item on the session deck. Deferred until the current item's entry is on
@@ -384,14 +393,27 @@ extension AudioPlayerEngine {
         switch event {
         case .advanced(let from, let to):
             guard deck === active else { return }
+            let generation = loadGeneration
             itemEnded(from) { [self] in
+                guard active === deck, deck.current === to else {
+                    pendingAdvancedFailure = nil
+                    return
+                }
+                let deferredFailure = pendingAdvancedFailure
+                pendingAdvancedFailure = nil
                 crossfade.onActiveAdvanced()
                 itemBecameCurrent(to.item, reason: to.item.id == from.item.id ? .repeated : .ended)
                 entryBecameCurrent(to)
+                if let deferredFailure, deferredFailure.generation == generation, deferredFailure.itemID == to.item.id {
+                    handleFailure(itemID: to.item.id, error: deferredFailure.error)
+                }
             }
         case .endedWithoutAdvancing(let entry):
             // The outgoing deck of a crossfade ending is the controller's business.
             guard deck === active, entry === deck.current else { return }
+            // A blend whose incoming track is already heard carries on with it. A standby that missed
+            // its cue is released before the queued copy advances.
+            guard !crossfade.onActiveEnded() else { return }
             itemEnded(entry) { [self] in currentEnded(entry) }
         case .itemReady(let entry):
             guard deck === active, entry === deck.current else { return }
@@ -405,7 +427,13 @@ extension AudioPlayerEngine {
                 mediaServicesFailed(error)
             } else if deck === active {
                 if entry === deck.current {
-                    handleFailure(itemID: entry.item.id, error: error)
+                    if entry.item.id == currentItem?.id {
+                        handleFailure(itemID: entry.item.id, error: error)
+                    } else {
+                        // `.advanced` moved the deck to `to` while `itemEnded(from)`'s async cache
+                        // check is still running; hold `to`'s failure until `to` is promoted.
+                        pendingAdvancedFailure = (itemID: entry.item.id, generation: loadGeneration, error: error)
+                    }
                 } else if entry === deck.queued {
                     deck.removeQueued()
                     PlaybackLog.warning("queued \(entry.item.id) failed: \(error)", about: entry.item.trackID, error: error)

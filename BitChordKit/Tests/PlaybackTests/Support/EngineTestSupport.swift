@@ -94,7 +94,7 @@ final class RecordingProcessor: PlaybackAudioProcessor, @unchecked Sendable {
     private var _frames = 0
     private var _formats: [AudioTapFormat] = []
     private var _begun: [(id: String, loudnessDb: Double?)] = []
-    private var _filters: [TransitionFilterCutoffs] = []
+    private var _effects: [TransitionEffects] = []
     private var _peak: Float = 0
     private var _positions: [Int64] = []
     /// Multiplies every sample, to prove the processor's output is what plays.
@@ -110,7 +110,7 @@ final class RecordingProcessor: PlaybackAudioProcessor, @unchecked Sendable {
     var frames: Int { lock.withLock { _frames } }
     var formats: [AudioTapFormat] { lock.withLock { _formats } }
     var begunItems: [(id: String, loudnessDb: Double?)] { lock.withLock { _begun } }
-    var filters: [TransitionFilterCutoffs] { lock.withLock { _filters } }
+    var effects: [TransitionEffects] { lock.withLock { _effects } }
     var peak: Float { lock.withLock { _peak } }
     /// The source frame position of every buffer that reported one.
     var framePositions: [Int64] { lock.withLock { _positions } }
@@ -142,8 +142,8 @@ final class RecordingProcessor: PlaybackAudioProcessor, @unchecked Sendable {
         }
     }
 
-    func setTransitionFilter(_ cutoffs: TransitionFilterCutoffs) {
-        lock.withLock { _filters.append(cutoffs) }
+    func setTransitionEffects(_ effects: TransitionEffects) {
+        lock.withLock { _effects.append(effects) }
     }
 
     func altersSignal(for item: PlayableItem, loudnessDb: Double?) -> Bool { alters }

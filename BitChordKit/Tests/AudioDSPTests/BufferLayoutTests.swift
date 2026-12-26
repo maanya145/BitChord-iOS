@@ -118,7 +118,7 @@ final class BufferLayoutTests: XCTestCase {
                                                                   bandsDb: EqualizerPreset.electronic.bandsDb),
                                      spatialAudio: true, loudnessNormalization: true, skipSilence: true))
         chain.loudness.setTrackLoudness(-1.5)
-        chain.transition.setCutoffs(lowPassHz: 9_000, highPassHz: 80)
+        chain.transition.apply(TransitionEffects(lowPassHz: 9_000, highPassHz: 80))
         chain.configure(sampleRate: sampleRate, channelCount: 2)
         return chain
     }

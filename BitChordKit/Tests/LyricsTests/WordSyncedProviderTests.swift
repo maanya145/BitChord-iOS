@@ -4,11 +4,48 @@ import XCTest
 /// The wire formats the smaller providers use (ported from Android's `ProviderLyricsTest`).
 final class ProviderLyricsFormatTests: XCTestCase {
 
-    func testAllThirteenProvidersAreExposed() {
-        XCTAssertEqual(LyricsSource.allCases.count, 13)
+    func testAllFourteenProvidersAreExposed() {
+        XCTAssertEqual(LyricsSource.allCases.count, 14)
+        XCTAssertTrue(LyricsSource.spicyLyrics.wordSynced)
+        XCTAssertTrue(LyricsSource.lrcLib.wordSynced)
         for source in [LyricsSource.lrcRed, .betterLyricsPortato, .megalobiz, .youtubeTranscript, .youtubeMusic] {
             XCTAssertTrue(LyricsSource.allCases.contains(source))
         }
+    }
+
+    func testDuetTagsFollowPlaybackOrderAndRepeatedWordsKeepTheirTiming() {
+        let lrc = """
+        [00:03.00] V2: It&#x27;s &amp; ours
+        [00:01.00][00:05.00]v1:<00:01.00>First <00:01.50>voice<00:02.00>
+        """
+        for lines in [LRCFormat.parse(lrc).sung, EnhancedLRC.parse(lrc).sung] {
+            XCTAssertEqual(lines.map(\.text), ["First voice", "It's & ours", "First voice"])
+            XCTAssertEqual(lines.map(\.alignment), [.start, .end, .start])
+            XCTAssertEqual(lines.last?.words.map(\.startMs), [5_000, 5_500])
+        }
+    }
+
+    func testTaggedSilenceStartsAfterTheBackingVocal() {
+        let lines = EnhancedLRC.parse("""
+        [00:01.00]<00:01.00>lead<00:02.00>
+        [bg:<00:01.50>echo<00:03.00>]
+        [00:09.00]<00:09.00>again<00:10.00>
+        """)
+        XCTAssertEqual(lines.filter(\.isGap).map(\.timeMs), [3_000])
+    }
+
+    func testPrivateFieldKeepsDuetSidesAndDecodesEntitiesOnce() {
+        let lines = [LyricLine(timeMs: 1_000, text: "A &amp; <R>", alignment: .end)]
+        XCTAssertEqual(LRCFormat.parse(LRCFormat.enhancedLRC(from: lines)).sung, lines)
+        XCTAssertEqual(EnhancedLRC.decodeEntities("&#38;apos;"), "&apos;")
+    }
+
+    func testLRCLIBUsesWordTimingsOverPlainLRC() throws {
+        let answer = #"{"hasWordSync":true,"syncedLyrics":"[00:01.00]fallback","lyricsfile":"lines:\n- text: sing along\n  start_ms: 1000\n  words:\n  - text: sing\n    start_ms: 1000\n  - text: along\n    start_ms: 1400\n    end_ms: 2000"}"#
+        let line = try XCTUnwrap(LrcLibProvider.lines(inExactAnswer: answer)?.sung.first)
+        XCTAssertEqual(line.text, "sing along")
+        XCTAssertEqual(line.words.map(\.startMs), [1_000, 1_400])
+        XCTAssertEqual(line.words.last?.endMs, 2_000)
     }
 
     func testJSONWrappedTTMLKeepsAppleWordTiming() throws {
@@ -45,10 +82,12 @@ final class ProviderLyricsFormatTests: XCTestCase {
     func testYRCGluesSyllablesWrittenWithoutASpaceIntoOneWord() throws {
         let line = try XCTUnwrap(KaraokeLRC.parse("[31000,1600](31000,839,0)glass (31839,157,0)lan(31996,533,0)tern").sung.first)
         XCTAssertEqual(line.text, "glass lantern")
-        XCTAssertEqual(line.words, [
+        XCTAssertEqual(line.words.map { LyricWord(startMs: $0.startMs, endMs: $0.endMs, text: $0.text) }, [
             LyricWord(startMs: 31_000, endMs: 31_839, text: "glass"),
             LyricWord(startMs: 31_839, endMs: 32_529, text: "lantern"),
         ])
+        // The sweep keeps the syllables' own times: "lan" is done here, a quarter of the way through the word.
+        XCTAssertEqual(line.revealedChars(31_996), 9, accuracy: 0.01)
     }
 
     func testQRCInAScriptWithoutSpacesKeepsAWordPerStamp() throws {

@@ -18,6 +18,11 @@ public final class LyricsSession {
     /// the file itself — what the file records is the lyrics, not which service they came
     /// from months ago.
     public private(set) var source: LyricsSource?
+    public var spicyCredit: SpicyLyricsCredit? {
+        source == .spicyLyrics ? results[.spicyLyrics]?.spicyCredit : nil
+    }
+    public var allowsExport: Bool { source != .spicyLyrics }
+
     /// Whether the lookup for the current track has finished. `lines` alone can't tell
     /// "still looking" from "looked, found nothing" — both are nil — and the player needs
     /// that distinction to say "Lyrics not available" only once it actually means it.
@@ -51,6 +56,8 @@ public final class LyricsSession {
     /// one.
     private var loadedFor: LoadKey?
     private var generation = 0
+    private var betterLyricsExpiry: Date?
+    private var spicyGeneration = 0
     private var currentTrack: LyricsTrack?
     /// The track the lines are for.
     public var videoId: String? { currentTrack?.videoId }
@@ -95,7 +102,11 @@ public final class LyricsSession {
         // matched again for the new length.
         let relength = loadedFor == key && !sources.isEmpty
             && abs(track.durationMs - (currentTrack?.durationMs ?? 0)) > Self.sameLengthMs
-        if loadedFor == key && !relength { return }
+        if loadedFor == key && !relength {
+            refreshConnection()
+            return
+        }
+        betterLyricsExpiry = BetterLyricsConnection.shared.expiresAt
         // The length landing or moving under a remembered pick changes nothing on screen: the pick
         // stays, and its provider is asked again for that length.
         if var waited = loadedFor, waited.awaitingLength || relength, let chosen = chosenSource, let picked = results[chosen] {
@@ -123,7 +134,9 @@ public final class LyricsSession {
         chosenSource = nil
         manualLookups.values.forEach { $0.cancel() }
         manualLookups.removeAll()
+        let carriedCredit = carriesOn && source == .spicyLyrics ? results[.spicyLyrics] : nil
         results.removeAll()
+        results[.spicyLyrics] = carriedCredit
         providerStates = Self.untouched
         // Carried on, it is the same song, and its own offset keeps timing the lines left up.
         if !carriesOn {
@@ -139,6 +152,7 @@ public final class LyricsSession {
             return
         }
         if !carriesOn { isChecked = false }
+        let spicyGeneration = spicyGeneration
         let onEvent = eventHandler(generation: generation)
         lookup = Task { [weak self, repository, embedded] in
             // The listener's own pick for this song first: chosen on purpose, and on the device,
@@ -184,12 +198,42 @@ public final class LyricsSession {
             guard let self, self.generation == generation, !Task.isCancelled else { return }
             // The file's own words beat a stranger's untimed copy; only timing, or a provider
             // the listener picked by hand, displaces them.
+            if found?.source == .spicyLyrics, self.spicyGeneration != spicyGeneration {
+                self.isChecked = true
+                return
+            }
             let selected = self.selectedSource.flatMap { self.results[$0] }
                 ?? found.flatMap { embeddedPlain == nil || $0.isTimed ? $0 : nil }
             self.lines = selected?.lines ?? embeddedPlain
             self.source = selected?.source
             self.isChecked = true
         }
+    }
+
+    /// Verification can expire while the player is between copies with no new length to match.
+    public func refreshConnection() {
+        refreshConnection(to: BetterLyricsConnection.shared.expiresAt)
+    }
+
+    func refreshConnection(to expiry: Date?) {
+        guard let track = currentTrack, betterLyricsExpiry != expiry else { return }
+        betterLyricsExpiry = expiry
+        spicyGeneration += 1
+        manualLookups.removeValue(forKey: .spicyLyrics)?.cancel()
+        results[.spicyLyrics] = nil
+        providerStates[.spicyLyrics] = .notFetched
+        if selectedSource == .spicyLyrics { selectedSource = chosenSource }
+
+        // A verified result that disappeared needs a replacement. Leave other lyrics
+        // and completed picker rows alone, including when verification was manual.
+        guard source == .spicyLyrics || (lines == nil && selectedSource == nil
+            && currentPreferences.activeSources.contains(.spicyLyrics)) else { return }
+        let hits = results
+        let states = providerStates.filter { $0.value != .fetching }
+        loadedFor = nil
+        load(track, preferences: currentPreferences)
+        results.merge(hits) { current, _ in current }
+        providerStates.merge(states) { _, previous in previous }
     }
 
     /// Forgets the current track (e.g. playback stopped).
@@ -211,10 +255,11 @@ public final class LyricsSession {
     }
 
     /// Picks a provider from the player's sheet. Completed hits are applied from memory;
-    /// misses are inert; only an untouched provider goes online. Once its lyrics show, the pick
+    /// misses and untouched providers go online. Once its lyrics show, the pick
     /// is remembered for the song.
     public func selectProvider(_ source: LyricsSource) {
         guard let track = currentTrack else { return }
+        if source == .spicyLyrics { refreshConnection() }
         switch providerStates[source] ?? .notFetched {
         case .found:
             selectedSource = source
@@ -222,11 +267,14 @@ public final class LyricsSession {
         case .fetching:
             // Applied as soon as the already-running automatic attempt completes.
             selectedSource = source
-        case .notFetched:
+        case .notFetched, .notFound:
             selectedSource = source
+            // Verification restarts the automatic lookup, which may still be identifying the recording.
+            if source == .spicyLyrics, !isChecked, track.localFileURL == nil, track.durationMs > 0,
+               currentPreferences.activeSources.contains(source), providerStates[source] == .notFetched {
+                return
+            }
             fetch(source, for: track, generation: generation)
-        case .notFound:
-            break
         }
     }
 
@@ -235,17 +283,21 @@ public final class LyricsSession {
         let onEvent = eventHandler(generation: generation)
         manualLookups[source] = Task { [weak self, repository] in
             _ = await repository.lyrics(from: source, for: track, onEvent: onEvent)
-            if let self, self.generation == generation { self.manualLookups[source] = nil }
+            if let self, self.generation == generation, !Task.isCancelled { self.manualLookups[source] = nil }
         }
     }
 
     /// Provider events for one generation, applied on the main actor in the order each
     /// provider's own task reports them.
     private func eventHandler(generation: Int) -> @Sendable (LyricsProviderEvent) async -> Void {
-        { [weak self] event in await self?.handle(event, generation: generation) }
+        let spicyGeneration = spicyGeneration
+        return { [weak self] event in
+            await self?.handle(event, generation: generation, spicyGeneration: spicyGeneration)
+        }
     }
 
-    private func handle(_ event: LyricsProviderEvent, generation: Int) {
+    private func handle(_ event: LyricsProviderEvent, generation: Int, spicyGeneration: Int) {
+        if event.source == .spicyLyrics, spicyGeneration != self.spicyGeneration { return }
         guard generation == self.generation else { return }
         switch event {
         case .started(let source):
@@ -270,11 +322,17 @@ public final class LyricsSession {
         }
     }
 
-    /// Forgets the provider remembered for this song and looks it up again the automatic way.
+    private var hasSessionOverride: Bool { selectedSource == .spicyLyrics && source == .spicyLyrics }
+
+    public var canReturnToAutomatic: Bool { hasSessionOverride || chosenSource != nil }
+
+    /// Undo a session override first. A saved choice can be cleared when it is active.
     public func forgetChoice() {
-        guard let track = currentTrack, chosenSource != nil else { return }
-        songChoice.picked = nil
-        repository.store?.saveChoice(songChoice, for: track.videoId)
+        guard let track = currentTrack, canReturnToAutomatic else { return }
+        if !hasSessionOverride {
+            songChoice.picked = nil
+            repository.store?.saveChoice(songChoice, for: track.videoId)
+        }
         loadedFor = nil
         load(track, preferences: currentPreferences)
     }
@@ -295,6 +353,8 @@ public final class LyricsSession {
     private func choose(_ result: LyricsResult) {
         show(result)
         guard let track = currentTrack else { return }
+        // Verified lyrics are for this session only. Leave any saved choice intact.
+        guard allowsExport else { return }
         chosenSource = result.source
         songChoice.picked = result
         repository.store?.saveChoice(songChoice, for: track.videoId)

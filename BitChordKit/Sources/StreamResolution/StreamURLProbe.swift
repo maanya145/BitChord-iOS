@@ -24,6 +24,13 @@ struct StreamURLProbe: Sendable {
         case unreachable
     }
 
+    /// Preserve the distinction between denied access, stale URLs and transport errors.
+    struct Check: Equatable, Sendable {
+        let verdict: Verdict
+        var statusCode: Int?
+        static let unreachable = Check(verdict: .unreachable)
+    }
+
     let session: URLSession
     /// Short, because waiting out a long timeout is indistinguishable from the stall being tested for.
     var timeout: TimeInterval = 6
@@ -47,6 +54,10 @@ struct StreamURLProbe: Sendable {
     }
 
     func probe(_ url: URL, headers: [String: String], videoId: String? = nil) async -> Verdict {
+        await check(url, headers: headers, videoId: videoId).verdict
+    }
+
+    func check(_ url: URL, headers: [String: String], videoId: String?) async -> Check {
         let range = Self.probeRange(for: url)
         var request = URLRequest(url: url)
         request.cachePolicy = .reloadIgnoringLocalCacheData
@@ -56,10 +67,15 @@ struct StreamURLProbe: Sendable {
         let session = self.session
         let timeout = self.timeout
 
-        return await withTaskGroup(of: Verdict?.self) { group in
+        return await withTaskGroup(of: Check?.self) { group in
             group.addTask { await Self.read(request, session: session, videoId: videoId) }
             group.addTask {
-                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                do {
+                    try await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                } catch {
+                    // The media request finished before the deadline.
+                    return nil
+                }
                 return nil
             }
             let first = await group.next() ?? nil
@@ -73,48 +89,42 @@ struct StreamURLProbe: Sendable {
         }
     }
 
-    private static func read(_ request: URLRequest, session: URLSession, videoId: String?) async -> Verdict {
-        let range = request.value(forHTTPHeaderField: "Range") ?? "-"
+    private static func read(_ request: URLRequest, session: URLSession, videoId: String?) async -> Check {
+        // Enough to tell why a URL failed. The signed URL and its headers stay out of the shareable log.
+        let itag = request.url?.streamQueryValue("itag") ?? "?"
         let client = request.url?.streamQueryValue("c") ?? "?"
-        let ipKind: String
-        if let ip = request.url?.streamQueryValue("ip") {
-            ipKind = ip.contains(":") ? "v6" : "v4"
-        } else {
-            ipKind = "?"
+        let address = request.url?.streamQueryValue("ip").map { $0.contains(":") ? "v6" : "v4" } ?? "?"
+        func report(_ what: String) {
+            TrackLog.w("Streams", "Audio check itag \(itag): \(what) client=\(client) ip=\(address)", about: videoId)
         }
         do {
-            let (bytes, response) = try await session.bytes(for: request)
+            let (bytes, response) = try await session.musicSession().bytes(for: request)
+            // Stop the multi-megabyte transfer once the sample has answered the check.
+            defer { bytes.task.cancel() }
             guard let http = response as? HTTPURLResponse else { return .unreachable }
             let code = http.statusCode
-            let type = http.value(forHTTPHeaderField: "Content-Type") ?? ""
-            if refusalCodes.contains(code) {
-                TrackLog.w(StreamResolver.logCategory, "probe refused: HTTP \(code) type=\(type.isEmpty ? "-" : type) range=\(range) c=\(client) ip=\(ipKind)", about: videoId)
-                return .refused
-            }
-            if !(200...299).contains(code) && code != 416 {
-                TrackLog.w(StreamResolver.logCategory, "probe unreachable: HTTP \(code) type=\(type.isEmpty ? "-" : type) range=\(range) c=\(client) ip=\(ipKind)", about: videoId)
+            let type = http.mimeType?.lowercased() ?? "unknown"
+            guard (200...299).contains(code), type.hasPrefix("audio/") else {
+                report("HTTP \(code), \(type)")
+                if refusalCodes.contains(code) || code == 416 || (200...299).contains(code) {
+                    return Check(verdict: .refused, statusCode: code)
+                }
                 return .unreachable
-            }
-            // A refusal dressed as a success: an error page, or the consent/captcha
-            // interstitial, rather than audio.
-            if !type.hasPrefix("audio/") {
-                TrackLog.w(StreamResolver.logCategory, "probe refused: HTTP \(code) type=\(type.isEmpty ? "-" : type) range=\(range) c=\(client) ip=\(ipKind)", about: videoId)
-                return .refused
             }
             // Headers can arrive long before a body that never does. Insisting on the bytes is
             // the point: a trickle that yields its first byte and stalls is a failure too.
             var received: Int64 = 0
             for try await _ in bytes {
                 received += 1
-                if received >= readBytes { return .ok }
+                if received >= readBytes { return Check(verdict: .ok, statusCode: code) }
             }
-            TrackLog.w(StreamResolver.logCategory, "probe unreachable: short body (\(received)B) HTTP \(code) range=\(range) c=\(client) ip=\(ipKind)", about: videoId)
+            report("HTTP \(code), stopped after \(received) bytes")
             return .unreachable
         } catch {
             // Cancelled by `probe` when its timeout wins, which it logs itself.
             if !(error is CancellationError), !Task.isCancelled {
                 streamLog.warning("probe failed: \(error.localizedDescription, privacy: .public)")
-                TrackLog.w(StreamResolver.logCategory, "probe unreachable: \(error.localizedDescription) range=\(range) c=\(client) ip=\(ipKind)", about: videoId)
+                report(error.localizedDescription)
             }
             return .unreachable
         }

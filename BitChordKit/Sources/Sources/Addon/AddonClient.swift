@@ -7,6 +7,8 @@ import BitChordCore
 /// something retrying won't fix, unavailability is a server having a bad minute, and not-found is
 /// the protocol's way of saying "I don't hold that" — a miss, not a fault.
 public enum AddonError: LocalizedError, Hashable, Sendable {
+    /// The server explicitly challenged the app with WWW-Authenticate: BitChord.
+    case verificationRequired
     /// Android `AddonException`: the addon or its URL is wrong in a way retrying won't fix.
     case rejected(String)
     /// Android `AddonUnavailable`: down, overloaded, rate limiting. Worth asking again next track.
@@ -16,6 +18,7 @@ public enum AddonError: LocalizedError, Hashable, Sendable {
 
     public var errorDescription: String? {
         switch self {
+        case .verificationRequired: return AddonClient.bitChordAuthUnsupportedReason
         case .rejected(let reason), .unavailable(let reason): return reason
         case .notFound: return "Not held by this addon"
         }
@@ -33,6 +36,7 @@ final class AddonClient: @unchecked Sendable {
     let baseUrl: String
 
     private let session: URLSession
+    private let sourceID: String?
     private let atmosWanted: @Sendable () async -> Bool
     private let manifests: SharedCalls<AddonManifest>
     private let searches: SharedCalls<AddonSearchResponse>
@@ -43,19 +47,27 @@ final class AddonClient: @unchecked Sendable {
     /// behind it too, and the addon gets the quiet it asked for.
     private let quietLock = NSLock()
     private var quietUntil: Date = .distantPast
+    /// Learned when an endpoint rejects requests with `401` + `WWW-Authenticate: BitChord`.
+    private var authRejected = false
     /// The derived request parameters, per tier, with when they were derived. See `settings(for:)`.
     private var settingsMemo: [String: (at: Date, params: [(String, String)])] = [:]
     /// Long enough to cover one resolve's burst of settings calls, short enough that a fresh
     /// manifest (new TTL) is picked up on the very next look.
     private static let settingsMemoLifetime: TimeInterval = 1
 
+    var learnedAuthRejection: Bool {
+        quietLock.withLock { authRejected }
+    }
+
     init(
         baseUrl rawBaseUrl: String,
         session: URLSession,
+        sourceID: String? = nil,
         atmosWanted: @escaping @Sendable () async -> Bool
     ) {
         baseUrl = Self.normalizeBase(rawBaseUrl)
         self.session = session
+        self.sourceID = sourceID
         self.atmosWanted = atmosWanted
         let log: @Sendable (String) -> Void = { SourcesLog.d($0) }
         manifests = SharedCalls(ttl: Self.manifestTTL, log: log)
@@ -106,10 +118,15 @@ final class AddonClient: @unchecked Sendable {
 
     /// Tracks the addon holds for `query`. The protocol has no limit parameter; trimming is the
     /// caller's job.
-    func search(_ query: String, tier: String) async -> Result<[AddonTrack], Error> {
+    /// `title` and `artist`, when known, go beside `q` as their own parameters so an addon can tell
+    /// two recordings of one title apart; an addon that doesn't read them ignores them.
+    func search(_ query: String, tier: String, title: String = "", artist: String = "") async -> Result<[AddonTrack], Error> {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return .success([]) }
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedArtist = artist.trimmingCharacters(in: .whitespacesAndNewlines)
         let params = await settings(for: tier)
+            + [("title", title.trimmingCharacters(in: .whitespacesAndNewlines)), ("artist", artist.trimmingCharacters(in: .whitespacesAndNewlines))].filter { !$0.1.isEmpty }
         guard let url = endpoint(["search"], params + [("q", trimmed)]) else {
             return .failure(AddonError.rejected("That is not a usable address"))
         }
@@ -117,7 +134,7 @@ final class AddonClient: @unchecked Sendable {
         // The parameters are in the key because they are in the request: the same query at a
         // different quality is a different question.
         return await searches.get(
-            sharedCallKey(trimmed, Self.describe(params)),
+            sharedCallKey(trimmed, trimmedTitle, trimmedArtist, Self.describe(params)),
             describe: { "▶ addon search(\(Self.redact(base))) q=\"\(trimmed)\" tier=\(tier)" }
         ) { [self] in
             await fetch(url, as: AddonSearchResponse.self)
@@ -187,7 +204,7 @@ final class AddonClient: @unchecked Sendable {
             set(key, value)
         }
         if tier.nonBlank != nil {
-            let options = declared.first { $0.key == Self.qualityKey }?.options ?? []
+            let options = declared.first { $0.key == Self.qualityKey }?.optionChoices ?? []
             set(Self.qualityKey, Self.matchTier(tier, options: options) ?? tier)
         }
         quietLock.withLock { settingsMemo[tier] = (Date(), params) }
@@ -211,6 +228,7 @@ final class AddonClient: @unchecked Sendable {
         }
         let allowed = upper == tierLossless ? options : options.filter { option in
             let text = option.lowercased()
+            guard ModuleSource.hiResRank(text) == 0 else { return false }
             return !losslessWords.contains { text.contains($0) }
         }
         guard !allowed.isEmpty else { return options.first }
@@ -218,6 +236,56 @@ final class AddonClient: @unchecked Sendable {
             let text = option.lowercased()
             return wanted.contains { text.contains($0) }
         } ?? allowed.first
+    }
+
+    static func matchTier(_ tier: String, options: [AddonSetting.Option]) -> String? {
+        guard !options.isEmpty else { return nil }
+        let upperTier = tier.uppercased()
+        if upperTier == tierLossless {
+            return bestLosslessOption(in: options)
+                ?? matchWords(highWords, in: options)
+                ?? options.first?.value
+        }
+        let allowed = options.filter { losslessOptionScore($0) == 0 }
+        guard !allowed.isEmpty else { return options.first?.value }
+        if let exact = allowed.first(where: { $0.value.caseInsensitiveCompare(tier) == .orderedSame }) {
+            return exact.value
+        }
+        // Match both the wire value and the display label, but send only the value.
+        guard let selected = matchTier(tier, options: allowed.map(\.searchText)) else { return nil }
+        return allowed.first { $0.searchText == selected }?.value
+    }
+
+    private static func bestLosslessOption(in options: [AddonSetting.Option]) -> String? {
+        var best: (score: Int, value: String)?
+        for option in options {
+            let score = losslessOptionScore(option)
+            guard score > 0 else { continue }
+            if best == nil || score > best!.score {
+                best = (score, option.value)
+            }
+        }
+        return best?.value
+    }
+
+    private static func losslessOptionScore(_ option: AddonSetting.Option) -> Int {
+        let text = option.searchText.lowercased()
+        let hiResScore = ModuleSource.hiResRank(text)
+        if hiResScore > 0 { return hiResScore }
+        if addonMaxWords.contains(where: { text.contains($0) }),
+           !lossyOrLowHints.contains(where: { text.contains($0) }) {
+            return 90
+        }
+        if option.value.caseInsensitiveCompare(tierLossless) == .orderedSame { return 20 }
+        if losslessWords.contains(where: { text.contains($0) }) { return 10 }
+        return 0
+    }
+
+    private static func matchWords(_ words: [String], in options: [AddonSetting.Option]) -> String? {
+        options.first { option in
+            let text = option.searchText.lowercased()
+            return words.contains { text.contains($0) }
+        }?.value
     }
 
     // MARK: Transport
@@ -261,7 +329,8 @@ final class AddonClient: @unchecked Sendable {
     /// The part of `url`'s path after this addon's base: the endpoint, without the token.
     private func endpoint(of url: URL) -> String {
         let full = url.absoluteString.before("?")
-        return full.hasPrefix(baseUrl) ? String(full.dropFirst(baseUrl.count)) : ""
+        let base = baseUrl.before("?")
+        return full.hasPrefix(base) ? String(full.dropFirst(base.count)) : ""
     }
 
     /// One GET, with the addon's own back-pressure honoured. A 429 is waited out rather than
@@ -277,8 +346,10 @@ final class AddonClient: @unchecked Sendable {
             request.setValue("application/json", forHTTPHeaderField: "Accept")
             request.setValue(BitChordHTTP.UserAgent.addon, forHTTPHeaderField: "User-Agent")
             request.timeoutInterval = Self.callTimeout
+            // During initial discovery SourceFormats already received the editor's routed session.
+            let session = try sourceID.flatMap { try AddonProxyStore.shared.session(for: $0) } ?? self.session
             let (data, response) = try await withDeadline(Self.callTimeout) { [session, request] in
-                try await session.data(for: request)
+                try await AddonAddress.data(for: request, using: session)
             }
             let status = (response as? HTTPURLResponse)?.statusCode ?? 200
             switch status {
@@ -301,7 +372,11 @@ final class AddonClient: @unchecked Sendable {
             case 429:
                 throw AddonError.unavailable("This addon is rate limiting BitChord")
             default:
-                throw AddonError.rejected("HTTP \(status)")
+                let failure = Self.httpError(status: status, response: response as? HTTPURLResponse)
+                if failure == .verificationRequired {
+                    quietLock.withLock { authRejected = true }
+                }
+                throw failure
             }
         }
     }
@@ -322,18 +397,45 @@ final class AddonClient: @unchecked Sendable {
         await streams.clear()
         quietLock.withLock {
             quietUntil = .distantPast
+            authRejected = false
             settingsMemo = [:]
         }
+    }
+
+    /// Clears any recorded HTTP 401 BitChord verification rejection so the next probe or lookup asks live.
+    func clearAuthRejection() {
+        quietLock.withLock { authRejected = false }
     }
 
     /// Makes the next catalogue and stream lookups real requests without disturbing one in flight —
     /// the listener's explicit "Upgrade quality", which must recover from a cached empty answer.
     func clearCompletedTrackCalls() async {
+        clearAuthRejection()
         await searches.clearCompleted()
         await streams.clearCompleted()
     }
 
     // MARK: Constants and URL helpers
+
+    static let bitChordAuthUnsupportedReason =
+        "This addon requires app verification that BitChord for iOS can’t provide."
+
+    /// Translates an unexpected non-2xx HTTP status into a specific ``AddonError``.
+    static func httpError(status: Int, response: HTTPURLResponse?) -> AddonError {
+        if status == 401 {
+            let challenge = response?.value(forHTTPHeaderField: "WWW-Authenticate")?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+            if challenge?.prefix(while: { !$0.isWhitespace && $0 != "," }) == "bitchord" {
+                return .verificationRequired
+            }
+            return .rejected("HTTP 401 — Unauthorized")
+        }
+        if status >= 500 {
+            return .unavailable("HTTP \(status)")
+        }
+        return .rejected("HTTP \(status)")
+    }
 
     static let tierLossless = "LOSSLESS"
     static let tierHigh = "HIGH"
@@ -342,7 +444,9 @@ final class AddonClient: @unchecked Sendable {
     private static let qualityKey = "quality"
     private static let atmosKey = "atmos"
     private static let atmosAuto = "auto"
-    private static let losslessWords = ["lossless", "flac", "hifi", "hi-res", "hires", "max", "best"]
+    private static let addonMaxWords = ["master", "studio", "max", "ultra"]
+    private static let lossyOrLowHints = ["mp3", "aac", "opus", "ogg", "320", "256", "128", "96", "64", "low", "normal", "standard"]
+    private static let losslessWords = ["lossless", "flac", "alac", "hifi", "hi-res", "hires", "wav", "16-bit", "16bit", "best"]
     private static let highWords = ["high", "320", "normal", "standard"]
     private static let lowWords = ["low", "96", "128", "min"]
 

@@ -127,6 +127,12 @@ struct SettingsBackup {
 
     // MARK: What the rows say afterwards
 
+    /// Dismissing Files leaves the previous backup status unchanged.
+    static func isPickerCancellation(_ error: Error) -> Bool {
+        error is CancellationError || (error as? CocoaError)?.code == .userCancelled
+            || (error as? URLError)?.code == .cancelled
+    }
+
     /// "3 months of listening" — the unit a backup is actually measured in.
     static func countOfMonths(_ months: Int) -> String {
         months == 0 ? L10n.noListeningHistory : L10n.listeningMonthCount(months)

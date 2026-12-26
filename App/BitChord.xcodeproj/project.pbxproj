@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		BC0000000000000000000073 /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000070 /* LICENSE */; };
+		BC0000000000000000000074 /* LICENSES in Resources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000071 /* LICENSES */; };
+		BC0000000000000000000075 /* THIRD-PARTY-NOTICES.md in Resources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000072 /* THIRD-PARTY-NOTICES.md */; };
 		BC000000000000000000000E /* BitChordKit in Frameworks */ = {isa = PBXBuildFile; productRef = BC000000000000000000000C /* BitChordKit */; };
 		BC0000000000000000000010 /* BitChordWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000006 /* BitChordWidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		BC0000000000000000000041 /* BitChordShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000040 /* BitChordShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -59,6 +62,9 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		BC0000000000000000000070 /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; name = LICENSE; path = ../LICENSE; sourceTree = SOURCE_ROOT; };
+		BC0000000000000000000071 /* LICENSES */ = {isa = PBXFileReference; lastKnownFileType = folder; name = LICENSES; path = ../LICENSES; sourceTree = SOURCE_ROOT; };
+		BC0000000000000000000072 /* THIRD-PARTY-NOTICES.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; name = "THIRD-PARTY-NOTICES.md"; path = "../THIRD-PARTY-NOTICES.md"; sourceTree = SOURCE_ROOT; };
 		BC0000000000000000000004 /* BitChord.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = BitChord.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		BC0000000000000000000005 /* BitChordTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BitChordTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		BC0000000000000000000006 /* BitChordWidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = BitChordWidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -66,6 +72,7 @@
 		BC0000000000000000000031 /* BitChordWidget-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "BitChordWidget-Info.plist"; sourceTree = "<group>"; };
 		BC0000000000000000000032 /* BitChord.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = BitChord.entitlements; sourceTree = "<group>"; };
 		BC0000000000000000000033 /* BitChordWidget.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = BitChordWidget.entitlements; sourceTree = "<group>"; };
+		BC0000000000000000000060 /* BitChord.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = BitChord.xcconfig; sourceTree = "<group>"; };
 		BC0000000000000000000040 /* BitChordShareExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = BitChordShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		BC0000000000000000000048 /* BitChordShare-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "BitChordShare-Info.plist"; sourceTree = "<group>"; };
 		BC0000000000000000000049 /* BitChordShare.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = BitChordShare.entitlements; sourceTree = "<group>"; };
@@ -155,6 +162,9 @@
 				BC0000000000000000000008 /* BitChordTests */,
 				BC0000000000000000000054 /* BitChordUITests */,
 				BC000000000000000000000A /* Config */,
+				BC0000000000000000000070 /* LICENSE */,
+				BC0000000000000000000071 /* LICENSES */,
+				BC0000000000000000000072 /* THIRD-PARTY-NOTICES.md */,
 				BC0000000000000000000003 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -175,6 +185,7 @@
 			isa = PBXGroup;
 			children = (
 				BC0000000000000000000030 /* BitChord-Info.plist */,
+				BC0000000000000000000060 /* BitChord.xcconfig */,
 				BC0000000000000000000032 /* BitChord.entitlements */,
 				BC0000000000000000000031 /* BitChordWidget-Info.plist */,
 				BC0000000000000000000033 /* BitChordWidget.entitlements */,
@@ -343,19 +354,23 @@
 				Base,
 				de,
 				es,
+				fa,
 				fr,
 				he,
 				hi,
 				id,
 				it,
 				ja,
+				ko,
 				pl,
 				pt,
 				ru,
+				sv,
 				th,
 				tr,
 				vi,
 				"zh-Hans",
+				"zh-Hant",
 			);
 			mainGroup = BC0000000000000000000002;
 			minimizedProjectReferenceProxies = 1;
@@ -381,6 +396,9 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				BC0000000000000000000073 /* LICENSE in Resources */,
+				BC0000000000000000000074 /* LICENSES in Resources */,
+				BC0000000000000000000075 /* THIRD-PARTY-NOTICES.md in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -541,6 +559,7 @@
 		};
 		BC0000000000000000000026 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = BC0000000000000000000060 /* BitChord.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "AppIconGlassDark AppIconGlassClear AppIconGlassClearDark AppIconMonochrome";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
@@ -555,7 +574,7 @@
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.music";
 				INFOPLIST_KEY_NSAppleMusicUsageDescription = "BitChord plays music from your library.";
-				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "BitChord connects to SMB and WebDAV servers and Listen Together parties on your local network.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "BitChord connects to addon servers, SMB and WebDAV libraries, and Listen Together parties on your local network.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "BitChord saves your Replay poster to Photos.";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -576,6 +595,7 @@
 		};
 		BC0000000000000000000027 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = BC0000000000000000000060 /* BitChord.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "AppIconGlassDark AppIconGlassClear AppIconGlassClearDark AppIconMonochrome";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
@@ -590,7 +610,7 @@
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.music";
 				INFOPLIST_KEY_NSAppleMusicUsageDescription = "BitChord plays music from your library.";
-				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "BitChord connects to SMB and WebDAV servers and Listen Together parties on your local network.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "BitChord connects to addon servers, SMB and WebDAV libraries, and Listen Together parties on your local network.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "BitChord saves your Replay poster to Photos.";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;

@@ -30,6 +30,21 @@ final class AnalysisHeadTests: XCTestCase {
         XCTAssertEqual(prefix, 3_000_000)
     }
 
+    func testAHeadThatCouldNotBeHadCanBeAskedForAgain() async throws {
+        let cache = try makeCache()
+        let key = AudioCacheKey.youtube(videoId: "refused")
+        let source = MemoryAudioSource(patternData(count: 1_000_000))
+        source.failing = true
+        await cache.requestAnalysisHead(for: key, source: source)
+        await eventually { await cache.analysisHeadFailed(for: key) }
+
+        source.failing = false
+        await cache.requestAnalysisHead(for: key, source: source)
+
+        await eventually { await cache.isFullyCached(key) }
+        await eventually { !(await cache.analysisHeadFailed(for: key)) }
+    }
+
     func testAwaitReturnsOnceTheOpeningIsOnDisk() async throws {
         let cache = try makeCache()
         let key = AudioCacheKey.youtube(videoId: "wait")

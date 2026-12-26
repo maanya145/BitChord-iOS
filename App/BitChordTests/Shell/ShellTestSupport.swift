@@ -257,7 +257,8 @@ struct PlayerHarness {
         request: @escaping @Sendable () -> StreamRequest = { .playback(.lossless) },
         streams: (any StreamResolving)? = nil,
         youTube: (any StreamResolving)? = nil,
-        facts: StreamFactsBook = StreamFactsBook()
+        facts: StreamFactsBook = StreamFactsBook(),
+        youtubeCodec: YouTubeAudioCodec = .auto
     ) {
         let settings = settings ?? makeTestSettings()
         let processors = [AudioDSPProcessor(facts: facts), AudioDSPProcessor(facts: facts)]
@@ -274,7 +275,7 @@ struct PlayerHarness {
         let resolver = FakeStreamResolver()
         // `streams` stands in for the app's SourceResolver; the fake resolver otherwise.
         let factory = PlaybackSourceFactory(resolver: streams ?? resolver, youTube: youTube, cache: cache, facts: facts, session: session, request: request,
-                                            atmosAllowed: { true })
+                                            atmosAllowed: { true }, youtubeAudioCodec: { youtubeCodec })
         factory.isPinnedToOriginal = { _ in false }
         // Refusals of this test's own, never another's.
         factory.streamChoice = StreamChoice()

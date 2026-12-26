@@ -18,6 +18,11 @@ struct TransferHooks: Sendable {
     let reresolve: @Sendable () async throws -> ResolvedStream
     /// Tells the resolver a URL it handed over has been refused mid-download.
     var refused: @Sendable (_ url: URL, _ statusCode: Int) async -> Void = { _, _ in }
+    /// Whether an in-process foreground `URLSession` download fallback is safe right now (app is
+    /// active or inside an active background execution assertion).
+    var allowsForegroundFallback: @Sendable () async -> Bool = { false }
+    /// Reports when a worker suspends waiting on the background download transport vs actively running.
+    var onTransportWait: @Sendable (_ waiting: Bool) async -> Void = { _ in }
 }
 
 /// Where a transfer had got to, as much as a relaunch needs to carry on from there.
@@ -73,6 +78,7 @@ struct Downloader: Sendable {
     let chunkBytes: Int64
     /// Waits between attempts at one request after a transient network failure.
     let retryDelays: [Double]
+    var stagingDirectory: URL = FileManager.default.temporaryDirectory
     /// The text of a playlist that lives on this device rather than on a server: a source's DASH
     /// manifest is converted to an HLS playlist under an app-private scheme for the player, and
     /// URLSession can't fetch that scheme ("unsupported URL", -1002). Nil for any other URL.
@@ -94,32 +100,40 @@ struct Downloader: Sendable {
         hooks: TransferHooks
     ) async throws -> Int64 {
         var state = checkpoint
+        var expectedTotal = total
+        guard expectedTotal > 0 else {
+            throw DownloadError("Track unavailable: no length to fetch")
+        }
         let handle = try FileHandle(forWritingTo: part)
         defer { try? handle.close() }
         try handle.seek(toOffset: UInt64(state.written))
 
-        while state.written < total {
+        while state.written < expectedTotal {
             try Task.checkCancellation()
             try await hooks.waitForNetwork()
 
-            // A URL that sat out a long Wi-Fi wait, or a relaunch days later, has expired: resolve
-            // again before asking, and hold the new stream to the same length.
             if state.stream.isExpired() {
-                let fresh = try await hooks.reresolve()
-                guard try await contentLength(of: fresh) == total else {
-                    throw DownloadError("The stream changed mid-download — try again")
-                }
-                state.stream = fresh
+                expectedTotal = try await reresolveRanged(state: &state, expectedTotal: expectedTotal, hooks: hooks)
+                continue
             }
 
             let url = state.stream.url
-            let length = min(chunkBytes, Self.rangeBytes(for: url), total - state.written)
+            let length = min(chunkBytes, Self.rangeBytes(for: url), expectedTotal - state.written)
             var request = URLRequest(url: url)
             for (name, value) in state.stream.headers { request.setValue(value, forHTTPHeaderField: name) }
             request.setValue("bytes=\(state.written)-\(state.written + length - 1)", forHTTPHeaderField: "Range")
             let base = state.written
-            let result = try await transfer(request, key: "\(jobKey)@\(state.written)", hooks: hooks) { received, _ in
-                hooks.progress(base + min(received, length), total)
+            let progressTotal = expectedTotal
+            let result: TransportResult
+            do {
+                result = try await transfer(request, stream: state.stream, key: "\(jobKey)@\(state.written)", hooks: hooks) { received, _ in
+                    hooks.progress(base + min(received, length), progressTotal)
+                }
+            } catch let error as URLError where error.code == .secureConnectionFailed && !state.reresolved {
+                state.reresolved = true
+                TrackLog.w("Downloads", "re-resolving \(jobKey) after TLS -1200 at \(state.written)")
+                expectedTotal = try await reresolveRanged(state: &state, expectedTotal: expectedTotal, hooks: hooks)
+                continue
             }
             defer { try? FileManager.default.removeItem(at: result.fileURL) }
             // The range's own status in the shareable log (what was *requested*; a stopped-short
@@ -138,26 +152,21 @@ struct Downloader: Sendable {
                 }
                 state.reresolved = true
                 TrackLog.w("Downloads", "re-resolving \(jobKey) after HTTP \(result.statusCode) at \(state.written)")
-                let fresh = try await hooks.reresolve()
-                // Resolving again can land on a different format. Resuming one stream into the
-                // middle of another produces a file that is the right length and unplayable, so a
-                // length that has moved is a failure rather than something to work around.
-                guard try await contentLength(of: fresh) == total else {
-                    throw DownloadError("The stream changed mid-download — try again")
-                }
-                state.stream = fresh
-                await hooks.checkpoint(state)
+                expectedTotal = try await reresolveRanged(state: &state, expectedTotal: expectedTotal, hooks: hooks)
                 continue
             }
             guard (200..<300).contains(result.statusCode) else {
                 throw DownloadError("Download failed (HTTP \(result.statusCode))")
+            }
+            if Self.isWebPage(contentType: result.header("Content-Type"), file: result.fileURL, sniffOpening: state.written == 0) {
+                throw DownloadError("The network sent a web page, not the song. Sign in to the Wi-Fi, then try again")
             }
             // A server that ignores Range answers 200 with the whole file. From the start that is
             // simply the file; anywhere else it would splice the opening into the middle.
             let limit: Int64
             if result.statusCode == 200 {
                 guard state.written == 0 else { throw DownloadError("The server ignored the requested range — try again") }
-                limit = total
+                limit = expectedTotal
             } else {
                 limit = length
             }
@@ -166,11 +175,35 @@ struct Downloader: Sendable {
             // that yields nothing at all would loop here forever.
             guard appended > 0 else { throw DownloadError("Download stalled at \(state.written)B") }
             state.written += appended
-            hooks.progress(state.written, total)
+            hooks.progress(state.written, expectedTotal)
             await hooks.checkpoint(state)
         }
         try handle.synchronize()
         return state.written
+    }
+
+    private func reresolveRanged(
+        state: inout TransferCheckpoint,
+        expectedTotal: Int64,
+        hooks: TransferHooks
+    ) async throws -> Int64 {
+        let fresh = try await hooks.reresolve()
+        let metered = await hooks.allowsMeteredNetwork()
+        guard let newLength = try await contentLength(of: fresh, allowsMeteredNetwork: metered) else {
+            throw DownloadError("Track unavailable: no length to fetch")
+        }
+        let nextTotal: Int64
+        if state.written > 0 {
+            guard newLength == expectedTotal else {
+                throw DownloadError("The stream changed mid-download — try again")
+            }
+            nextTotal = expectedTotal
+        } else {
+            nextTotal = newLength
+        }
+        state.stream = fresh
+        await hooks.checkpoint(state)
+        return nextTotal
     }
 
     /// How many bytes the whole track is.
@@ -178,7 +211,7 @@ struct Downloader: Sendable {
     /// Every progressive googlevideo URL carries it as `clen`, which costs no request at all; a
     /// resolver may state it too. The `bytes=0-0` probe behind those is for the URLs that don't, and
     /// reads the total out of the `Content-Range` header of a one-byte response.
-    func contentLength(of stream: ResolvedStream) async throws -> Int64? {
+    func contentLength(of stream: ResolvedStream, allowsMeteredNetwork: Bool = true) async throws -> Int64? {
         if let clen = URLComponents(url: stream.url, resolvingAgainstBaseURL: false)?
             .queryItems?.first(where: { $0.name == "clen" })?.value.flatMap({ Int64($0) }), clen > 0 {
             return clen
@@ -188,7 +221,9 @@ struct Downloader: Sendable {
         for (name, value) in stream.headers { request.setValue(value, forHTTPHeaderField: name) }
         request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
         do {
-            let (_, response) = try await http.data(for: request)
+            let (_, response) = try await performHTTP(request, allowsMeteredNetwork: allowsMeteredNetwork, label: "contentLength") { req in
+                try await (stream.routedProxySession() ?? http).data(for: req)
+            }
             let range = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Range")
             guard let total = range?.split(separator: "/").last.flatMap({ Int64($0) }), total > 0 else { return nil }
             return total
@@ -229,12 +264,15 @@ struct Downloader: Sendable {
         try await hooks.waitForNetwork()
         var request = URLRequest(url: stream.url)
         for (name, value) in stream.headers { request.setValue(value, forHTTPHeaderField: name) }
-        let result = try await transfer(request, key: "\(jobKey)@direct", hooks: hooks) { received, expected in
+        let result = try await transfer(request, stream: stream, key: "\(jobKey)@direct", hooks: hooks) { received, expected in
             // Only with a stated length to measure against: an unstated one leaves the progress
             // indeterminate rather than dividing by zero.
             if let expected { hooks.progress(received, expected) }
         }
         defer { try? FileManager.default.removeItem(at: result.fileURL) }
+        if Self.refusalCodes.contains(result.statusCode) {
+            await hooks.refused(stream.url, result.statusCode)
+        }
         guard (200..<300).contains(result.statusCode) else {
             throw DownloadError("Download failed (HTTP \(result.statusCode))")
         }
@@ -258,16 +296,19 @@ struct Downloader: Sendable {
     }
 
     /// Whether a downloaded body is a web page (a captive portal's) rather than media: by its type,
-    /// or, when that is missing or wrong, by its first byte. No audio file opens with `<` (ID3,
-    /// an MPEG frame, `fLaC`, `RIFF`, an MP4 box size), and every page or XML document does.
-    static func isWebPage(contentType: String?, file: URL) -> Bool {
+    /// or, at offset 0 (`sniffOpening`), by its opening bytes. Byte-sniffing must only run at the
+    /// start of a file — compressed audio frames in mid-file ranged chunks can legitimately begin
+    /// with `'<'` (`0x3C`).
+    static func isWebPage(contentType: String?, file: URL, sniffOpening: Bool = true) -> Bool {
         let type = contentType?.lowercased() ?? ""
         if type.hasPrefix("text/html") || type.hasPrefix("application/xhtml") { return true }
+        guard sniffOpening else { return false }
         guard let handle = try? FileHandle(forReadingFrom: file) else { return false }
         defer { try? handle.close() }
         let head = String(decoding: (try? handle.read(upToCount: 64)) ?? Data(), as: UTF8.self)
             .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
-        return head.hasPrefix("<")
+        guard head.hasPrefix("<"), let second = head.dropFirst().first else { return false }
+        return second == "!" || second == "?" || second == "/" || second.isASCII && second.isLetter
     }
 
     /// Looks at the first bytes of a source URL before it is allowed to become a download route.
@@ -276,32 +317,34 @@ struct Downloader: Sendable {
     /// produces a tiny `.flac` no player can open. On Android a mismatch sent the download to YouTube
     /// instead; on iOS the resolver has already made that choice, so the probe decides how to save
     /// what the URL really is (``DownloadManager`` routes a sniffed playlist to the package saver).
-    func probe(_ stream: ResolvedStream) async throws -> ProbedContainer {
+    func probe(_ stream: ResolvedStream, allowsMeteredNetwork: Bool = true) async throws -> ProbedContainer {
         var request = URLRequest(url: stream.url)
         for (name, value) in stream.headers { request.setValue(value, forHTTPHeaderField: name) }
         request.setValue("bytes=0-31", forHTTPHeaderField: "Range")
         // Streamed, not `data(for:)`: a server that ignores the Range sends the whole track, and
-        // only the first 32 bytes are wanted.
-        let (bytes, response) = try await http.bytes(for: request)
-        defer { bytes.task.cancel() }
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200..<300).contains(status) else { return .refused(status: status) }
-        let type = ((response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
-        if type.contains("mpegurl") { return .hlsPlaylist }
-        if type.contains("dash+xml") { return .dashManifest }
-        var head = Data()
-        for try await byte in bytes {
-            head.append(byte)
-            if head.count == 32 { break }
+        // only the first 32 bytes are wanted. Retries transient TLS/network blips automatically.
+        return try await performHTTP(request, allowsMeteredNetwork: allowsMeteredNetwork, label: "probe") { req in
+            let (bytes, response) = try await (stream.routedProxySession() ?? http).bytes(for: req)
+            defer { bytes.task.cancel() }
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200..<300).contains(status) else { return .refused(status: status) }
+            let type = ((response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+            if type.contains("mpegurl") { return .hlsPlaylist }
+            if type.contains("dash+xml") { return .dashManifest }
+            var head = Data()
+            for try await byte in bytes {
+                head.append(byte)
+                if head.count == 32 { break }
+            }
+            return Self.sniff(head)
         }
-        return Self.sniff(head)
     }
 
     static func sniff(_ head: Data) -> ProbedContainer {
         let bytes = [UInt8](head)
         func starts(_ text: String) -> Bool { bytes.starts(with: Array(text.utf8)) }
         let trimmed = Array(bytes.drop { $0 == 0xEF || $0 == 0xBB || $0 == 0xBF || $0 == 0x20 || $0 == 0x0A || $0 == 0x0D || $0 == 0x09 })
-        if starts("#EXTM3U") { return .hlsPlaylist }
+        if trimmed.starts(with: Array("#EXTM3U".utf8)) { return .hlsPlaylist }
         if trimmed.starts(with: Array("<?xml".utf8)) || trimmed.starts(with: Array("<MPD".utf8)) { return .dashManifest }
         if starts("fLaC") { return .flac }
         if bytes.count >= 8, Array(bytes[4..<8]) == Array("ftyp".utf8) { return .mp4 }
@@ -313,9 +356,10 @@ struct Downloader: Sendable {
     // MARK: Offline packages (HLS / DASH)
 
     /// The segment list for a manifest, init segment first.
-    func packageSegments(_ stream: ResolvedStream, dash: Bool) async throws -> [URL] {
+    func packageSegments(_ stream: ResolvedStream, dash: Bool, allowsMeteredNetwork: Bool = true) async throws -> [URL] {
         if dash {
-            let manifest = try await text(stream.url, headers: stream.headers, what: "DASH manifest")
+            let manifest = try await text(stream.url, stream: stream, what: "DASH manifest",
+                                          allowsMeteredNetwork: allowsMeteredNetwork)
             let plan = try OfflineDash.parse(manifest)
             return try ([plan.initialization] + plan.media).map { remote in
                 guard let url = URL(string: remote, relativeTo: stream.url)?.absoluteURL else {
@@ -327,7 +371,8 @@ struct Downloader: Sendable {
         var playlistURL = stream.url
         // One level of indirection at most: a master playlist names media playlists.
         for _ in 0..<2 {
-            let playlist = try await text(playlistURL, headers: stream.headers, what: "HLS playlist")
+            let playlist = try await text(playlistURL, stream: stream, what: "HLS playlist",
+                                          allowsMeteredNetwork: allowsMeteredNetwork)
             // Segments cut out of one file by byte range: the saver fetches whole URLs, so it
             // would write the same media many times over. Refused rather than saved wrong.
             if playlist.range(of: "BYTERANGE", options: .caseInsensitive) != nil {
@@ -357,8 +402,11 @@ struct Downloader: Sendable {
             let index = state.nextSegment
             var request = URLRequest(url: segments[index])
             for (name, value) in state.stream.headers { request.setValue(value, forHTTPHeaderField: name) }
-            let result = try await transfer(request, key: "\(jobKey)@seg\(index)", hooks: hooks, progress: nil)
+            let result = try await transfer(request, stream: state.stream, key: "\(jobKey)@seg\(index)", hooks: hooks, progress: nil)
             defer { try? FileManager.default.removeItem(at: result.fileURL) }
+            if Self.refusalCodes.contains(result.statusCode) {
+                await hooks.refused(segments[index], result.statusCode)
+            }
             guard (200..<300).contains(result.statusCode) else {
                 throw OfflinePackageError(dash
                     ? "DASH segment failed (HTTP \(result.statusCode))"
@@ -403,15 +451,17 @@ struct Downloader: Sendable {
         return out
     }
 
-    private func text(_ url: URL, headers: [String: String], what: String) async throws -> String {
+    private func text(_ url: URL, stream: ResolvedStream, what: String, allowsMeteredNetwork: Bool = true) async throws -> String {
         if let local = localPlaylist?(url) { return local }
         // Nothing but http(s) can be fetched: said plainly rather than as URLSession's -1002.
         guard ["http", "https"].contains(url.scheme?.lowercased()) else {
             throw OfflinePackageError("This stream's playlist can't be read on this device — try again")
         }
         var request = URLRequest(url: url)
-        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
-        let (data, response) = try await http.data(for: request)
+        for (name, value) in stream.headers { request.setValue(value, forHTTPHeaderField: name) }
+        let (data, response) = try await performHTTP(request, allowsMeteredNetwork: allowsMeteredNetwork, label: what) { req in
+            try await (stream.routedProxySession() ?? http).data(for: req)
+        }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else { throw OfflinePackageError("\(what) failed (HTTP \(status))") }
         guard !data.isEmpty else { throw OfflinePackageError("Empty \(what)") }
@@ -420,10 +470,40 @@ struct Downloader: Sendable {
 
     // MARK: One request, with the waits it deserves
 
+    /// Runs a small foreground metadata/manifest HTTP call with metered-network policy and transient retries.
+    private func performHTTP<T>(
+        _ base: URLRequest,
+        allowsMeteredNetwork: Bool,
+        label: String,
+        operation: (URLRequest) async throws -> T
+    ) async throws -> T {
+        var attempt = 0
+        while true {
+            try Task.checkCancellation()
+            var request = base
+            request.allowsExpensiveNetworkAccess = allowsMeteredNetwork
+            request.allowsConstrainedNetworkAccess = allowsMeteredNetwork
+            do {
+                return try await operation(request)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let error as URLError where error.code == .cancelled {
+                throw CancellationError()
+            } catch let error as URLError where Self.isTransient(error) && attempt < retryDelays.count {
+                let delay = retryDelays[attempt]
+                attempt += 1
+                DebugLog.w("Downloads", "retrying \(label) in \(delay)s after error \(error.code.rawValue)", error: error)
+                try await Task.sleep(for: .seconds(delay))
+            }
+        }
+    }
+
     /// One transfer, retried after transient network failures, and held (not counted as a failure)
-    /// while the Wi-Fi-only policy keeps it off the current connection.
+    /// while the Wi-Fi-only policy keeps it off the current connection. Falls back to the
+    /// in-process `http` session when `nsurlsessiond` hits TLS/transport failures while foregrounded.
     private func transfer(
         _ base: URLRequest,
+        stream: ResolvedStream,
         key: String,
         hooks: TransferHooks,
         progress: (@Sendable (Int64, Int64?) -> Void)?
@@ -435,14 +515,66 @@ struct Downloader: Sendable {
             let metered = await hooks.allowsMeteredNetwork()
             request.allowsExpensiveNetworkAccess = metered
             request.allowsConstrainedNetworkAccess = metered
+            // The shared background transport has no per-request proxy. Never give it a routed URL.
+            let routed = try stream.routedProxySession()
             do {
-                return try await transport.download(request, key: key, progress: progress)
+                if let routed {
+                    return try await downloadViaHTTP(request, session: routed, progress: progress)
+                }
+                await hooks.onTransportWait(true)
+                let result: TransportResult
+                do {
+                    result = try await transport.download(request, key: key, progress: progress)
+                } catch {
+                    await hooks.onTransportWait(false)
+                    throw error
+                }
+                await hooks.onTransportWait(false)
+                return result
             } catch let error as URLError where error.code == .cancelled {
                 throw CancellationError()
             } catch let error as URLError where error.networkUnavailableReason != nil {
                 // Refused a metered network under Wi-Fi only: wait for one that's allowed. The pause
                 // keeps this from spinning if the system and the monitor briefly disagree.
                 try await Task.sleep(for: .seconds(1))
+                try await hooks.waitForNetwork()
+            } catch let error as URLError where error.code == .cannotCreateFile {
+                // A second download task would use the same system-managed temporary file path.
+                guard await hooks.allowsForegroundFallback() else {
+                    throw DownloadError("Couldn't create the download file. Retry with BitChord open.")
+                }
+                try Task.checkCancellation()
+                TrackLog.w("Downloads", "Download task could not create a file (-3000). Retrying in app storage.")
+                return try await streamToDisk(request, session: routed ?? http, progress: progress)
+            } catch let error as URLError where error.code == .secureConnectionFailed || error.code == .backgroundSessionWasDisconnected {
+                // Out-of-process `nsurlsessiond` occasionally fails TLS (-1200) or disconnects where
+                // the app's own `BitChordHTTP` session succeeds cleanly. Try in-process when safe.
+                if routed == nil, await hooks.allowsForegroundFallback() {
+                    DebugLog.w("Downloads", "background transport failed for \(key) (\(error.code.rawValue)); trying in-process HTTP")
+                    do {
+                        return try await downloadViaHTTP(request, session: http, progress: progress)
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch let httpError as URLError where httpError.code == .cannotCreateFile {
+                        // The in-process download task also uses a system-created temporary file.
+                        try Task.checkCancellation()
+                        return try await streamToDisk(request, session: http, progress: progress)
+                    } catch let httpError as URLError where Self.isTransient(httpError) && attempt < retryDelays.count {
+                        let delay = retryDelays[attempt]
+                        attempt += 1
+                        DebugLog.w("Downloads", "retrying \(key) in \(delay)s after in-process \(httpError.code.rawValue)")
+                        try await Task.sleep(for: .seconds(delay))
+                        try await hooks.waitForNetwork()
+                        continue
+                    } catch {
+                        throw error
+                    }
+                }
+                guard attempt < retryDelays.count else { throw error }
+                let delay = retryDelays[attempt]
+                attempt += 1
+                DebugLog.w("Downloads", "retrying \(key) in \(delay)s after \(error.code.rawValue)")
+                try await Task.sleep(for: .seconds(delay))
                 try await hooks.waitForNetwork()
             } catch let error as URLError where Self.isTransient(error) && attempt < retryDelays.count {
                 let delay = retryDelays[attempt]
@@ -451,6 +583,100 @@ struct Downloader: Sendable {
                 try await Task.sleep(for: .seconds(delay))
                 try await hooks.waitForNetwork()
             }
+        }
+    }
+
+    /// Bypass the download daemon's temporary file while keeping the original range and headers.
+    private func streamToDisk(
+        _ request: URLRequest,
+        session: URLSession,
+        progress: (@Sendable (Int64, Int64?) -> Void)?
+    ) async throws -> TransportResult {
+        let file = stagingDirectory.appending(path: "\(UUID().uuidString).body", directoryHint: .notDirectory)
+        let manager = FileManager.default
+        do {
+            try manager.createDirectory(at: stagingDirectory, withIntermediateDirectories: true)
+            try Data().write(to: file, options: .withoutOverwriting)
+            let handle = try FileHandle(forWritingTo: file)
+            var closed = false
+            defer { if !closed { try? handle.close() } }
+
+            let (bytes, response) = try await session.bytes(for: request)
+            let httpResponse = response as? HTTPURLResponse
+            let expected = response.expectedContentLength > 0 ? response.expectedContentLength : nil
+            let blockSize = 64 * 1024
+            var buffer = Data(capacity: blockSize)
+            var written: Int64 = 0
+            for try await byte in bytes {
+                buffer.append(byte)
+                if buffer.count == blockSize {
+                    try Task.checkCancellation()
+                    try handle.write(contentsOf: buffer)
+                    written += Int64(buffer.count)
+                    progress?(written, expected)
+                    buffer.removeAll(keepingCapacity: true)
+                }
+            }
+            try Task.checkCancellation()
+            if !buffer.isEmpty {
+                try handle.write(contentsOf: buffer)
+                written += Int64(buffer.count)
+                progress?(written, expected)
+            }
+            try handle.close()
+            closed = true
+            var headers: [String: String] = [:]
+            for (name, value) in httpResponse?.allHeaderFields ?? [:] {
+                if let name = name as? String { headers[name] = "\(value)" }
+            }
+            return TransportResult(fileURL: file, statusCode: httpResponse?.statusCode ?? 0, headers: headers)
+        } catch {
+            try? manager.removeItem(at: file)
+            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
+                throw CancellationError()
+            }
+            DebugLog.w("Downloads", "Could not stream download to app storage", error: error)
+            if error is URLError { throw error }
+            if (error as? CocoaError)?.code == .fileWriteOutOfSpace {
+                throw DownloadError("Storage is full. Free up space and retry the download.")
+            }
+            throw DownloadError("Couldn't save the download to this device's storage")
+        }
+    }
+
+    /// In-process `URLSession.download(for:)` fallback when the background session hits TLS (-1200)
+    /// or disconnects while the app can execute requests directly.
+    private func downloadViaHTTP(
+        _ request: URLRequest,
+        session: URLSession,
+        progress: (@Sendable (Int64, Int64?) -> Void)?
+    ) async throws -> TransportResult {
+        do {
+            let (tempURL, response) = try await session.download(for: request)
+            let dest = FileManager.default.temporaryDirectory
+                .appending(path: "bitchord-dl-\(UUID().uuidString).tmp", directoryHint: .notDirectory)
+            try? FileManager.default.removeItem(at: dest)
+            do {
+                try FileManager.default.moveItem(at: tempURL, to: dest)
+            } catch {
+                try FileManager.default.copyItem(at: tempURL, to: dest)
+                try? FileManager.default.removeItem(at: tempURL)
+            }
+            let httpResponse = response as? HTTPURLResponse
+            var headers: [String: String] = [:]
+            for (name, value) in httpResponse?.allHeaderFields ?? [:] {
+                if let name = name as? String { headers[name] = "\(value)" }
+            }
+            let length = DownloadStore.fileSize(dest)
+            if length > 0 { progress?(length, length) }
+            return TransportResult(fileURL: dest, statusCode: httpResponse?.statusCode ?? 0, headers: headers)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
+        } catch {
+            DebugLog.w("Downloads", "in-process HTTP fallback failed", error: error)
+            throw error
         }
     }
 

@@ -48,6 +48,18 @@ final class SearchParsingTests: XCTestCase {
         XCTAssertEqual(songs.first?.durationText, "3:03")
     }
 
+    /// A row YouTube calls a catalogue song is one, however wide its picture is.
+    func testAWidePictureDoesNotTurnASongIntoAVideo() throws {
+        func row(_ id: String, type: String?, height: Int) -> String {
+            let config = type.map { #","watchEndpointMusicSupportedConfigs":{"watchEndpointMusicConfig":{"musicVideoType":"MUSIC_VIDEO_TYPE_\#($0)"}}"# } ?? ""
+            return #"{"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"\#(id)"},"thumbnail":{"musicThumbnailRenderer":{"thumbnail":{"thumbnails":[{"url":"https://example.test/a.jpg","width":400,"height":\#(height)}]}}},"overlay":{"musicItemThumbnailOverlayRenderer":{"content":{"musicPlayButtonRenderer":{"playNavigationEndpoint":{"watchEndpoint":{"videoId":"\#(id)"\#(config)}}}}}},"flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"A title"}]}}},{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"An artist"}]}}}]}}"#
+        }
+        let rows = [row("wideSong", type: "ATV", height: 225), row("wideVideo", type: "OMV", height: 225),
+                    row("square", type: nil, height: 400), row("wide", type: nil, height: 225)]
+        let page = try InnerTubeJSON.parse(#"{"contents":[\#(rows.joined(separator: ","))]}"#)
+        XCTAssertEqual(InnerTubeParser.parseSearchSongs(page).map(\.videoId), ["wideSong", "square"])
+    }
+
     func testPromotedSongKeepsEveryArtistInAPartiallyLinkedCredit() {
         let response = json(#"""
         {

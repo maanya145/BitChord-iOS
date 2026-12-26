@@ -14,11 +14,14 @@ public final class AudioCacheReader: Sendable {
     /// The rendition's full length, or -1 when it was never recorded.
     public let size: Int64
     private let store: AudioCacheStore
+    /// Exports must stop if eviction replaces this entry with a new file under the same key.
+    private let generation: Int?
 
-    init(key: AudioCacheKey, store: AudioCacheStore, size: Int64) {
+    init(key: AudioCacheKey, store: AudioCacheStore, size: Int64, generation: Int? = nil) {
         self.key = key
         self.store = store
         self.size = size
+        self.generation = generation
     }
 
     /// Up to `count` bytes from `position`, stopping early at a hole or the end. Empty means end
@@ -28,7 +31,7 @@ public final class AudioCacheReader: Sendable {
         var data = Data()
         var cursor = position
         let end = position + Int64(count)
-        while cursor < end, let piece = await store.read(key, at: cursor, maxLength: end - cursor) {
+        while cursor < end, let piece = await store.read(key, at: cursor, maxLength: end - cursor, generation: generation) {
             data.append(piece)
             cursor += Int64(piece.count)
         }

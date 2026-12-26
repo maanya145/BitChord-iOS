@@ -11,7 +11,7 @@ import NetworkLibrary
 /// libraries stay live (point them at a real server). `-downloadsOpen <what>` then drives the
 /// Downloads page once it is shown: `manager` opens the manager sheet, `select` selects three rows,
 /// `albums` / `artists` pick that tab, `grid` switches to the grid, `drill` opens the first album,
-/// `smb` / `webdav` push that library, `local` pushes the Local Music folder. Release builds have
+/// `smb` / `webdav` push that library, `local` opens Local Music, `local,folders` shows directories. Release builds have
 /// none of this.
 @MainActor
 final class DownloadsDemoService: DownloadsService {
@@ -41,11 +41,13 @@ final class DownloadsDemoService: DownloadsService {
     private let live: DownloadsService?
     let session = DownloadSession()
     private var saved: [Song]
+    private var imported: [Song]
     private var revision = 0
 
     init(live: DownloadsService?) {
         self.live = live
         saved = Self.library
+        imported = Self.localFilesLibrary
         for song in Self.batch { session.queued(song, from: song.albumName) }
         session.done(Self.batch[0].videoId)
         session.done(Self.batch[1].videoId)
@@ -55,7 +57,18 @@ final class DownloadsDemoService: DownloadsService {
 
     var libraryVersion: Int { revision }
 
-    func songs(in folder: LocalFolder) -> [Song] { saved }
+    // Same-named directories under different parents and one legacy import.
+    var importFolders: [String: String] {
+        [LocalMusicImporter.idPrefix + "imported_1": "Music/Electronic/Live",
+         LocalMusicImporter.idPrefix + "imported_2": "Music/Soundtracks/Live"]
+    }
+
+    func songs(in folder: LocalFolder) -> [Song] {
+        switch folder {
+        case .downloads: return saved
+        case .localMusic: return saved + imported
+        }
+    }
 
     func collections(among songs: [Song]) -> [DownloadedCollection] {
         let ram = songs.filter { $0.albumName == "Random Access Memories" }
@@ -123,15 +136,21 @@ final class DownloadsDemoService: DownloadsService {
     }
 
     static let library: [Song] = [
-        song("khnokW3Mw24", "Instant Crush", "Daft Punk", album: "Random Access Memories", "5:37", format: "ALAC", added: 1_790_000_900),
+        song("khnokW3Mw24", "Instant Crush", "Daft Punk", album: "Random Access Memories", "5:37", format: "FLAC · 24/96", added: 1_790_000_900),
         song("5NV6Rdv1a3I", "Get Lucky", "Daft Punk", album: "Random Access Memories", "6:09", format: "ALAC", added: 1_790_000_800),
-        song("IluRBvnYMoY", "Lose Yourself to Dance", "Daft Punk", album: "Random Access Memories", "5:53", format: "ALAC", added: 1_790_000_700),
-        song("fJ9rUzIMcZQ", "Bohemian Rhapsody", "Queen", album: "A Night at the Opera", "5:55", added: 1_790_000_600),
-        song("4NRXx6U8ABQ", "Blinding Lights", "The Weeknd", album: "After Hours", "3:20", format: "AAC", added: 1_790_000_500),
-        song("XXYlFuWEuKI", "Save Your Tears", "The Weeknd", album: "After Hours", "3:36", format: "AAC", added: 1_790_000_400),
-        song("hTWKbfoikeg", "Smells Like Teen Spirit", "Nirvana", album: "Nevermind", "5:01", added: 1_790_000_300),
-        song("1w7OgIMMRc4", "Sweet Child O' Mine", "Guns N' Roses", album: nil, "5:56", added: 1_790_000_200),
-        song("JGwWNGJdvx8", "Shape of You", "Ed Sheeran", album: "÷", "3:54", format: "AAC", added: 1_790_000_100),
+        song("IluRBvnYMoY", "Lose Yourself to Dance", "Daft Punk", album: "Random Access Memories", "5:53", format: "FLAC · 16/44.1", added: 1_790_000_700),
+        song("fJ9rUzIMcZQ", "Bohemian Rhapsody", "Queen", album: "A Night at the Opera", "5:55", format: "AAC · 320 kbps", added: 1_790_000_600),
+        song("4NRXx6U8ABQ", "Blinding Lights", "The Weeknd", album: "After Hours", "3:20", format: "AAC · 128 kbps", added: 1_790_000_500),
+        song("XXYlFuWEuKI", "Save Your Tears", "The Weeknd", album: "After Hours", "3:36", format: "AAC · 128 kbps", added: 1_790_000_400),
+        song("hTWKbfoikeg", "Smells Like Teen Spirit", "Nirvana", album: "Nevermind", "5:01", format: "AAC · 256 kbps", added: 1_790_000_300),
+        song("1w7OgIMMRc4", "Sweet Child O' Mine", "Guns N' Roses", album: nil, "5:56", format: "Opus · 160 kbps", added: 1_790_000_200),
+        song("JGwWNGJdvx8", "Shape of You", "Ed Sheeran", album: "÷", "3:54", format: "AAC · 128 kbps", added: 1_790_000_100),
+    ]
+
+    static let localFilesLibrary: [Song] = [
+        song(LocalMusicImporter.idPrefix + "imported_1", "Midnight City (Master)", "M83", album: "Hurry Up, We're Dreaming", "4:03", format: "FLAC · 24/48", added: 1_790_000_400),
+        song(LocalMusicImporter.idPrefix + "imported_2", "Time (Live Studio)", "Hans Zimmer", album: "Inception", "4:35", format: "WAV · 16/44.1", added: 1_790_000_300),
+        song(LocalMusicImporter.idPrefix + "imported_3", "Voice Memo Idea 04", "Local Recording", album: nil, "1:18", format: "MP3 · 320 kbps", added: 1_790_000_200),
     ]
 
     static let batch: [Song] = [

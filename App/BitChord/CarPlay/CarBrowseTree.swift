@@ -61,7 +61,7 @@ protocol CarLibrarySource: AnyObject, Sendable {
     func songs(browseId: String) async throws -> [Song]
     func search(_ query: String) async throws -> [SearchResult]
     func downloadedSongs() -> [Song]
-    func localSongs() -> [Song]
+    func localSongs() async -> [Song]
 }
 
 /// The tree with PlaybackService's caching: each folder is fetched once and served from memory for
@@ -155,7 +155,7 @@ final class CarLibrary {
                 ? [.info(id: "msg:empty_downloads", title: L10n.autoEmptyOfflineTitle, subtitle: L10n.autoEmptyOfflineSubtitle)]
                 : rows(songs)
         case CarNodeID.localMusic:
-            let songs = source.localSongs()
+            let songs = await source.localSongs()
             return songs.isEmpty
                 ? [.info(id: "msg:empty_local", title: L10n.autoEmptyOfflineTitle, subtitle: L10n.autoEmptyOfflineSubtitle)]
                 : rows(songs)

@@ -1,3 +1,4 @@
+import Automix
 import BitChordCore
 import Playback
 import PlaybackPolicy
@@ -98,11 +99,101 @@ final class StatsForNerdsTests: XCTestCase {
         XCTAssertTrue(PlayerNerdStatsText.line(snapshot)?.hasSuffix(L10n.downgradedFrom(promised.summary)) == true)
     }
 
-    func testAutomixSaysWhyItIsntAnalysingOnlyWhileItsOn() {
+    func testAutomixSaysWhatStopsItBroadestRuleFirst() {
         let video = Song(videoId: "v", title: "t", artist: "a", isVideo: true)
-        XCTAssertNil(PlayerNerdStatsText.automixLine(smartFadeEnabled: false, inParty: true, song: video))
-        XCTAssertEqual(PlayerNerdStatsText.automixLine(smartFadeEnabled: true, inParty: true, song: video), L10n.automixStoppedInParty)
-        XCTAssertEqual(PlayerNerdStatsText.automixLine(smartFadeEnabled: true, inParty: false, song: video), L10n.automixNotSupportedVideo)
+        XCTAssertEqual(automixLine(inParty: true, karaokeOn: true, song: video, deviceIsHot: true), L10n.automixStoppedInParty)
+        XCTAssertEqual(automixLine(karaokeOn: true, song: video, deviceIsHot: true), L10n.automixStoppedKaraoke)
+        XCTAssertEqual(automixLine(song: video, deviceIsHot: true), L10n.automixNotSupportedVideo)
+        XCTAssertEqual(automixLine(deviceIsHot: true, next: unmeasured(.waiting), nextIsVideo: true),
+                       "Automix · no mix: the next song is a music video")
+        XCTAssertEqual(automixLine(deviceIsHot: true), L10n.automixWaitingCool)
+        // Heat holds nothing up once both songs are measured, or with nothing to mix into.
+        XCTAssertNotEqual(automixLine(deviceIsHot: true, current: measured(), next: measured()), L10n.automixWaitingCool)
+        XCTAssertNotEqual(automixLine(deviceIsHot: true, current: measured(), next: nil), L10n.automixWaitingCool)
+    }
+
+    /// Android's wording (CrossfadeController.kt's `describeAutomix`).
+    func testAutomixDescribesTheMixThatIsComing() {
+        var mix = plan(.bassSwap, "groove", "one tempo, keys and vocals clear", mixOut: 100)
+        mix.bars = 8
+        mix.rate = 1.0171
+        XCTAssertEqual(automixLine(plan: mix, position: 75.5),
+                       "Automix · bass swap in 25 s · 8 bars · next at 1.017× · groove: one tempo, keys and vocals clear")
+        mix.rate = 1.0004
+        XCTAssertEqual(automixLine(plan: mix, position: 100.2),
+                       "Automix · bass swap now · 8 bars · same tempo · groove: one tempo, keys and vocals clear")
+
+        var fade = plan(.softLanding, "soft", "a loose pulse: no beat mix", mixOut: 100)
+        fade.duration = 9.96
+        XCTAssertEqual(automixLine(plan: fade, position: 40), "Automix · soft landing in 60 s · 10.0 s · soft: a loose pulse: no beat mix")
+
+        let seam = plan(.seam, "seam", "same album: gapless, as the album runs", mixOut: 100)
+        XCTAssertEqual(automixLine(plan: seam, position: 40), "Automix · gapless join in 60 s · same album")
+    }
+
+    func testAutomixSaysHowFarEachSongsAnalysisIs() {
+        XCTAssertEqual(automixLine(current: unmeasured(.analysing), next: unmeasured(.waiting)),
+                       "Automix · this song: analysing… · next: waiting")
+        XCTAssertEqual(automixLine(current: unmeasured(.failed), next: nil), "Automix · this song: failed · next: none")
+
+        // Each song by the end the mix uses: this one's last beats, the next one's first.
+        var song = measured()
+        song.analysis.headBeats = BeatSide(beats: [], downbeats: [], bpm: 90, confidence: 0.3)
+        song.analysis.tailBeats = BeatSide(beats: [], downbeats: [], bpm: 123.6, confidence: 0.816)
+        var next = song
+        next.state = .refining
+        XCTAssertEqual(automixLine(current: song, next: next),
+                       "Automix · this song: analysed (124 BPM A minor, model grid 0.82) · next: analysed (90 BPM A minor, model grid 0.30, refining)")
+        // No model grid at that end: the analyzer's own.
+        XCTAssertEqual(automixLine(current: measured(), next: nil), "Automix · this song: analysed (120 BPM A minor, dsp grid 0.50) · next: none")
+    }
+
+    /// Two songs from one album, through the real engine and planner: no mark on the scrubber, so the
+    /// line has to say the join is gapless.
+    func testAnAlbumsNextSongReadsAsAGaplessJoinWhilePlaying() async throws {
+        let harness = PlayerHarness(test: self)
+        var songs = [try harness.song("album-a", seconds: 30), try harness.song("album-b", seconds: 30)]
+        for index in songs.indices { songs[index].albumId = "album" }
+        let analyzer = RecordedAnalyses()
+        for song in songs { analyzer.analyses[song.videoId] = measured().analysis }
+        let planner = AutomixTransitionPlanner { analyzer }
+        harness.engine.transitionPlanner = planner
+        harness.player.automix = planner
+        harness.settings.smartFadeEnabled = true
+        harness.player.play(songs)
+
+        await waitUntil("the pair is planned") { harness.player.automixPair != nil }
+        let line = PlayerNerdStatsText.automixLine(player: harness.player, inParty: false, song: songs[0])
+        XCTAssertTrue(line.hasPrefix("Automix · gapless join in "), line)
+        XCTAssertTrue(line.hasSuffix(" s · same album"), line)
+    }
+
+    private func automixLine(
+        inParty: Bool = false, karaokeOn: Bool = false, song: Song = Song(videoId: "s", title: "t", artist: "a"), deviceIsHot: Bool = false,
+        current: PlayerNerdStatsText.AutomixSong? = nil, next: PlayerNerdStatsText.AutomixSong? = nil,
+        nextIsVideo: Bool = false, plan: MixPlan? = nil, position: TimeInterval = 0
+    ) -> String {
+        PlayerNerdStatsText.automixLine(inParty: inParty, karaokeOn: karaokeOn, song: song, deviceIsHot: deviceIsHot,
+                                        current: current ?? unmeasured(.waiting), next: next, nextIsVideo: nextIsVideo, plan: plan, position: position)
+    }
+
+    private func unmeasured(_ state: AutomixAnalysisState) -> PlayerNerdStatsText.AutomixSong {
+        .init(state: state, analysis: TrackAnalysis())
+    }
+
+    private func measured() -> PlayerNerdStatsText.AutomixSong {
+        .init(state: .analysed, analysis: TrackAnalysis(status: TrackAnalysis.statusReady, bpm: 120, beatConfidence: 0.5, key: "A minor"))
+    }
+
+    private func plan(_ style: MixStyleID, _ strategy: String, _ why: String, mixOut: Double) -> MixPlan {
+        var plan = MixPlanner.plan(MixPlanInput(
+            out: TrackAnalysis(), into: TrackAnalysis(), outID: "a", inID: "b", outDuration: 200, inDuration: 200, earliest: 0
+        ))
+        plan.decision.style = .of(style)
+        plan.decision.strategy = strategy
+        plan.decision.why = why
+        plan.mixOut = mixOut
+        return plan
     }
 
     func testTurningOnTheToggleShowsRealStreamStatsOnTheSleeve() async throws {
@@ -166,8 +257,11 @@ final class LandscapeArtworkFitTests: XCTestCase {
         await enableAccessibilityTree()
         let harness = PlayerHarness(test: self)
         harness.settings.showNerdStats = true
+        // Without the "Playing from" line the details start at the title.
+        harness.settings.hideSongStatus = true
         let app = makeNowPlayingApp(settings: harness.settings)
-        harness.player.play([try harness.song("fit-a", seconds: 8, format: .wav)])
+        // Long enough to play through every size: paused, the sleeve is drawn smaller.
+        harness.player.play([try harness.song("fit-a", seconds: 60, format: .wav)])
         await waitUntil("the decoder reports on the stream") {
             let playing = harness.player.currentSong.map(PlayerController.itemID(for:))
             return harness.player.stats?.itemID == playing && harness.player.stats?.sampleRateHz != nil
@@ -188,7 +282,10 @@ final class LandscapeArtworkFitTests: XCTestCase {
                         .environment(\.verticalSizeClass, .regular)
                         .environment(model.lyrics)
                         .nowPlayingEnvironment(app: app, harness: harness),
-                    size: size
+                    size: size,
+                    // The upright test phone's safe area is not these windows' own. Its foot also
+                    // arrives after the first layout, which the accessibility frames keep reporting.
+                    safeAreaRegions: []
                 )
                 defer { host.view.window?.isHidden = true }
                 _ = await renderedLabelsSettling(host)
@@ -230,6 +327,38 @@ final class LandscapeArtworkFitTests: XCTestCase {
                     guard let button = frame(name) else { continue }
                     XCTAssertGreaterThanOrEqual(button.minY, artwork.maxY - 2, "\(name) \(button) is not under the artwork \(artwork): \(label)")
                     XCTAssertTrue(leftColumn.insetBy(dx: -2, dy: -2).contains(button), "\(name) \(button) is outside the left column \(leftColumn): \(label)")
+                    XCTAssertGreaterThanOrEqual(min(button.width, button.height), 43.5, "\(name) \(button) is too small to tap: \(label)")
+                }
+
+                // What the outer buttons draw ends at the artwork's edges. Read across the middle of
+                // each glyph, clear of the queue button's shuffle and autoplay badges.
+                func glyph(_ labelled: String) -> CGRect? {
+                    guard let button = frame(labelled) else { return nil }
+                    let drawn = host.view.drawnBounds(in: button.insetBy(dx: 0, dy: button.height / 2 - 3)) { _, green, _ in
+                        green > 110 // The backdrop is the cover's magenta: only the glyph has green in it.
+                    }
+                    if drawn == nil {
+                        let column = CGRect(x: button.minX, y: artwork.maxY + 2, width: button.width, height: max(size.height - artwork.maxY - 2, 0))
+                        let ink = host.view.drawnBounds(in: column) { _, green, _ in green > 110 }
+                        XCTFail("no \(labelled) glyph drawn in \(button), but in \(String(describing: ink)): \(label)")
+                    }
+                    return drawn
+                }
+                if let lyrics = glyph(L10n.openLyrics), let queue = glyph(L10n.upNext) {
+                    XCTAssertEqual(lyrics.minX, artwork.minX, accuracy: 3, "the lyrics glyph is off the artwork's left edge: \(label)")
+                    XCTAssertEqual(queue.maxX, artwork.maxX, accuracy: 3, "the queue glyph is off the artwork's right edge: \(label)")
+                }
+
+                // The details, from the title row's top to the volume bar's foot, are centred beside it.
+                // The title row's middle is where the menu's dots are drawn.
+                if let more = frame(L10n.more) {
+                    let dots = try XCTUnwrap(host.view.drawnBounds(in: CGRect(x: more.midX - 2, y: 0, width: 4, height: artwork.midY)) { _, green, _ in
+                        green > 110
+                    }, "no menu dots drawn: \(label)")
+                    let volume = try XCTUnwrap(host.view.allSubviews.first { $0 is CentredVolumeView }, "no volume bar: \(label)")
+                    let top = dots.minY + 1.5 - NowPlayingLayout.headerHeight * LandscapePlayer.controlScale(for: size) / 2
+                    let bottom = volume.convert(volume.bounds, to: nil).maxY
+                    XCTAssertEqual((top + bottom) / 2, artwork.midY, accuracy: 3, "the details \(top)-\(bottom) are not centred on the artwork \(artwork): \(label)")
                 }
             }
         }

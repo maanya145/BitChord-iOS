@@ -188,7 +188,7 @@ final class DSPChainBehaviourTests: XCTestCase {
     func testTransitionLowPassAttenuatesHighFrequencySignal() {
         let transition = TransitionFilterProcessor()
         transition.configure(sampleRate: sampleRate, channelCount: 2)
-        transition.setCutoffs(lowPassHz: 500, highPassHz: TransitionFilterProcessor.offHz)
+        transition.apply(TransitionEffects(lowPassHz: 500))
         transition.flush()
 
         let block = sineBlock(hz: 5_000, frames: 1_024)
@@ -202,7 +202,7 @@ final class DSPChainBehaviourTests: XCTestCase {
     func testTransitionHighPassAttenuatesLowFrequencySignal() {
         let transition = TransitionFilterProcessor()
         transition.configure(sampleRate: sampleRate, channelCount: 2)
-        transition.setCutoffs(lowPassHz: TransitionFilterProcessor.openHz, highPassHz: 2_000)
+        transition.apply(TransitionEffects(highPassHz: 2_000))
         transition.flush()
 
         let block = sineBlock(hz: 100, frames: 1_024)
@@ -215,7 +215,7 @@ final class DSPChainBehaviourTests: XCTestCase {
     func testTransitionBypassPassesSamplesThroughUntouchedWhenOpen() {
         let transition = TransitionFilterProcessor()
         transition.configure(sampleRate: sampleRate, channelCount: 2)
-        transition.open()
+        transition.apply(.open)
         transition.flush()
         let block = rampBlock(frames: 64)
         transition.process(block)
@@ -229,7 +229,7 @@ final class DSPChainBehaviourTests: XCTestCase {
         chain.configure(sampleRate: sampleRate, channelCount: 2)
         chain.spatial.isEnabled = true
         chain.equalizer.setTuning(enabled: true, curve: .flat, balance: 0)
-        chain.transition.open()
+        chain.transition.apply(.open)
         chain.flush()
 
         let block = AudioBlock(channelCount: 2, capacityFrames: 128)
@@ -249,7 +249,7 @@ final class DSPChainBehaviourTests: XCTestCase {
                                   curve: EqualizerCurve(gainsDb: [Float](repeating: 0, count: EqualizerLayout.slotCount),
                                                         qs: flatQs(), preampDb: 3),
                                   balance: 0)
-        chain.transition.open()
+        chain.transition.apply(.open)
         chain.flush()
 
         let block = AudioBlock(channelCount: 2, capacityFrames: 64)
@@ -277,7 +277,7 @@ final class DSPChainBehaviourTests: XCTestCase {
         var gains = [Float](repeating: 0, count: EqualizerLayout.slotCount)
         gains[2] = 4
         chain.equalizer.setTuning(enabled: true, curve: EqualizerCurve(gainsDb: gains, qs: flatQs(), preampDb: 0), balance: 0)
-        chain.transition.setCutoffs(lowPassHz: 8_000, highPassHz: 100)
+        chain.transition.apply(TransitionEffects(lowPassHz: 8_000, highPassHz: 100))
 
         let blockSize = 512
         let block = AudioBlock(channelCount: 2, capacityFrames: blockSize)

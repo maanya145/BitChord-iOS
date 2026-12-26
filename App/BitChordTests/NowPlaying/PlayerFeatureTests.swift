@@ -5,6 +5,7 @@ import Canvas
 import Playback
 import PlaybackPolicy
 import PlaybackQueue
+import Sources
 import SwiftUI
 import UIKit
 import XCTest
@@ -196,6 +197,7 @@ final class QueuePanelTests: XCTestCase {
     func testTheAutoPlayIconDrawsInsideItsBox() {
         let host = hostAndLayOut(
             AutoplayHeading(hasTracks: true)
+                .foregroundStyle(.white.opacity(0.72))
                 .padding(.leading, 20)
                 .frame(width: 400, height: 100, alignment: .leading)
                 .background(Color.black),
@@ -213,7 +215,7 @@ final class QueuePanelTests: XCTestCase {
         let context = CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
                                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         context.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
-        // Lit: any channel over 40/255 — the glyph draws white at 75% over the black background.
+        // Lit: any channel over 40/255 — the glyph draws white at 72% over the black background.
         func litPixels(columns: Range<Int>) -> (count: Int, leftmost: Int?) {
             var count = 0
             var leftmost: Int?
@@ -258,8 +260,9 @@ final class QueuePanelTests: XCTestCase {
         let list = try XCTUnwrap(host.view.allSubviews.compactMap { $0 as? UICollectionView }.first, "the queue is a List")
         assertNoPinnedHeadings(in: list)
         // Each heading is a row of its own, first in its section (Android's heading items).
-        XCTAssertEqual(list.numberOfItems(inSection: 0), 2, "the Now playing heading, then the playing row")
-        XCTAssertEqual(list.numberOfItems(inSection: 1), 3, "the Next in queue heading, then two rows")
+        XCTAssertEqual(list.numberOfItems(inSection: 0), 1, "only the scroll target before upcoming tracks")
+        XCTAssertEqual(list.numberOfItems(inSection: 1), 3, "the queue heading, then two rows")
+        XCTAssertEqual(list.numberOfItems(inSection: 2), 14, "the album heading and thirteen upcoming songs")
     }
 
     /// Scrolls `list` end to end a step at a time, turning the run loop so the List lays out at each
@@ -273,7 +276,8 @@ final class QueuePanelTests: XCTestCase {
             RunLoop.main.run(until: Date().addingTimeInterval(0.02))
             XCTAssertTrue(list.visibleSupplementaryViews(ofKind: UICollectionView.elementKindSectionHeader).isEmpty,
                           "a pinned section header is showing at offset \(offset)")
-            let cells = list.visibleCells.map(\.frame).sorted { $0.minY < $1.minY }
+            // The zero-height scroll target shares the first heading's origin.
+            let cells = list.visibleCells.map(\.frame).filter { $0.height > 0 }.sorted { $0.minY < $1.minY }
             for (above, below) in zip(cells, cells.dropFirst()) {
                 XCTAssertGreaterThanOrEqual(below.minY, above.maxY - 0.5, "rows overlap at offset \(offset)")
             }
@@ -325,7 +329,10 @@ final class ShuffleAndRepeatTests: XCTestCase {
         XCTAssertTrue(throttle.allow(now: start.addingTimeInterval(0.5)))
     }
 
-    func testTheQueueModesPillRendersWhileTheQueueIsUp() {
+    func testTheQueueModesPillRendersWhileTheQueueIsUp() async {
+        await enableAccessibilityTree()
+        let harness = PlayerHarness(test: self)
+        let app = makeNowPlayingApp(settings: harness.settings)
         var panes = PlayerPaneState()
         panes.openQueue()
         let row = PlayerActionRow(
@@ -333,7 +340,13 @@ final class ShuffleAndRepeatTests: XCTestCase {
             onToggleLyrics: {}, onToggleQueue: {}, onToggleShuffle: {}, onCycleRepeat: {}, onToggleAutoplay: {},
             onOpenOutput: {}, onParty: {}
         )
-        assertRendered(hostAndLayOut(row.padding().background(Color.black), size: CGSize(width: 393, height: 120)))
+        let host = hostInScene(VStack {
+            QueuePanel()
+            row
+        }.nowPlayingEnvironment(app: app, harness: harness), test: self)
+        let controls: Set<String> = ["nowPlaying.shuffle", "nowPlaying.repeat", "nowPlaying.autoplay", "nowPlaying.automix"]
+        await waitUntil("all four queue modes are available") { controls.isSubset(of: host.view.renderedIdentifiers) }
+        XCTAssertTrue(host.view.renderedLabels.contains(L10n.upNext))
     }
 }
 
@@ -431,22 +444,24 @@ final class AudioPipelineDialogTests: XCTestCase {
         let altered = AudioPipeline.build(stats: lossless(), output: output,
                                           dsp: PlayerPipelineWording.dspSettings(settings, signalPath: .processed))
         XCTAssertTrue(altered.isSignalAltered)
-        let alteredMarks = await sheetMarks(altered)
+        let alteredMarks = await sheetMarks(altered, settings: settings)
         XCTAssertTrue(alteredMarks.contains("nowPlaying.pipelineSheet.altered"), "\(alteredMarks)")
 
         settings.equalizerEnabled = false
         let clean = AudioPipeline.build(stats: lossless(), output: output,
                                         dsp: PlayerPipelineWording.dspSettings(settings, signalPath: .bitTransparent))
         XCTAssertFalse(clean.isSignalAltered, clean.bitExactVerdict)
-        let cleanMarks = await sheetMarks(clean)
+        let cleanMarks = await sheetMarks(clean, settings: settings)
         XCTAssertTrue(cleanMarks.contains("nowPlaying.pipelineSheet"), "\(cleanMarks)")
         XCTAssertFalse(cleanMarks.contains("nowPlaying.pipelineSheet.altered"), "\(cleanMarks)")
     }
 
     /// The identifiers the sheet drew: it names itself altered or not, and the accessibility tree
     /// takes a few run-loop turns to report them.
-    private func sheetMarks(_ pipeline: AudioPipeline) async -> Set<String> {
-        let host = hostAndLayOut(AudioPipelineSheet(pipeline: pipeline, isPlaying: false).background(Color.black))
+    private func sheetMarks(_ pipeline: AudioPipeline, settings: AppSettings) async -> Set<String> {
+        let host = hostAndLayOut(AudioPipelineSheet(pipeline: pipeline, isPlaying: false)
+            .environment(settings)
+            .background(Color.black))
         defer { host.view.window?.isHidden = true }
         for _ in 0..<20 {
             let ids = host.view.renderedIdentifiers
@@ -588,7 +603,12 @@ final class RevertToOriginalTests: XCTestCase {
         OriginalVersion.shared.reload()
         XCTAssertTrue(OriginalVersion.shared.isPinned("rv-play"))
 
-        // Now the menu offers the way back, and taking it lifts the pin.
+        // The menu offers the way back only while a source could serve it, and taking it lifts the pin.
+        let noSource = await songMenuLabels(playing, app: app, harness: harness)
+        XCTAssertFalse(noSource.contains(L10n.upgradeQuality), "\(noSource)")
+        let addon = SourceConfig(id: "rv-addon", kind: .addon, label: "A", baseUrl: "https://addon.test")
+        app.sourceRegistry.add(addon)
+        defer { app.sourceRegistry.remove(addon.id) }
         let after = await songMenuLabels(playing, app: app, harness: harness)
         XCTAssertFalse(after.contains(L10n.revertToOriginal), "\(after)")
         XCTAssertTrue(after.contains(L10n.upgradeQuality), "\(after)")

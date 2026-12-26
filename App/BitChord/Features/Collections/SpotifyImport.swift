@@ -97,26 +97,39 @@ enum SpotifyImport {
 
     /// Adds `songs` to a new playlist through `add`, 50 at a time. A refused batch waits for
     /// `pause` and goes once more; refused again, its songs go one at a time, so one song YouTube
-    /// won't take doesn't keep out the rest. The songs that landed, in order.
+    /// won't take doesn't keep out the rest. A YouTube network block ends the adding, as it ends
+    /// matching. The songs that landed, in order.
     @MainActor
     static func addInBatches(_ songs: [Song], add: ([String]) async throws -> Void,
                              pause: () async -> Void) async -> [Song] {
-        var landed: [Song] = []
-        for start in stride(from: 0, to: songs.count, by: 50) {
-            let batch = Array(songs[start..<min(start + 50, songs.count)])
-            if (try? await add(batch.map(\.videoId))) != nil {
-                landed += batch
-                continue
-            }
-            await pause()
-            if (try? await add(batch.map(\.videoId))) != nil {
-                landed += batch
-                continue
-            }
-            for song in batch {
-                if (try? await add([song.videoId])) != nil { landed.append(song) }
+        func landedAll(_ songs: [Song]) async throws -> Bool {
+            do {
+                try await add(songs.map(\.videoId))
+                return true
+            } catch let error as YouTubeNetworkError {
+                throw error
+            } catch {
+                return false
             }
         }
+        var landed: [Song] = []
+        do {
+            for start in stride(from: 0, to: songs.count, by: 50) {
+                let batch = Array(songs[start..<min(start + 50, songs.count)])
+                if try await landedAll(batch) {
+                    landed += batch
+                    continue
+                }
+                await pause()
+                if try await landedAll(batch) {
+                    landed += batch
+                    continue
+                }
+                for song in batch {
+                    if try await landedAll([song]) { landed.append(song) }
+                }
+            }
+        } catch {}
         return landed
     }
 
