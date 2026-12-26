@@ -110,6 +110,7 @@ extension AudioPlayerEngine {
     /// next item is queued again once this one is on the deck. The reset was not the item's doing,
     /// so its retries are left as they were.
     func rebuildAfterMediaServicesReset() {
+        nowPlaying?.publish(nil) // The replacement media server needs a fresh Now Playing session.
         let item = currentItem
         let wasPlaying = playWhenReady
         cancelSwap()

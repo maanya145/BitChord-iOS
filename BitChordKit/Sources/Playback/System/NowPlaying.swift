@@ -25,6 +25,9 @@ public protocol NowPlayingPublishing: AnyObject {
 @MainActor
 public final class SystemNowPlayingCenter: NowPlayingPublishing {
     private let center: MPNowPlayingInfoCenter
+    #if os(iOS) && BITCHORD_SIDELOAD
+    private var parent = NowPlayingParent.sideloaded
+    #endif
 
     public init(center: MPNowPlayingInfoCenter = .default()) {
         self.center = center
@@ -32,6 +35,9 @@ public final class SystemNowPlayingCenter: NowPlayingPublishing {
 
     public func publish(_ info: [String: Any]?) {
         center.nowPlayingInfo = info
+        #if os(iOS) && BITCHORD_SIDELOAD
+        parent?.update(hasItem: info != nil)
+        #endif
     }
 
     public func publishPlaybackState(isPlaying: Bool, hasItem: Bool) {

@@ -116,6 +116,24 @@ final class RemoteCommandTests: EngineTestCase {
 /// What the lock screen, Control Center and CarPlay show.
 @MainActor
 final class NowPlayingInfoTests: EngineTestCase {
+    func testNowPlayingParentRetriesUntilBoundAndRebindsAfterClear() {
+        var attempts = 0
+        var parent = NowPlayingParent {
+            attempts += 1
+            return attempts > 1 // Local origin unavailable on the first publication.
+        }
+        parent.update(hasItem: false)
+        XCTAssertEqual(attempts, 0)
+        parent.update(hasItem: true)
+        parent.update(hasItem: true)
+        XCTAssertEqual(attempts, 2)
+        parent.update(hasItem: true)
+        XCTAssertEqual(attempts, 2, "progress updates reuse the session")
+        parent.update(hasItem: false)
+        parent.update(hasItem: true)
+        XCTAssertEqual(attempts, 3)
+    }
+
     func testTheInfoDescribesTheItemAndItsProgress() async throws {
         let url = try ToneFile.tone(4, in: directory, name: "np-info")
         let item = PlayableItem(id: "np-1", title: "Song Title", artist: "The Artist", album: "The Album", source: .file(url))
