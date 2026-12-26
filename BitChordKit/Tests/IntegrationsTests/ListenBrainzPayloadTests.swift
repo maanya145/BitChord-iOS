@@ -101,4 +101,15 @@ final class ListenBrainzPayloadTests: XCTestCase {
         let badFinished = await client.submitFinished(token: "BAD", song: song(), startMs: 0, endMs: 1)
         XCTAssertFalse(badFinished)
     }
+
+    func testOnlyTimeoutsRateLimitsAndServerErrorsAreRetried() async {
+        for (code, expected) in [(413, ScrobbleSubmissionOutcome.rejectedPermanent), (422, .rejectedPermanent),
+                                 (408, .retryLater), (429, .retryLater), (503, .retryLater)] {
+            let stub = URLProtocolStub()
+            stub.register(host: "api.listenbrainz.org", path: "/1/submit-listens", method: "POST", response: .status(code))
+            let client = ListenBrainzClient(session: stub.makeSession())
+            let outcome = await client.submitFinishedOutcome(token: "T", song: song(), startMs: 0, endMs: 1)
+            XCTAssertEqual(outcome, expected, "HTTP \(code)")
+        }
+    }
 }

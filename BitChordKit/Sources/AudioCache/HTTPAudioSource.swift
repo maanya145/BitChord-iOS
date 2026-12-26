@@ -159,6 +159,8 @@ public final class HTTPAudioSource: AudioRangeDataSource, @unchecked Sendable {
     /// can ask for a whole hole and stop reading when it has enough.
     public var maxRangeBytes: Int64 { .max }
 
+    public var cacheOrigin: StreamOrigin? { lock.withLock { current?.origin } }
+
     /// True once a YouTube stream is resolved (false before the first resolve, when there is
     /// nothing to judge yet; every use of the flag happens after bytes have started flowing, by
     /// which time the stream is resolved). YouTube's Opus renditions pass through the same flag
@@ -328,7 +330,8 @@ public final class HTTPAudioSource: AudioRangeDataSource, @unchecked Sendable {
             request.setValue(openEnded ? "bytes=\(position)-" : "bytes=\(position)-\(chunkEnd - 1)", forHTTPHeaderField: "Range")
             source.logRequest(position..<chunkEnd)
             chunk = Chunk(url: stream.url, start: position, end: chunkEnd)
-            events = HTTPAudioSource.events(for: request, session: source.session).makeAsyncIterator()
+            let session = try stream.routedProxySession() ?? source.session
+            events = HTTPAudioSource.events(for: request, session: session).makeAsyncIterator()
         }
 
         /// Dropping the iterator is what cancels an unfinished request.

@@ -30,8 +30,8 @@
 // Ownership: every pointer returned here is allocated with malloc and must be
 // released with bc_automix_free. A NULL return always means "no result" (the
 // analyzer declined the input, or allocation failed), never an error to throw;
-// the Swift side reads it as "no evidence", which is what the transition
-// policy already degrades on.
+// the Swift side reads it as "no evidence", which is what the mix
+// planner already degrades on.
 //
 // Every call borrows its input only until it returns and is reentrant. The
 // work is O(n) to O(n log n) and allocates, so it belongs on a worker thread,
@@ -39,6 +39,7 @@
 
 #ifndef BITCHORD_AUTOMIX_ANALYZER_H
 #define BITCHORD_AUTOMIX_ANALYZER_H
+#include <KaraokeDSP.h>
 
 #include <stddef.h>
 
@@ -52,7 +53,7 @@ double bc_automix_analysis_sample_rate(void);
 /// Runs the whole-track DSP analysis over mono float PCM at `sample_rate`.
 ///
 /// Returns a NUL-terminated UTF-8 JSON object carrying the subset of the
-/// analysis the transition policy reads, in the same shape the Android JNI
+/// analysis the mix planner reads, in the same shape the Android JNI
 /// bridge produces (see TrackFeatures.swift for the keys). Non-finite numbers
 /// are written as `null`. Free with bc_automix_free.
 char *bc_automix_analyze_json(const float *samples,

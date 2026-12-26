@@ -171,7 +171,7 @@ public actor StreamVisitorDataStore {
         request.setValue(StreamPlayerClient.webUserAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
         request.timeoutInterval = 15
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.musicSession().data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         let facts = MusicShellFacts.parse(String(decoding: data, as: UTF8.self))
         shell = facts
@@ -185,7 +185,7 @@ public actor StreamVisitorDataStore {
         var request = URLRequest(url: Self.serviceWorkerURL)
         request.setValue(StreamPlayerClient.webUserAgent, forHTTPHeaderField: "User-Agent")
         request.timeoutInterval = 15
-        let (data, _) = try await session.data(for: request)
+        let (data, _) = try await session.musicSession().data(for: request)
         return Self.visitorData(fromServiceWorkerData: String(decoding: data, as: UTF8.self))
     }
 

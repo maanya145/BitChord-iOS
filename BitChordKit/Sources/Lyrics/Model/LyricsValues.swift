@@ -106,6 +106,7 @@ public struct LyricsResult: Hashable, Sendable {
     public var lines: [LyricLine]
     /// See ``LyricsProviderAnswer/machineTimed``.
     public var machineTimed: Bool
+    public var spicyCredit: SpicyLyricsCredit?
 
     public init(source: LyricsSource, lines: [LyricLine], machineTimed: Bool = false) {
         self.source = source

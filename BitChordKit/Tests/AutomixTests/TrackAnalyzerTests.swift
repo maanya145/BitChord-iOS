@@ -25,13 +25,15 @@ final class TrackAnalyzerTests: XCTestCase {
         renditions: AutomixRenditionProvider? = nil,
         store: AutomixAnalysisStore? = nil,
         catalogMatcher: AutomixCatalogMatcher? = nil,
-        isStopped: @escaping @Sendable () -> Bool = { false }
+        isStopped: @escaping @Sendable () -> Bool = { false },
+        isHot: @escaping @Sendable () -> Bool = { false }
     ) -> TrackAnalyzer {
         TrackAnalyzer(
             renditions: renditions,
             store: store,
             catalogMatcher: catalogMatcher,
             isStopped: isStopped,
+            isHot: isHot,
             budget: { .efficient },
             beatModelURL: nil,
             vocalModelURL: nil
@@ -96,6 +98,14 @@ final class TrackAnalyzerTests: XCTestCase {
         XCTAssertFalse(analyzer.isAnalysing("bad"), "a local file is its only copy, and it was read")
     }
 
+    func testATrackTooLongToHoldInMemoryIsGivenUpAtOnce() async throws {
+        let file = try drumFile("mix.caf", bpm: 120, seconds: 4)
+        let analyzer = dspAnalyzer()
+        analyzer.request(trackId: "mix", uri: file, durationSeconds: 4 * 3_600)
+        await analyzer.waitUntilIdle()
+        XCTAssertEqual(analyzer.state(of: "mix"), .failed, "a decode that ran would count as short and be tried again")
+    }
+
     func testATruncatedFileGetsThreeStrikesBeforeItIsWrittenOff() async throws {
         // Thirty seconds of audio claiming to be sixty: decoding it would read as a track that
         // goes quiet at 0:30, which is refused rather than published.
@@ -116,6 +126,26 @@ final class TrackAnalyzerTests: XCTestCase {
         XCTAssertFalse(analyzer.isAnalysing("party"))
         await analyzer.waitUntilIdle()
         XCTAssertEqual(analyzer.state(of: "party"), .waiting)
+    }
+
+    func testAHotDeviceStartsNoAnalysisButStillRestoresStoredOnesAndStartsOnceCooled() async throws {
+        let store = AutomixAnalysisStore(directory: directory.appendingPathComponent("store"))
+        store.save("known", AnalysisFixtures.track(id: "known", bpm: 99))
+        let file = try drumFile("hot.wav", bpm: 120, seconds: 30)
+        let heat = Heat()
+        let analyzer = dspAnalyzer(store: store, isHot: { heat.isHot })
+
+        analyzer.request(trackId: "known", uri: file, durationSeconds: 30)
+        analyzer.request(trackId: "new", uri: file, durationSeconds: 30)
+        XCTAssertFalse(analyzer.isAnalysing("new"))
+        await analyzer.waitUntilIdle()
+        XCTAssertEqual(analyzer.analysis(for: "known").bpm, 99, "a stored result costs nothing to read")
+        XCTAssertEqual(analyzer.state(of: "new"), .waiting, "put off, not written off")
+
+        heat.isHot = false
+        analyzer.request(trackId: "new", uri: file, durationSeconds: 30)
+        await analyzer.waitUntilIdle()
+        XCTAssertEqual(analyzer.state(of: "new"), .analysed)
     }
 
     func testReleaseDropsQueuedWork() async throws {
@@ -258,6 +288,11 @@ final class TrackAnalyzerTests: XCTestCase {
         analyzer.request(trackId: "vid", uri: uri, durationSeconds: 90)
         await analyzer.waitUntilIdle()
         XCTAssertFalse(analyzer.isAnalysed("vid"), "a 70 s copy does not describe a 90 s track")
+
+        // Asking again must not reopen the same copy: its length is not going to change, so the
+        // next tick would spend the same read to reach the same answer.
+        analyzer.request(trackId: "vid", uri: uri, durationSeconds: 90)
+        XCTAssertFalse(analyzer.isAnalysing("vid"), "the rejected copy is not read again")
     }
 
     func testASourceBackedTrackIsAnalysedFromItsYouTubeMatch() async throws {
@@ -289,12 +324,70 @@ final class TrackAnalyzerTests: XCTestCase {
         XCTAssertEqual(analyzer.state(of: "jio-2"), .waiting)
     }
 
-    // MARK: - Masks
+    // MARK: - Windows
+
+    func testTheModelsCoverTheOpeningAndTheEndingInOverlappingWindows() {
+        // Two 22 s windows from the start and three up to the end, a second apart at each seam.
+        let windows = TrackAnalyzer.modelWindows(headEnd: 43, tailStart: 176, duration: 240, span: 22)
+        XCTAssertEqual(windows, [0 ..< 22, 21 ..< 43, 176 ..< 198, 197 ..< 219, 218 ..< 240])
+        // A song short enough for the two to meet is covered once, evenly.
+        let short = TrackAnalyzer.modelWindows(headEnd: 43, tailStart: 0, duration: 60, span: 22)
+        XCTAssertEqual(short, [0 ..< 22, 19 ..< 41, 38 ..< 60])
+        XCTAssertEqual(TrackAnalyzer.modelWindows(headEnd: 15, tailStart: 0, duration: 15, span: 22), [0 ..< 15])
+    }
+
+    func testOverlappingWindowsShareTheirBeatsAtTheMiddleOfTheOverlap() throws {
+        func region(_ start: Double, _ beats: [Double], confidence: Double) -> TrackAnalyzer.Region {
+            TrackAnalyzer.Region(
+                grid: .init(beats: beats, downbeats: [beats[0]], bpm: 120, beatInterval: 0.5, firstBeat: beats[0], beatConfidence: confidence),
+                seconds: 10, start: start
+            )
+        }
+        // They overlap from 8 to 10. The second one hears the same beats 40 ms later.
+        let first = region(0, stride(from: 0.0, to: 10, by: 0.5).map { $0 }, confidence: 0.9)
+        let second = region(8, stride(from: 8.04, to: 18, by: 0.5).map { $0 }, confidence: 0.5)
+        let all = TrackAnalyzer.seamBeats([second, first])
+        XCTAssertEqual(all.beats, all.beats.sorted())
+        XCTAssertEqual(all.beats.filter { $0 < 9 }.count, 18, "the earlier window's up to the middle")
+        XCTAssertEqual(try XCTUnwrap(all.beats.first { $0 >= 9 }), 9.04, accuracy: 1e-9, "the later one's after it")
+        XCTAssertEqual(all.confidence, (0.9 * 18 + 0.5 * 18) / 36, accuracy: 1e-9)
+
+        let side = try XCTUnwrap(TrackAnalyzer.beatSide(all, from: 0, to: 8))
+        XCTAssertEqual(side.bpm, 120, accuracy: 0.01)
+        XCTAssertNil(TrackAnalyzer.beatSide(all, from: 17, to: 18), "too few beats to say")
+    }
+
+    func testALevelWindowSaysWhereASongIsSilent() throws {
+        let rate = 44_100.0
+        let samples = [Float](repeating: 0, count: Int(rate)) + [Float](repeating: 0.5, count: Int(rate))
+        let level = try XCTUnwrap(TrackAnalyzer.levelWindow(left: samples, right: samples, sampleRate: rate, start: 30))
+        XCTAssertEqual(level.values.count, 20)
+        XCTAssertEqual(level.startTime, 30)
+        XCTAssertEqual(level.values[0], 0)
+        XCTAssertEqual(Double(level.values[19]), (20 * log10(0.5) + 60) / 60, accuracy: 0.001)
+    }
 
     func testModelMasksOverlayTheNeutralCurveWhereTheyRan() {
-        let merged = TrackAnalyzer.mergeMasks(size: 6, head: [0.9, 0.8, 0.5], tail: [0.5, 0.5, 0.5, 0.5, 0.1, 0.2])
-        XCTAssertEqual(merged, [0.9, 0.8, 0.5, 0.5, 0.1, 0.2])
-        XCTAssertNil(TrackAnalyzer.mergeMasks(size: 6, head: nil, tail: nil), "no model ran: keep the DSP estimate")
-        XCTAssertNil(TrackAnalyzer.mergeMasks(size: 0, head: [1], tail: nil))
+        let neutral = TrackAnalyzer.neutralVocal
+        XCTAssertLessThan(neutral, TrackAnalysis.vocalActiveThreshold)
+        let curve = (0 ..< 6).map { EnergySample(time: Double($0), energy: 1) }
+        let tail = TrackAnalyzer.vocalMask(CurveWindow(startTime: 4, frameRate: 1, values: [0.1, 0.9]), over: curve)
+        XCTAssertEqual(tail, [neutral, neutral, neutral, neutral, Double(Float(0.1)), Double(Float(0.9))])
+        XCTAssertEqual(
+            TrackAnalyzer.mergeMasks(size: 6, [[0.9, 0.8, neutral], [neutral, neutral, neutral, neutral, 0.1, 0.3]]),
+            [0.9, 0.8, neutral, neutral, 0.1, 0.3]
+        )
+        XCTAssertNil(TrackAnalyzer.mergeMasks(size: 6, []), "no model ran: keep the DSP estimate")
+        XCTAssertNil(TrackAnalyzer.mergeMasks(size: 0, [[1]]))
+    }
+}
+
+/// A device that is hot until it is told otherwise.
+private final class Heat: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = true
+    var isHot: Bool {
+        get { lock.withLock { value } }
+        set { lock.withLock { value = newValue } }
     }
 }

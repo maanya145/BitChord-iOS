@@ -1,5 +1,8 @@
 import BitChordCore
+import Combine
+import InnerTube
 import Lyrics
+import PlaybackPolicy
 import Replay
 import Sources
 import SwiftUI
@@ -14,22 +17,40 @@ import UniformTypeIdentifiers
 // bar's large title and its always-visible search field here — the native form of the same
 // layout. Rows are grouped in an inset grouped list, which is what Android drew by hand.
 
-/// Grouped settings with search. Opened from the account avatar (signed out) or the account
-/// selector's "Open settings" (`AppRoute.settings`).
+/// Grouped settings Hub & sub-pages (ports `SettingsScreen(section = ...)` in
+/// `SettingsSheet.kt`). Opened from the account avatar or the account selector's "Settings"
+/// (`AppRoute.settings`).
 struct SettingsScreen: View {
+    /// Nil for the main Settings Hub; non-nil for a dedicated category sub-page.
+    var category: SettingsCategory? = nil
+
     @Environment(AppModel.self) private var app
     @Environment(AppSettings.self) private var settings
     @Environment(AppRouter.self) private var router
     @Environment(PlayerController.self) private var player
 
     @State private var query = ""
+    @State private var editingNetworkProxy = false
+    @State private var networkSummary = ProxyTarget.summary(nil, network: true)
+    @State private var playerFillsWindow = true
     @State private var metered: Bool?
     @State private var picking: QualityTarget?
     @State private var pickingDownloadQuality = false
+    @State private var pickingSyncedPlaylists = false
     @State private var pickingAutomixPerformance = false
+    @State private var pickingYouTubeAudioCodec = false
     @State private var pickingDirectSourceStream = false
     @State private var pickingLanguage = false
     @State private var openingSpotifyCanvas = false
+    @State private var editingSignatureAPI = false
+    @State private var customizingHome = false
+    @State private var openingWidgets = false
+    @State private var openingDriveBackup = false
+    @State private var openingCachedSongs = false
+    @State private var cachedSongCount: Int?
+    @State private var linkingLocalFolder = false
+    @State private var showingLinkedFolderActions = false
+    @State private var mediaLibraryDenied = false
     // What the last export or import did, shown on the row that did it rather than as a toast: a
     // backup is the one action here whose outcome nobody can check by looking at the app
     // afterwards. Held per direction, or an import's result reports itself under "Export".
@@ -43,26 +64,39 @@ struct SettingsScreen: View {
     @State private var showImporter = false
 
     var body: some View {
-        let search = SettingsSearch(query)
-        let groups = SettingsCatalog.groups(visibility: visibility, search: search)
+        let search = SettingsSearch(category == nil ? query : "")
+        let isHub = category == nil && search.isBlank
+        let groups: [SettingsGroupSpec] = if let category {
+            SettingsCatalog.groups(for: category, visibility: visibility)
+        } else if search.isBlank {
+            SettingsCatalog.hubGroups(visibility: visibility)
+        } else {
+            SettingsCatalog.groups(visibility: visibility, search: search)
+        }
+        let appInfo = SettingsCatalog.appInfoGroup(visibility: visibility)
+
         ScrollViewReader { proxy in
             List {
                 ForEach(groups) { group in
-                    SettingsGroup(header: group.header) {
-                        ForEach(Array(group.rows.enumerated()), id: \.element.id) { index, spec in
-                            let nextIsSub = index + 1 < group.rows.count && group.rows[index + 1].isSubRow
-                            rowView(spec.id)
-                                .id(spec.id)
-                                .listRowSeparator(nextIsSub ? .hidden : .automatic, edges: .bottom)
-                                .listRowSeparator(spec.isSubRow && index > 0 ? .hidden : .automatic, edges: .top)
+                    groupSection(group, topSpacing: category != nil ? 12 : 26)
+                }
+
+                if isHub {
+                    SettingsGroup(header: nil, topSpacing: 26) {
+                        ForEach(SettingsCategory.allCases) { item in
+                            SettingsRow(symbol: item.symbol, title: item.title) {
+                                router.open(.settingsCategory(item))
+                            }
+                            .accessibilityIdentifier("settings.category.\(item.rawValue)")
                         }
                     }
-                    .id(group.id)
+
+                    groupSection(appInfo, topSpacing: 26)
                 }
 
                 // Read after every group has had its turn at the query, which is what makes this
                 // an accurate "nothing here" rather than a guess.
-                if groups.isEmpty {
+                if category == nil, !search.isBlank, groups.isEmpty {
                     Section {
                         Text(L10n.settingsSearchEmpty(query))
                             .foregroundStyle(.secondary)
@@ -73,9 +107,9 @@ struct SettingsScreen: View {
                     }
                 }
 
-                // The version line is the page's colophon, not a setting: it goes when the list is
-                // narrowed to a few rows.
-                if search.isBlank {
+                // The version line is the page's colophon, not a setting: it goes when searching or
+                // inside a sub-page.
+                if isHub {
                     Section {
                         SettingsColophon()
                             .padding(.top, 8)
@@ -92,19 +126,48 @@ struct SettingsScreen: View {
                 if let first = groups.first { proxy.scrollTo(first.id, anchor: .top) }
             }
         }
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: L10n.settingsSearchHint)
-        .background { SearchFieldRedraw() }
-        .navigationTitle(L10n.settings)
-        .navigationBarTitleDisplayMode(.large)
+        .modifier(SettingsHubSearchableModifier(enabled: category == nil, query: $query))
+        .onGeometryChange(for: Bool.self, of: { NowPlayingLayout.fillsWindow(width: $0.size.width) }) {
+            playerFillsWindow = $0
+        }
+        .onAppear {
+            #if DEBUG
+            if category == nil, SettingsDebugLaunch.takeNetworkProxy() {
+                editingNetworkProxy = true
+            } else if category == nil, let presetQuery = SettingsDebugLaunch.takeSearchQuery() {
+                query = presetQuery
+            } else if category == nil, SettingsDebugLaunch.takeCachedSongs() {
+                openingCachedSongs = true
+            } else if category == nil, SettingsDebugLaunch.takeDriveBackup() {
+                openingDriveBackup = true
+            }
+            #endif
+        }
+        .navigationTitle(category?.title ?? L10n.settings)
+        // The advanced page's name is cut off at the large size.
+        .navigationBarTitleDisplayMode(category == .advanced ? .inline : .large)
         .navigationDestination(isPresented: $openingSpotifyCanvas) { SpotifyCanvasSetupScreen() }
+        .navigationDestination(isPresented: $openingWidgets) { WidgetsScreen() }
+        .navigationDestination(isPresented: $openingDriveBackup) { DriveBackupScreen() }
+        .navigationDestination(isPresented: $openingCachedSongs) { OfflineBackupScreen() }
         .task {
             for await status in app.network.statusUpdates() {
                 metered = status.isMetered
             }
         }
+        .sheet(isPresented: $editingNetworkProxy) {
+            AddonProxyEditor(target: ProxyTarget(source: nil, destination: InnerTubeClient.musicOrigin, network: true)) {
+                networkSummary = ProxyTarget.summary(nil, network: true)
+                app.networkProxyChanged()
+            }
+        }
         .sheet(item: $picking) { target in qualitySheet(target) }
         .sheet(isPresented: $pickingDownloadQuality) { downloadQualitySheet }
+        .sheet(isPresented: $pickingSyncedPlaylists) { SyncedPlaylistsSheet() }
+        .sheet(isPresented: $customizingHome) { HomeLayoutSheet() }
+        .sheet(isPresented: $editingSignatureAPI) { SignatureAPIEditor(address: settings.signatureAPIURL) }
         .sheet(isPresented: $pickingAutomixPerformance) { automixPerformanceSheet }
+        .sheet(isPresented: $pickingYouTubeAudioCodec) { youtubeAudioCodecSheet }
         .sheet(isPresented: $pickingDirectSourceStream) { directSourceStreamSheet }
         .sheet(isPresented: $pickingLanguage) {
             AppLanguagePicker(selected: AppLanguage.current()) { language in
@@ -123,6 +186,7 @@ struct SettingsScreen: View {
             Button(L10n.clear, role: .destructive) {
                 Task {
                     await SettingsStorage.clearSongCache(app.audioCache)
+                    cachedSongCount = 0
                     player.notice = QueueNotice(message: L10n.songCacheCleared, symbol: "trash")
                 }
             }
@@ -135,16 +199,34 @@ struct SettingsScreen: View {
             switch result {
             case .success: exportStatus = SettingsBackup.exportStatus(.success(exportMonths))
             case .failure(let error):
-                // Cancelling the picker is not a failed export.
-                if (error as NSError).code != NSUserCancelledError {
+                if !SettingsBackup.isPickerCancellation(error) {
                     exportStatus = SettingsBackup.exportStatus(.failure(error))
                 }
             }
             exportDocument = nil
         }
-        .fileImporter(isPresented: $showImporter, allowedContentTypes: SettingsBackupDocument.readableContentTypes) { result in
-            guard case .success(let url) = result else { return }
-            importStatus = SettingsBackup.importStatus(Result { try backup.restore(from: Self.read(url)) })
+        .fileImporter(isPresented: $showImporter, allowedContentTypes: SettingsBackupDocument.readableContentTypes,
+                      onCompletion: finishImport)
+        .sheet(isPresented: $linkingLocalFolder) {
+            LocalMusicPicker(mode: .linkFolder, downloads: DownloadsContext.shared(for: app))
+        }
+        .mediaLibraryPermissionAlert(isPresented: $mediaLibraryDenied)
+        .confirmationDialog(
+            DownloadsText.linkedFolderTitle(settings.localMusicFolderName),
+            isPresented: $showingLinkedFolderActions,
+            titleVisibility: .visible
+        ) {
+            Button(DownloadsText.syncLinkedFolder) {
+                let context = DownloadsContext.shared(for: app)
+                Task { await context.syncLocalMusic(force: true, notifyWhenEmpty: true) }
+            }
+            Button(DownloadsText.changeLinkedFolder) {
+                linkingLocalFolder = true
+            }
+            Button(DownloadsText.unlinkFolder, role: .destructive) {
+                DownloadsContext.shared(for: app).unlinkLocalFolder()
+            }
+            Button(L10n.cancel, role: .cancel) {}
         }
     }
 
@@ -152,15 +234,29 @@ struct SettingsScreen: View {
 
     private var visibility: SettingsVisibility {
         SettingsVisibility(automix: settings.smartFadeEnabled,
+                           fullScreenCoverArt: UIDevice.current.userInterfaceIdiom != .pad || playerFillsWindow,
+                           fullBleedArtwork: settings.fullBleedArtwork,
                            animatedCanvas: settings.animatedCanvas,
+                           artistSignatures: settings.signatureAPIEnabled,
                            syncedLyrics: settings.syncedLyrics,
                            alternateIcons: UIApplication.shared.supportsAlternateIcons,
                            diagnosticLog: settings.keepDiagnosticLog,
-                           crashReports: CrashReports.isAvailable)
+                           crashReports: CrashReports.isAvailable,
+                           offlineSyncEnabled: settings.keepLikedDownloaded || (settings.autoSyncPlaylists && !settings.syncedPlaylistIds.isEmpty))
     }
 
     private var backup: SettingsBackup {
         SettingsBackup(settings: settings, stats: app.replayStats, searchHistory: app.searchHistory)
+    }
+
+    private func finishImport(_ result: Result<URL, Error>) {
+        switch result {
+        case .failure(let error):
+            guard !SettingsBackup.isPickerCancellation(error) else { return }
+            importStatus = SettingsBackup.importStatus(.failure(error))
+        case .success(let url):
+            importStatus = SettingsBackup.importStatus(Result { try backup.restore(from: Self.read(url)) })
+        }
     }
 
     private static func read(_ url: URL) throws -> Data {
@@ -169,7 +265,39 @@ struct SettingsScreen: View {
         return try Data(contentsOf: url)
     }
 
+    @ViewBuilder
+    private func groupSection(_ group: SettingsGroupSpec, topSpacing: CGFloat) -> some View {
+        SettingsGroup(header: group.header, topSpacing: topSpacing) {
+            ForEach(Array(group.rows.enumerated()), id: \.element.id) { index, spec in
+                let nextIsSub = index + 1 < group.rows.count && group.rows[index + 1].isSubRow
+                let bypassed = settings.pureAudio && Self.audioEffects.contains(spec.id)
+                rowView(spec.id)
+                    .disabled(bypassed)
+                    .opacity(bypassed ? 0.55 : 1)
+                    .id(spec.id)
+                    .listRowSeparator(nextIsSub ? .hidden : .automatic, edges: .bottom)
+                    .listRowSeparator(spec.isSubRow && index > 0 ? .hidden : .automatic, edges: .top)
+            }
+        }
+        .id(group.id)
+    }
+
     // MARK: - Rows
+
+    private static let audioEffects: Set<SettingsRowID> = [
+        .loudnessNormalization, .loudnessOffOnSpeaker, .crossfade, .automix,
+        .automixSameAlbum, .automixArtTransition, .automixMiniArtTransition, .automixPerformance, .skipSilence, .spatialAudio, .equalizer
+    ]
+
+    private func hiddenSection(_ key: String, setting: Binding<Bool>) -> Binding<Bool> {
+        Binding(
+            get: { setting.wrappedValue || !settings.homeLayout.isVisible(key) },
+            set: { hidden in
+                if hidden { setting.wrappedValue = true }
+                else { settings.showHomeSection(key) }
+            }
+        )
+    }
 
     @ViewBuilder
     private func rowView(_ id: SettingsRowID) -> some View {
@@ -177,9 +305,13 @@ struct SettingsScreen: View {
         switch id {
         case .account:
             let account = app.accounts.account
-            SettingsRow(symbol: "person.fill", title: L10n.accountIntegrations,
-                        subtitle: account.map(\.email).flatMap { $0.isEmpty ? nil : $0 }
-                            ?? (app.accounts.isSignedIn ? L10n.signedIn : L10n.notSignedIn)) {
+            SettingsRow(
+                symbol: "person.fill",
+                avatarURL: app.accounts.isSignedIn ? account?.thumbnailUrl : nil,
+                title: L10n.accountIntegrations,
+                subtitle: account.map(\.email).flatMap { $0.isEmpty ? nil : $0 }
+                    ?? (app.accounts.isSignedIn ? L10n.signedIn : L10n.notSignedIn)
+            ) {
                 router.open(.account)
             }
         case .listenTogether:
@@ -193,6 +325,10 @@ struct SettingsScreen: View {
         case .source:
             SettingsRow(symbol: "puzzlepiece.extension.fill", title: L10n.source, subtitle: L10n.sourcesSubtitle) {
                 router.open(.sources)
+            }
+        case .networkProxy:
+            SettingsRow(symbol: "network", title: L10n.tr("network_proxy"), value: networkSummary) {
+                editingNetworkProxy = true
             }
         case .onWifi:
             SettingsRow(symbol: "wifi", title: L10n.onWifi, value: settings.audioQualityWifi.settingsLabel,
@@ -210,6 +346,10 @@ struct SettingsScreen: View {
                               subtitle: supported ? L10n.dolbyAtmosSubtitle : L10n.dolbyAtmosUnavailable,
                               enabled: supported,
                               isOn: Binding(get: { settings.dolbyAtmos && supported }, set: { settings.dolbyAtmos = $0 }))
+        case .youtubeAudioCodec:
+            SettingsRow(symbol: "waveform", title: L10n.youtubeAudioCodec,
+                        subtitle: youtubeAudioCodecSubtitle,
+                        value: settings.youtubeAudioCodec.settingsLabel) { pickingYouTubeAudioCodec = true }
         case .directSourceStream:
             SettingsRow(symbol: "arrow.triangle.branch", title: L10n.directSourceStream,
                         subtitle: L10n.directSourceStreamSubtitle,
@@ -223,13 +363,65 @@ struct SettingsScreen: View {
             SettingsSubToggleRow(title: L10n.downloadWifiOnly,
                                  badge: settings.wifiOnlyDownloads && metered == true ? L10n.blocking : nil,
                                  isOn: $settings.wifiOnlyDownloads)
+        case .exportCompatibleDownloads:
+            SettingsToggleRow(symbol: "square.and.arrow.up", title: L10n.exportCompatibleDownloads,
+                              subtitle: L10n.exportCompatibleDownloadsSubtitle, titleLineLimit: 2,
+                              isOn: $settings.exportCompatibleDownloads)
+        case .downloadCanvas:
+            SettingsToggleRow(symbol: "play.square.stack", title: L10n.downloadCanvas,
+                              subtitle: settings.animatedCanvas ? L10n.downloadCanvasSubtitle : "\(L10n.animatedCoverArt) · \(L10n.off)",
+                              isOn: $settings.downloadCanvas)
+                .disabled(!settings.animatedCanvas)
+        case .keepLikedDownloaded:
+            SettingsToggleRow(symbol: "heart.fill",
+                              title: L10n.keepLikedDownloaded,
+                              subtitle: app.accounts.isSignedIn ? L10n.keepLikedDownloadedSubtitle : L10n.keepLikedDownloadedSignedOut,
+                              enabled: app.accounts.isSignedIn,
+                              isOn: $settings.keepLikedDownloaded)
+        case .autoSyncPlaylists:
+            SettingsToggleRow(symbol: "arrow.triangle.2.circlepath",
+                              title: L10n.autoSyncPlaylists,
+                              subtitle: L10n.playlistSyncBackground,
+                              enabled: app.accounts.isSignedIn,
+                              isOn: $settings.autoSyncPlaylists)
+        case .syncedPlaylists:
+            SettingsRow(title: L10n.syncedPlaylists,
+                        subtitle: settings.syncedPlaylistIds.isEmpty ? L10n.syncedPlaylistsSubtitle : nil,
+                        value: settings.syncedPlaylistIds.isEmpty ? L10n.syncedPlaylistsNone : "\(settings.syncedPlaylistIds.count)",
+                        enabled: app.accounts.isSignedIn) {
+                pickingSyncedPlaylists = true
+            }
+            .padding(.leading, SettingsMetrics.textInset)
+            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 10, trailing: 16))
+        case .syncNow:
+            SettingsRow(title: L10n.syncDownloadsNow,
+                        subtitle: app.offlineSync.isSyncing ? L10n.syncDownloadsChecking : L10n.syncDownloadsSubtitle,
+                        value: app.offlineSync.isSyncing ? L10n.checking : nil,
+                        enabled: app.accounts.isSignedIn && !app.offlineSync.isSyncing) {
+                Task { await app.offlineSync.syncNow() }
+            }
+            .padding(.leading, SettingsMetrics.textInset)
+            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 10, trailing: 16))
 
+        case .pureAudio:
+            VStack(alignment: .leading, spacing: 12) {
+                SettingsToggleRow(symbol: "waveform", title: L10n.pureAudioMode,
+                                  subtitle: L10n.pureAudioModeSubtitle,
+                                  isOn: $settings.pureAudio)
+                if settings.pureAudio {
+                    PureAudioReadout()
+                        .padding(.leading, SettingsMetrics.textInset)
+                }
+            }
         case .preferMusicOnly:
             SettingsToggleRow(symbol: "play.rectangle", title: L10n.preferMusicOnly,
                               subtitle: L10n.preferMusicOnlySubtitle, isOn: $settings.preferMusicOnly)
         case .loudnessNormalization:
             SettingsToggleRow(symbol: "speaker.wave.2.fill", title: L10n.loudnessNormalization,
                               subtitle: L10n.loudnessNormalizationSubtitle, isOn: $settings.loudnessNormalization)
+        case .loudnessOffOnSpeaker:
+            SettingsSubToggleRow(title: L10n.loudnessOffOnSpeaker, isOn: $settings.loudnessOffOnSpeaker)
+                .disabled(!settings.loudnessNormalization)
         case .crossfade:
             SettingsSliderRow(symbol: "water.waves", title: L10n.crossfade, subtitle: L10n.crossfadeSubtitle,
                               value: settings.crossfadeSeconds == 0 ? L10n.off : L10n.secondsShort(settings.crossfadeSeconds),
@@ -241,15 +433,35 @@ struct SettingsScreen: View {
             SettingsToggleRow(symbol: "sparkles", title: L10n.automix,
                               subtitle: settings.smartFadeEnabled ? L10n.automixEnabledSubtitle : L10n.automixDisabledSubtitle,
                               isOn: $settings.smartFadeEnabled)
+        case .automixSameAlbum:
+            SettingsSubToggleRow(title: L10n.automixSameAlbum, subtitle: L10n.automixSameAlbumSubtitle,
+                                 isOn: $settings.automixSameAlbum)
+        case .automixArtTransition:
+            SettingsSubToggleRow(title: L10n.automixArtTransition, subtitle: L10n.automixArtTransitionSubtitle,
+                                 isOn: $settings.automixArtTransition)
+        case .automixMiniArtTransition:
+            SettingsSubToggleRow(title: L10n.automixMiniArtTransition, subtitle: L10n.automixMiniArtTransitionSubtitle,
+                                 isOn: $settings.automixMiniArtTransition)
         case .automixPerformance:
             SettingsRow(symbol: "slider.horizontal.3", title: L10n.automixPerformance,
                         subtitle: L10n.automixPerformanceSubtitle,
                         value: settings.automixPerformanceMode.settingsLabel) { pickingAutomixPerformance = true }
+        case .karaoke:
+            KaraokeSetting()
         case .skipSilence:
             // Android explains that silence skipping does nothing on its float output branch; on
             // iOS the detector runs in the app's own tap, so the plain subtitle is always true.
             SettingsToggleRow(symbol: "speaker.slash.fill", title: L10n.skipSilence,
                               subtitle: L10n.skipSilenceSubtitle, isOn: $settings.skipSilence)
+        case .hapticFeedback:
+            SettingsToggleRow(symbol: "iphone.radiowaves.left.and.right", title: L10n.hapticFeedback,
+                              subtitle: L10n.hapticFeedbackSubtitle, titleLineLimit: 2, isOn: $settings.hapticFeedbackEnabled)
+        case .sleepTimerFadeOut:
+            SettingsToggleRow(symbol: AppSymbol.sleepTimer, title: L10n.sleepTimerFadeOut,
+                              subtitle: L10n.sleepTimerFadeOutSubtitle, isOn: $settings.sleepTimerFadeOut)
+        case .bluetoothAutoPlay:
+            SettingsToggleRow(symbol: SettingsIcon.bluetoothBroadcast, title: L10n.bluetoothAutoPlay,
+                              subtitle: L10n.bluetoothAutoPlaySubtitle, titleLineLimit: 2, isOn: $settings.bluetoothAutoPlay)
         case .spatialAudio:
             // Held off for the length of an Atmos track (the object mix is spatialized already);
             // said on the row because the switch stays where the listener left it.
@@ -266,17 +478,43 @@ struct SettingsScreen: View {
                 HStack(spacing: SettingsMetrics.iconGap) {
                     SettingsIcon(symbol: "circle.lefthalf.filled")
                     Text(L10n.theme)
+                        .font(.body)
                         .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                 }
-                Picker(L10n.theme, selection: $settings.themeMode) {
-                    ForEach(ThemeMode.allCases) { mode in
-                        Text(mode.settingsLabel).tag(mode)
-                    }
+                PillSegmentedControl(
+                    options: ThemeMode.allCases.map { mode in
+                        PillSegmentedOption(
+                            value: mode,
+                            title: mode.settingsLabel,
+                            accessibilityIdentifier: "settings.theme.\(mode.rawValue)"
+                        )
+                    },
+                    selection: settings.themeMode
+                ) { mode in
+                    settings.themeMode = mode
                 }
-                .pickerStyle(.segmented)
-                .sensoryFeedback(.selection, trigger: settings.themeMode)
+                .padding(.leading, SettingsMetrics.textInset)
             }
             .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 14, trailing: 16))
+        case .playerTheme:
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: SettingsMetrics.iconGap) {
+                    SettingsIcon(symbol: "circle.hexagongrid.fill")
+                    SettingsRowText(title: L10n.playerTheme, subtitle: settings.playerTheme.settingsDetail)
+                        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+                }
+                PillSegmentedControl(
+                    options: PlayerTheme.allCases.map { theme in
+                        PillSegmentedOption(value: theme, title: theme.settingsLabel,
+                                            accessibilityIdentifier: "settings.playerTheme.\(theme.rawValue)")
+                    },
+                    selection: settings.playerTheme
+                ) { settings.playerTheme = $0 }
+            }
+            .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 14, trailing: 16))
+        case .showListenTogetherButton:
+            SettingsToggleRow(symbol: "person.2", title: L10n.showListenTogetherButton,
+                              subtitle: L10n.showListenTogetherButtonSubtitle, titleLineLimit: 2, isOn: $settings.showListenTogetherButton)
         case .reduceAnimation:
             SettingsToggleRow(symbol: "circle.dashed", title: L10n.reduceAnimation,
                               subtitle: L10n.reduceAnimationSubtitle, isOn: $settings.reduceAnimation)
@@ -284,18 +522,60 @@ struct SettingsScreen: View {
             SettingsToggleRow(symbol: "drop.halffull", title: L10n.reduceDynamicBlur,
                               subtitle: L10n.reduceDynamicBlurSubtitle, isOn: $settings.reduceDynamicBlur)
         case .fullScreenCoverArt:
-            // Android hides this where its player can't fill the window; the iOS player always
-            // does (a full-screen cover on iPhone and iPad), so the row is always here.
             SettingsToggleRow(symbol: "arrow.up.left.and.arrow.down.right", title: L10n.fullScreenCoverArt,
                               subtitle: L10n.fullScreenCoverArtSubtitle, isOn: $settings.fullBleedArtwork)
-        case .legacyMeshGradient:
-            SettingsToggleRow(symbol: "circle.hexagongrid.fill", title: L10n.legacyMeshGradient,
-                              subtitle: L10n.legacyMeshGradientSubtitle, isOn: $settings.legacyMeshGradient)
+        case .portraitCoverArt:
+            SettingsToggleRow(symbol: "rectangle.portrait", title: L10n.portraitCoverArt,
+                              titleLineLimit: 2, isOn: $settings.portraitCoverArt)
+        case .fullScreenDetailCover:
+            SettingsToggleRow(symbol: "arrow.up.left.and.arrow.down.right", title: L10n.fullScreenDetailCover,
+                              subtitle: L10n.fullScreenDetailCoverSubtitle, titleLineLimit: 2, isOn: $settings.fullBleedDetailArtwork)
+        case .showTotalDuration:
+            SettingsToggleRow(symbol: "clock", title: L10n.showTotalDuration,
+                              subtitle: L10n.showTotalDurationSubtitle, isOn: $settings.showTotalDuration)
+        case .customizeHome:
+            SettingsRow(symbol: "rectangle.3.group", title: L10n.customizeHome, subtitle: L10n.customizeHomeSubtitle) {
+                customizingHome = true
+            }
+        case .homeSpeedDial:
+            SettingsToggleRow(symbol: "square.grid.3x3.fill", title: L10n.speedDial,
+                              subtitle: L10n.speedDialSubtitle, titleLineLimit: 2, isOn: $settings.homeSpeedDial)
+        case .hideHomeChips:
+            SettingsToggleRow(symbol: "line.3.horizontal.decrease", title: L10n.hideHomeChips,
+                              titleLineLimit: 2, isOn: $settings.hideHomeChips)
+        case .hideRecents:
+            SettingsToggleRow(symbol: "clock.arrow.circlepath", title: L10n.hideRecents, titleLineLimit: 2,
+                              isOn: hiddenSection(HomeLayout.recents, setting: $settings.hideRecents))
+        case .hideHomeVideos:
+            SettingsToggleRow(symbol: "video.slash", title: L10n.hideHomeVideos,
+                              subtitle: L10n.hideHomeVideosSubtitle, titleLineLimit: 2, isOn: $settings.hideHomeVideos)
+        case .hideHomeMoods:
+            SettingsToggleRow(symbol: "face.smiling", title: L10n.hideHomeMoods, titleLineLimit: 2,
+                              isOn: hiddenSection(HomeLayout.moods, setting: $settings.hideHomeMoods))
+        case .squareVideoThumbnails:
+            SettingsToggleRow(symbol: "square", title: L10n.squareVideoThumbnails,
+                              subtitle: L10n.squareVideoThumbnailsSubtitle, titleLineLimit: 2, isOn: $settings.squareVideoThumbnails)
+        case .hideTopPicks:
+            SettingsToggleRow(symbol: "sparkles.rectangle.stack", title: BrowseStrings.hideTopPicks,
+                              subtitle: BrowseStrings.hideTopPicksSubtitle,
+                              isOn: hiddenSection(HomeLayout.topPicks, setting: $settings.hideTopPicks))
         case .animatedCoverArt:
             SettingsToggleRow(symbol: "play.square.stack", title: L10n.animatedCoverArt,
                               subtitle: L10n.animatedCoverArtSubtitle, isOn: $settings.animatedCanvas)
         case .animatedCoverCellular:
             SettingsSubToggleRow(title: L10n.animatedCoverCellular, isOn: $settings.canvasOverCellular)
+        case .disableArtistVideo:
+            SettingsToggleRow(symbol: "video.slash", title: L10n.disableArtistVideo,
+                              subtitle: L10n.disableArtistVideoSubtitle, titleLineLimit: 2, isOn: $settings.disableArtistVideo)
+        case .artistSignatures:
+            SettingsToggleRow(symbol: "signature", title: L10n.tr("artist_signatures"),
+                              subtitle: L10n.tr("artist_signatures_subtitle"), isOn: $settings.signatureAPIEnabled)
+        case .signatureAPIURL:
+            SettingsRow(title: L10n.tr("artist_signatures_url"),
+                        subtitle: settings.signatureAPIURL.isEmpty ? L10n.tr("artist_signatures_unconfigured") : settings.signatureAPIURL) {
+                editingSignatureAPI = true
+            }
+            .padding(.leading, SettingsMetrics.textInset)
         case .spotifyCanvas:
             Button { openingSpotifyCanvas = true } label: {
                 HStack {
@@ -309,9 +589,25 @@ struct SettingsScreen: View {
             }
             .buttonStyle(SettingsRowButtonStyle())
             .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 10, trailing: 16))
+        case .lyricsCanvasBlur:
+            SettingsSliderRow(
+                symbol: "sparkles.tv",
+                title: L10n.lyricsCanvasBlur,
+                subtitle: L10n.lyricsCanvasBlurSubtitle,
+                value: settings.lyricsCanvasBlurRadius == 0 ? L10n.off : "\(settings.lyricsCanvasBlurRadius) pt",
+                sliderValue: Binding(
+                    get: { Double(settings.lyricsCanvasBlurRadius) },
+                    set: { settings.lyricsCanvasBlurRadius = Int($0.rounded()) }
+                ),
+                range: Double(AppSettings.lyricsCanvasBlurRange.lowerBound)...Double(AppSettings.lyricsCanvasBlurRange.upperBound),
+                step: 4
+            )
         case .syncedLyrics:
             SettingsToggleRow(symbol: "text.alignleft", title: L10n.syncedLyrics,
                               subtitle: L10n.syncedLyricsSubtitle, isOn: $settings.syncedLyrics)
+        case .hideLyricsPreview:
+            SettingsSubToggleRow(title: L10n.hideLyricsPreview, subtitle: L10n.hideLyricsPreviewSubtitle,
+                                 isOn: $settings.hideLyricsPreview)
         case .lyricsBlur:
             SettingsToggleRow(symbol: "aqi.medium", title: L10n.blurUnfocusedLyrics,
                               subtitle: L10n.blurUnfocusedLyricsSubtitle, isOn: $settings.lyricsBlur)
@@ -329,6 +625,64 @@ struct SettingsScreen: View {
                 router.present(.translationLanguage)
             }
 
+        case .cachedSongs:
+            let subtitle: String = if let count = cachedSongCount {
+                count == 0 ? DownloadsText.offlineBackupSubtitle : "\(L10n.songCountPlural(count)) · \(DownloadsText.offlineBackupSubtitle)"
+            } else {
+                DownloadsText.offlineBackupSubtitle
+            }
+            SettingsRow(symbol: "internaldrive.fill", title: DownloadsText.offlineBackup,
+                        subtitle: subtitle) {
+                openingCachedSongs = true
+            }
+            .task {
+                for await _ in app.offlineBackup.changes.values {
+                    let count = await app.offlineBackup.cachedSongs().count
+                    guard !Task.isCancelled else { return }
+                    cachedSongCount = count
+                }
+            }
+        case .showCacheFolder:
+            SettingsToggleRow(symbol: "folder.fill", title: DownloadsText.showCacheFolder,
+                              subtitle: DownloadsText.showCacheFolderSubtitle,
+                              isOn: $settings.showCacheFolder)
+        case .localMusicFolder:
+            let folderSubtitle = settings.isLocalMusicFolderLinked
+                ? "\(DownloadsText.linkedFolderTitle(settings.localMusicFolderName)) · \(DownloadsText.localFolderSubtitle)"
+                : DownloadsText.localFolderSubtitle
+            SettingsRow(symbol: "folder.badge.plus", title: L10n.localMusicFolder, subtitle: folderSubtitle) {
+                if settings.isLocalMusicFolderLinked {
+                    showingLinkedFolderActions = true
+                } else {
+                    linkingLocalFolder = true
+                }
+            }
+        case .filterNonMusicAudio:
+            SettingsToggleRow(symbol: "line.3.horizontal.decrease.circle", title: L10n.filterNonMusicAudio,
+                              subtitle: L10n.filterNonMusicAudioSubtitle, isOn: $settings.filterNonMusicAudio)
+                .onChange(of: settings.filterNonMusicAudio) { _, enabled in
+                    guard !enabled, settings.isLocalMusicFolderLinked else { return }
+                    let context = DownloadsContext.shared(for: app)
+                    Task { await context.syncLocalMusic(force: true, notifyWhenEmpty: true, filterDisabled: true) }
+                }
+        case .appleMusicLibrary:
+            SettingsToggleRow(
+                symbol: "music.note.house",
+                title: DownloadsText.appleMusicLibrary,
+                subtitle: DownloadsText.appleMusicLibrarySubtitle,
+                isOn: Binding(
+                    get: { settings.localMusicMediaLibraryEnabled },
+                    set: { enabled in
+                        let context = DownloadsContext.shared(for: app)
+                        Task {
+                            let status = await context.setMediaLibrarySync(enabled: enabled)
+                            if enabled, status == .denied {
+                                mediaLibraryDenied = true
+                            }
+                        }
+                    }
+                )
+            )
         case .songCacheLimit:
             // Read straight off the setting (as Android's slider is), so a restored backup or any
             // other writer moves the slider too.
@@ -352,6 +706,11 @@ struct SettingsScreen: View {
                 }
             }
 
+        case .googleDriveBackup:
+            SettingsRow(symbol: "icloud.and.arrow.up", title: L10n.driveBackupTitle,
+                        subtitle: DriveBackupManager.shared.accountEmail ?? L10n.driveBackupSubtitle) {
+                openingDriveBackup = true
+            }
         case .replay:
             SettingsRow(symbol: "chart.bar.fill", title: L10n.replay, subtitle: L10n.replaySubtitle) {
                 router.open(.replay)
@@ -377,6 +736,15 @@ struct SettingsScreen: View {
         case .hideVolumeBar:
             SettingsToggleRow(symbol: "speaker.slash", title: L10n.hideVolumeBar,
                               subtitle: L10n.hideVolumeBarSubtitle, isOn: $settings.hideVolumeBar)
+        case .hidePlayerHandle:
+            SettingsToggleRow(symbol: "minus", title: L10n.hidePlayerHandle,
+                              subtitle: L10n.hidePlayerHandleSubtitle, isOn: $settings.hidePlayerHandle)
+        case .keepScreenOn:
+            SettingsToggleRow(symbol: "sun.max", title: L10n.keepScreenOn,
+                              subtitle: L10n.keepScreenOnSubtitle, isOn: $settings.keepScreenOn)
+        case .hideStatusBarInPlayer:
+            SettingsToggleRow(symbol: "rectangle.topthird.inset.filled", title: L10n.hideStatusBarInPlayer,
+                              subtitle: L10n.hideStatusBarInPlayerSubtitle, isOn: $settings.hideStatusBarInPlayer)
         case .showQueueHistory:
             SettingsToggleRow(symbol: "clock.arrow.circlepath", title: L10n.showQueueHistory,
                               subtitle: L10n.showQueueHistorySubtitle, isOn: $settings.showQueueHistory)
@@ -415,6 +783,11 @@ struct SettingsScreen: View {
             .buttonStyle(SettingsRowButtonStyle())
         case .appIcon:
             AppIconPickerRow()
+        case .widgets:
+            SettingsRow(symbol: "rectangle.3.group.fill", title: L10n.widgets,
+                        subtitle: L10n.widgetsSubtitle) {
+                openingWidgets = true
+            }
         }
     }
 
@@ -463,6 +836,22 @@ struct SettingsScreen: View {
             },
             selected: settings.downloadQuality
         ) { settings.downloadQuality = $0 }
+    }
+
+    private var youtubeAudioCodecSubtitle: String {
+        settings.exportCompatibleDownloads ? L10n.youtubeAudioCodecStreamingOnly : L10n.youtubeAudioCodecSubtitle
+    }
+
+    private var youtubeAudioCodecSheet: some View {
+        SettingsChoiceSheet(
+            symbol: "waveform",
+            title: L10n.youtubeAudioCodec,
+            subtitle: youtubeAudioCodecSubtitle,
+            options: YouTubeAudioCodec.allCases.map {
+                SettingsChoice(value: $0, label: $0.settingsLabel, detail: $0.settingsDetail)
+            },
+            selected: settings.youtubeAudioCodec
+        ) { settings.youtubeAudioCodec = $0 }
     }
 
     private var directSourceStreamSheet: some View {
@@ -550,6 +939,24 @@ extension DirectSourceStream {
     }
 }
 
+extension YouTubeAudioCodec {
+    var settingsLabel: String {
+        switch self {
+        case .auto: return L10n.youtubeAudioCodecAuto
+        case .opus: return L10n.youtubeAudioCodecOpus
+        case .aac: return L10n.youtubeAudioCodecAac
+        }
+    }
+
+    var settingsDetail: String {
+        switch self {
+        case .auto: return L10n.youtubeAudioCodecAutoSubtitle
+        case .opus: return L10n.youtubeAudioCodecOpusSubtitle
+        case .aac: return L10n.youtubeAudioCodecAacSubtitle
+        }
+    }
+}
+
 extension AutomixPerformanceMode {
     var settingsLabel: String {
         switch self {
@@ -567,6 +974,70 @@ extension AutomixPerformanceMode {
         }
     }
 }
+
+// MARK: - Searchable Hub Modifier
+
+private struct SettingsHubSearchableModifier: ViewModifier {
+    let enabled: Bool
+    @Binding var query: String
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: L10n.settingsSearchHint)
+                .background { SearchFieldRedraw() }
+        } else {
+            content
+        }
+    }
+}
+
+#if DEBUG
+enum SettingsDebugLaunch {
+    @MainActor private static var consumedOpen = false
+    @MainActor private static var consumedQuery = false
+    @MainActor private static var consumedNetworkProxy = false
+    @MainActor private static var consumedCachedSongs = false
+    @MainActor private static var consumedDriveBackup = false
+
+    static var rawTarget: String? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: "-settingsOpen"), index + 1 < arguments.count else { return nil }
+        return arguments[index + 1]
+    }
+
+    @MainActor static func take() -> String? {
+        guard !consumedOpen, let rawTarget else { return nil }
+        consumedOpen = true
+        return rawTarget
+    }
+
+    @MainActor static func takeSearchQuery() -> String? {
+        guard !consumedQuery, let rawTarget, rawTarget.hasPrefix("search:") else { return nil }
+        consumedQuery = true
+        return String(rawTarget.dropFirst("search:".count)).replacingOccurrences(of: "+", with: " ")
+    }
+
+    @MainActor static func takeNetworkProxy() -> Bool {
+        guard !consumedNetworkProxy, rawTarget == "networkProxy" else { return false }
+        consumedNetworkProxy = true
+        return true
+    }
+
+    @MainActor static func takeCachedSongs() -> Bool {
+        guard !consumedCachedSongs, rawTarget == "cachedSongs" else { return false }
+        consumedCachedSongs = true
+        return true
+    }
+
+    @MainActor static func takeDriveBackup() -> Bool {
+        guard !consumedDriveBackup, rawTarget == "driveBackup" || rawTarget == "driveDevices" else { return false }
+        consumedDriveBackup = true
+        return true
+    }
+}
+#endif
 
 // MARK: - Colophon
 
@@ -599,5 +1070,42 @@ private struct SettingsColophon: View {
         }
         result += AttributedString("\n~YouTube Music & Listen Together Backend")
         return result
+    }
+}
+
+/// Only report an active session. A paused route can retain the last track's rate.
+private struct PureAudioReadout: View {
+    @Environment(PlayerController.self) private var player
+
+    var body: some View {
+        let route = AudioOutputStatus.shared.current
+        let source = PlayerQuality.snapshot(player: player)?.sampleRateHz
+        let hardware = route.hardwareSampleRateHz
+        VStack(alignment: .leading, spacing: 6) {
+            Label(route.routeKind == .usb ? L10n.pureAudioUsbDevice(route.deviceName) : route.deviceName,
+                  systemImage: PlayerOutputLabel.symbol(for: route.routeKind, idiom: UIDevice.current.userInterfaceIdiom))
+                .font(.subheadline.weight(.medium))
+            if player.isPlaying {
+                LabeledContent(L10n.pipelineSource, value: rate(source))
+                LabeledContent(L10n.pureAudioOutput, value: rate(hardware))
+                if let source, let hardware, source > 0, hardware > 0 {
+                    Text(source == hardware ? L10n.pureAudioRatesMatch : L10n.pureAudioRateConversion)
+                }
+                if player.signalPath?.isProcessed == false {
+                    Text(L10n.pureAudioProcessingBypassed)
+                }
+            } else {
+                Text(L10n.pureAudioNoTrack)
+            }
+        }
+        .font(.footnote)
+        .monospacedDigit()
+        .padding(12)
+        .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private func rate(_ hz: Int?) -> String {
+        guard let hz, hz > 0 else { return "—" }
+        return "\((Double(hz) / 1000).formatted(.number.precision(.fractionLength(0...3)))) kHz"
     }
 }

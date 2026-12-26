@@ -246,9 +246,9 @@ final class DiscordAccountTests: XCTestCase {
 
     func testRpcImageResolutionAndCache() async {
         let cache = DiscordArtworkCache()
-        var fetches = 0
+        let fetches = AttemptCounter()
         let resolve: @Sendable (String) async -> String? = { _ in
-            fetches += 1
+            fetches.record()
             return "mp:up/1"
         }
         let image = DiscordRpcImage.external("https://artwork/x.jpg")
@@ -256,7 +256,7 @@ final class DiscordAccountTests: XCTestCase {
         XCTAssertEqual(first, "mp:up/1")
         let second = await image.resolve(cache: cache, resolveExternal: resolve)
         XCTAssertEqual(second, "mp:up/1")
-        XCTAssertEqual(fetches, 1, "second resolve must hit the cache, not the network")
+        XCTAssertEqual(fetches.value, 1, "second resolve must hit the cache, not the network")
         let discord = await DiscordRpcImage.discord("up/2").resolve(cache: cache, resolveExternal: resolve)
         XCTAssertEqual(discord, "mp:up/2")
     }

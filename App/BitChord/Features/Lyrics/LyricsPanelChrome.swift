@@ -14,6 +14,7 @@ struct LyricsPanelChrome {
     /// Whether the player's controls are showing under the panel. The translate and romanize
     /// discs ride on them, and a tap on the lower half brings them back when they're away.
     var controlsOpen = true
+    var onKaraokeInteraction: (Bool) -> Void = { _ in }
     var onRevealControls: () -> Void = {}
     var onHideControls: () -> Void = {}
     /// Whether the list is mid-scroll, so the player can stand down its own swipe gestures.

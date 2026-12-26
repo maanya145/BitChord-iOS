@@ -11,7 +11,7 @@ final class ExpiredURLRefreshTests: XCTestCase {
         private var value = 0
         private var refusals: [(URL, Int)] = []
 
-        func next() -> Int { lock.withLock { value += 1; return value } }
+        func increment() { lock.withLock { value += 1 } }
         var count: Int { lock.withLock { value } }
         func refused(_ url: URL, _ code: Int) { lock.withLock { refusals.append((url, code)) } }
         var refused: [(URL, Int)] { lock.withLock { refusals } }
@@ -28,7 +28,7 @@ final class ExpiredURLRefreshTests: XCTestCase {
         let source = HTTPAudioSource(
             stream: stream(first, length: body.count),
             session: server.session,
-            refresh: { counter.next(); return stream(second, length: body.count) },
+            refresh: { counter.increment(); return stream(second, length: body.count) },
             onRefused: { url, code in counter.refused(url, code) }
         )
 
@@ -84,7 +84,7 @@ final class ExpiredURLRefreshTests: XCTestCase {
         server.refuse(url, status: 403)
         let counter = Counter()
         let source = HTTPAudioSource(stream: stream(url, length: 1_000), session: server.session, refresh: {
-            counter.next()
+            counter.increment()
             return stream(url, length: 1_000)
         })
 
@@ -106,7 +106,7 @@ final class ExpiredURLRefreshTests: XCTestCase {
         server.host(body, at: fresh)
         let counter = Counter()
         let source = HTTPAudioSource(stream: stream(stale, length: body.count), session: server.session, refresh: {
-            counter.next()
+            counter.increment()
             return stream(fresh, length: body.count)
         })
 
@@ -144,7 +144,7 @@ final class ExpiredURLRefreshTests: XCTestCase {
         server.host(body, at: url)
         let counter = Counter()
         let source = HTTPAudioSource(session: server.session) {
-            counter.next()
+            counter.increment()
             return stream(url, length: body.count)
         }
         XCTAssertEqual(counter.count, 0)
@@ -169,7 +169,7 @@ final class ExpiredURLRefreshTests: XCTestCase {
 
         let counter = Counter()
         let lazy = HTTPAudioSource(session: server.session) {
-            counter.next()
+            counter.increment()
             throw URLError(.notConnectedToInternet)
         }
         let data = try await readThroughCache(cache, key: key, source: lazy, range: 0..<300_000)

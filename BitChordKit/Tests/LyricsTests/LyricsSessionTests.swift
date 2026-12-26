@@ -63,12 +63,14 @@ final class LyricsProviderPickerTests: XCTestCase {
         XCTAssertEqual(genius.calls, 1)
     }
 
-    func testChoosingAProviderThatMissedDoesNothing() async {
-        let session = session([.lrcLib: FakeLyricsProvider(lines: nil), .kuGou: FakeLyricsProvider(lines: lineSynced("kugou"))])
+    func testChoosingAProviderThatMissedRetriesWithoutClearingTheCurrentLyrics() async {
+        let missing = FakeLyricsProvider(lines: nil)
+        let session = session([.lrcLib: missing, .kuGou: FakeLyricsProvider(lines: lineSynced("kugou"))])
         session.load(track, preferences: preferences)
         await settle(session) { session.isChecked && session.providerStates[.lrcLib] == .notFound }
         session.selectProvider(.lrcLib)
-        XCTAssertNil(session.selectedSource)
+        await settle(session) { missing.calls == 2 && session.providerStates[.lrcLib] == .notFound }
+        XCTAssertEqual(missing.calls, 2)
         XCTAssertEqual(session.source, .kuGou)
     }
 
@@ -312,6 +314,58 @@ final class LyricsProviderPickerTests: XCTestCase {
         XCTAssertFalse(session.isChecked)
     }
 
+    func testVerificationChangeDropsOnlyTheManualSpicyHit() async {
+        let automatic = FakeLyricsProvider(lines: lineSynced("automatic"))
+        let session = session([.lrcLib: automatic, .spicyLyrics: FakeLyricsProvider(lines: lineSynced("verified"))])
+        session.load(track, preferences: LyricsPreferences(enabledSources: [.lrcLib]))
+        await settle(session) { session.isChecked }
+        session.selectProvider(.spicyLyrics)
+        await settle(session) { session.source == .spicyLyrics }
+        XCTAssertEqual(session.source, .spicyLyrics)
+        session.selectProvider(.lrcLib)
+        session.refreshConnection(to: .distantFuture)
+        XCTAssertEqual(session.source, .lrcLib)
+        XCTAssertEqual(session.providerStates[.lrcLib], .found)
+        XCTAssertEqual(session.providerStates[.spicyLyrics], .notFetched)
+        XCTAssertEqual(automatic.calls, 1)
+    }
+
+    func testCommunityLookupRemovesOnlyLegacyCommunityCache() throws {
+        let (store, directory) = temporaryStore()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let offline = LyricsResult(source: .lrcLib, lines: lineSynced("offline"))
+        let community = LyricsResult(source: .spicyLyrics, lines: lineSynced("verified"))
+        store.save(offline, for: track.videoId)
+        store.save(community, for: track.videoId)
+        XCTAssertEqual(store.load(track.videoId)?.source, .lrcLib)
+        let folder = directory.appending(path: "Lyrics")
+        let file = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first)
+        try Data(#"{"version":1,"source":"SPICY_LYRICS","lines":[{"timeMs":0,"text":"legacy"}]}"#.utf8).write(to: file)
+        store.save(community, for: track.videoId)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    func testSpicyLyricsKeepsCreditsInMemoryAndNeverWritesWordsToDisk() async throws {
+        let (store, directory) = temporaryStore()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let data = Data(#"{"uploader":{"username":"Singer","url":"https://example.com/singer"}}"#.utf8)
+        let credit = try JSONDecoder().decode(SpicyLyricsCredit.self, from: data)
+        let provider = FakeLyricsProvider { _ in
+            LyricsProviderAnswer(lines: lineSynced("verified"), spicyCredit: credit)
+        }
+        let session = session([.spicyLyrics: provider], store: store)
+        session.load(track, preferences: LyricsPreferences(enabledSources: [.spicyLyrics]))
+        await settle(session) { session.isChecked }
+        XCTAssertEqual(session.spicyCredit, credit)
+        XCTAssertFalse(session.allowsExport)
+        XCTAssertNil(store.load(track.videoId))
+        session.selectProvider(.spicyLyrics)
+        session.setSongOffset(100)
+        let choice = await store.choice(for: track.videoId)
+        XCTAssertNil(choice.picked)
+        XCTAssertEqual(choice.offsets[.spicyLyrics], 100)
+    }
+
     // MARK: The provider remembered for a song
 
     private let lrclibThenGenius = LyricsPreferences(enabledSources: [.lrcLib, .genius], sourceOrder: [.lrcLib, .genius])
@@ -440,6 +494,26 @@ final class LyricsProviderPickerTests: XCTestCase {
         XCTAssertEqual(lrclib.calls, 0, "only the remembered provider is asked")
         let saved = await store.choice(for: track.videoId)
         XCTAssertEqual(saved.picked?.lines.map(\.text), ["picked, revised"], "kept for the next play")
+    }
+
+    func testAutomaticUndoesAManualSpicyPickWithoutDeletingAnEarlierChoice() async {
+        let (store, directory) = temporaryStore()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        for saved in [false, true] {
+            if saved { await pickGenius(store: store) }
+            let session = session([.lrcLib: FakeLyricsProvider(lines: lineSynced("automatic")),
+                                   .spicyLyrics: FakeLyricsProvider(lines: lineSynced("verified"))], store: store)
+            session.load(track, preferences: lrclibThenGenius)
+            await settle(session) { session.isChecked }
+            session.selectProvider(.spicyLyrics)
+            await settle(session) { session.source == .spicyLyrics }
+            XCTAssertEqual(session.source, .spicyLyrics)
+            XCTAssertTrue(session.canReturnToAutomatic)
+            session.forgetChoice()
+            await settle(session) { session.isChecked }
+            XCTAssertEqual(session.source, saved ? .genius : .lrcLib)
+            XCTAssertEqual(session.canReturnToAutomatic, saved)
+        }
     }
 
     func testAutomaticForgetsThePickAndLooksTheSongUpAgain() async {

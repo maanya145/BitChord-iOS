@@ -68,14 +68,28 @@ final class ListBottomInsetTests: XCTestCase {
     /// MainActivity hands the Library, History, Show all and artist pages the same `listPadding` as
     /// an album (140 dp, 210 with something playing), so their last row or card scrolls clear of the
     /// mini player and the tab bar instead of stopping underneath them.
-    func testTheHistoryListEndsClearOfTheBottomBars() async {
+    func testTheHistoryListEndsClearOfTheBottomBars() async throws {
         let service = FakeCollectionsService()
         service.historySongs = (0..<30).map { CollectionsFixtures.song("h\($0)", "Song \($0)") }
         let (model, _, _) = makeCollectionsTestModel(self, service: service)
         let host = await host(HistoryScreen(), model: model)
-        let scrolls = host.view.collectionsSubviews.compactMap { $0 as? UIScrollView }
-        XCTAssertFalse(scrolls.isEmpty, "the history is not a scroll view")
-        let bottom = scrolls.map(\.adjustedContentInset.bottom).max() ?? 0
+        let list = try XCTUnwrap(host.view.collectionsSubviews.compactMap { $0 as? UICollectionView }.first)
+        let last = IndexPath(item: service.historySongs.count - 1, section: 0)
+        await waitUntil("history has loaded every song") {
+            list.numberOfSections > 0 && list.numberOfItems(inSection: 0) == service.historySongs.count
+        }
+        guard list.numberOfSections > 0, list.numberOfItems(inSection: 0) > last.item else { return XCTFail("missing final song") }
+
+        // List can put the margin inside the content instead of adjustedContentInset.
+        // Scroll to the end again after self-sizing cells have replaced their estimates.
+        list.scrollToItem(at: last, at: .bottom, animated: false)
+        list.layoutIfNeeded()
+        await waitUntil("the last song is visible") { list.cellForItem(at: last) != nil }
+        let end = list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.height
+        list.setContentOffset(CGPoint(x: 0, y: end), animated: false)
+        list.layoutIfNeeded()
+        let row = try XCTUnwrap(list.cellForItem(at: last))
+        let bottom = host.view.bounds.maxY - row.convert(row.bounds, to: host.view).maxY
         XCTAssertGreaterThanOrEqual(bottom, 140, "the list's foot is only \(bottom) pt above the screen's bottom edge")
     }
 

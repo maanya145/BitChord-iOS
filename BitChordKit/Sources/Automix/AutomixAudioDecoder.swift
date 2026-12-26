@@ -38,7 +38,7 @@ import UniformTypeIdentifiers
 /// Everything here is best-effort. A container AVFoundation cannot parse (WebM/Opus among them —
 /// the rendition provider should hand over an AAC/M4A, MP3, FLAC or ALAC copy), a region past the
 /// end, a file that vanished — all return nil, and the caller falls back to no analysis, which the
-/// transition policy already handles as its bottom rung.
+/// mix planner already handles as its bottom rung.
 ///
 /// Remote URLs work too: `AVAssetReader` refuses non-local assets, so a remote asset is fetched to
 /// a temporary file first (see ``AutomixRemoteAudioFetcher``) and deleted after decoding.
@@ -149,6 +149,11 @@ public enum AutomixAudioDecoder {
 
     // MARK: - Decode loop
 
+    /// The most frames one decode may keep: 30 minutes at 48 kHz, about 350 MB of mono. A sink holds
+    /// everything it decodes, so an hours-long mix asked for 4 GB and the app was stopped. Longer
+    /// audio decodes to nil, and the transition falls back to the plain crossfade.
+    static let maxFrames = 30 * 60 * 48_000.0
+
     /// What a decode learned about its output, once it has run.
     struct DecodedFormat {
         var sampleRate: Double
@@ -159,6 +164,10 @@ public enum AutomixAudioDecoder {
     /// interleaved multichannel audio at once — only what the caller actually keeps.
     class PCMSink: @unchecked Sendable {
         func consume(_ interleaved: UnsafeBufferPointer<Float>, channels: Int) {}
+        /// Where the audio about to be consumed starts on the track's timeline, and its rate. Set
+        /// before every ``consume(_:channels:)``, for a sink that places audio instead of keeping it.
+        var chunkStart = 0.0
+        var sampleRate = 0.0
         /// Frames consumed so far.
         var frames: Int { 0 }
         var isEmpty: Bool { frames == 0 }
@@ -493,6 +502,13 @@ public enum AutomixAudioDecoder {
                     break
                 }
             }
+            // The range asked for settles it at the first buffer; the count covers an open-ended one.
+            let wanted = end.isFinite ? (end - max(0, start)) * state.sampleRate : 0
+            if max(wanted, Double(sink.frames)) > maxFrames {
+                logger.debug("Decode given up: more audio than fits in memory")
+                reader.cancelReading()
+                return .aborted
+            }
             let channels = state.channels
             if channels <= 0 { continue }
             guard let block = CMSampleBufferGetDataBuffer(buffer) else { continue }
@@ -526,6 +542,10 @@ public enum AutomixAudioDecoder {
             )
             let kept = usable - leading * channels
             if kept > 0 {
+                sink.sampleRate = state.sampleRate
+                sink.chunkStart = presentation.isFinite
+                    ? presentation + Double(leading) / state.sampleRate
+                    : state.decodedEnd ?? max(0, start)
                 scratch.withUnsafeBufferPointer { pointer in
                     sink.consume(UnsafeBufferPointer(rebasing: pointer[(leading * channels)..<usable]), channels: channels)
                 }
@@ -608,7 +628,7 @@ public struct AutomixRemoteAudioFetcher: Sendable {
         if let maxBytes, maxBytes > 0 {
             request.setValue("bytes=0-\(maxBytes - 1)", forHTTPHeaderField: "Range")
         }
-        let (downloaded, response) = try await session.download(for: request)
+        let (downloaded, response) = try await session.musicSession().download(for: request)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             try? FileManager.default.removeItem(at: downloaded)
             throw FetchError.httpStatus(http.statusCode)

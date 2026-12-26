@@ -123,6 +123,25 @@ extension KeyedDecodingContainer where Key == AnyCodingKey {
         }
     }
 
+    /// A boolean policy flag, accepting JSON booleans, numbers (`0`/`1`), or `"true"`/`"false"`/
+    /// `"1"`/`"0"`/`"yes"`/`"no"`/`"on"`/`"off"` strings (matching Android `JsonElement.asFlag`).
+    func lenientFlag(_ key: String) -> Bool? {
+        guard let value = json(key) else { return nil }
+        switch value {
+        case .bool(let flag): return flag
+        case .number(let number): return number != 0
+        case .string(let text):
+            switch text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "1", "true", "yes", "on": return true
+            case "0", "false", "no", "off": return false
+            default:
+                guard let number = Double(text), number.isFinite else { return nil }
+                return number != 0
+            }
+        default: return nil
+        }
+    }
+
     /// A list of strings, skipping entries that aren't scalars. Empty when absent.
     func lenientStrings(_ key: String) -> [String] {
         guard case .array(let items)? = try? decodeIfPresent(JSONValue.self, forKey: AnyCodingKey(key)) else { return [] }

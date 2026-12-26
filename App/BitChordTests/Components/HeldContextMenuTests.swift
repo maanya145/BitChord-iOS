@@ -62,7 +62,56 @@ final class SongMenuRowsTests: XCTestCase {
         song.artistId = nil
         let (model, _, _) = makeCollectionsTestModel(self)
         let rows = SongMenuModel.rows(SongMenuModel.input(of: song, model: model, player: model.player))
-        XCTAssertEqual(rows.map(\.label), [L10n.startRadio, L10n.playNext, L10n.addToQueue])
+        XCTAssertEqual(rows.map(\.label), [L10n.startRadio, L10n.playNext, L10n.addToQueue, L10n.songInfo])
+    }
+
+    /// An imported song keeps its heart and the device's playlists without an account, as in the sheet.
+    func testAnImportedSongCanBeLikedAndAddedToAPlaylistSignedOut() {
+        var held = input(signedIn: false, isOffline: true)
+        held.isDeviceSong = true
+        held.albumId = nil
+        held.artistId = nil
+        XCTAssertEqual(labels(held), [L10n.like, L10n.addToPlaylist, L10n.startRadio, L10n.playNext, L10n.addToQueue, L10n.songInfo])
+    }
+
+    /// The history row comes first; the saved songs page's row follows the download.
+    func testHistoryAndTheSavedSongsPageAddTheirOwnRemoval() {
+        var history = input()
+        history.canRemoveFromHistory = true
+        XCTAssertEqual(labels(history), [L10n.removeFromHistory] + labels(input()))
+        var cached = input()
+        cached.isCached = true
+        let rows = labels(cached)
+        XCTAssertEqual(rows.firstIndex(of: L10n.download).map { rows[$0 + 1] }, L10n.tr("remove_from_cache"), "\(rows)")
+        XCTAssertFalse(labels(input()).contains(L10n.tr("remove_from_cache")))
+    }
+
+    /// A playlist kept on this device lets any of its songs be removed, signed out too.
+    func testADevicePlaylistPageOffersRemovalSignedOut() {
+        let song = CollectionsFixtures.song("kept1", "Instant Crush")
+        let (model, store, service) = makeCollectionsTestModel(self)
+        service.isSignedIn = false
+        let kept = store.saveDevicePlaylist(title: "Road Trip", songs: [song])
+        func rows() -> [SongMenuRow] {
+            SongMenuModel.rows(SongMenuModel.input(of: song, model: model, player: model.player))
+        }
+        XCTAssertFalse(rows().contains(.removeFromPlaylist), "not held on the playlist's page")
+        model.router.open(.playlist(browseId: kept.browseId, seed: nil))
+        XCTAssertTrue(rows().contains(.removeFromPlaylist))
+    }
+
+    /// A song row that carries no album or artist id still offers both rows (the tap looks them up,
+    /// as Android's menu does on open); a file on the device does not.
+    func testASongWithoutLinkIdsStillOffersOpenAlbumAndArtist() {
+        var song = CollectionsFixtures.song("bare1", "Instant Crush")
+        song.albumId = nil
+        song.artistId = nil
+        let (model, _, _) = makeCollectionsTestModel(self)
+        let rows = SongMenuModel.rows(SongMenuModel.input(of: song, model: model, player: model.player))
+        XCTAssertTrue(rows.contains(.openAlbum) && rows.contains(.openArtist))
+        song.localUri = "file:///music/instant-crush.m4a"
+        let local = SongMenuModel.rows(SongMenuModel.input(of: song, model: model, player: model.player))
+        XCTAssertFalse(local.contains(.openAlbum) || local.contains(.openArtist))
     }
 
     /// The download row follows the download's whole life, with the value the sheet draws beside it.
@@ -113,6 +162,19 @@ final class SongMenuRowsTests: XCTestCase {
 
 @MainActor
 final class BrowseMenuRowsTests: XCTestCase {
+    func testLongStationMenuFitsAboveTheHomeIndicatorInLandscape() {
+        let layout = FrostedMenuPlacement.compute(
+            containerSize: CGSize(width: 812, height: 375),
+            safeInsets: EdgeInsets(top: 0, leading: 44, bottom: 21, trailing: 44),
+            anchor: CGRect(x: 120, y: 180, width: 148, height: 148),
+            hasCard: true, isStation: true, measuredCard: CGSize(width: 160, height: 160),
+            measuredMenu: CGSize(width: 268, height: 600)
+        )
+        XCTAssertEqual(layout.maxMenuHeight, 164, accuracy: 0.5)
+        XCTAssertGreaterThanOrEqual(layout.cardCenterY - 80, 10)
+        XCTAssertLessThanOrEqual(layout.menuCenterY + layout.maxMenuHeight / 2, 375 - 21 - 10)
+    }
+
     /// A YouTube album card, unless overridden.
     private func input(
         remote: Bool = true,
@@ -281,6 +343,7 @@ final class HeldMenuAndSheetAgreementTests: XCTestCase {
         let card = BrowseItem(browseId: "VLPLmine", title: "Mine", subtitle: "", thumbnailUrl: nil, type: .playlist)
         let menu = BrowseMenuModel.rows(BrowseMenuModel.input(of: card, model: model)).map(\.label)
         XCTAssertTrue(menu.contains(L10n.rename))
+        XCTAssertTrue(menu.contains(L10n.autoSyncPlaylist))
 
         let host = await host(BrowseActionsSheet(item: card), model: model, inNavigation: false, inScene: true, settle: 0.8)
         await waitUntil("the sheet's rows are on screen") {

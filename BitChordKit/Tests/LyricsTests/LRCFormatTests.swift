@@ -195,7 +195,7 @@ final class LRCWriterTests: XCTestCase {
             LyricWord(startMs: 1_000, endMs: 1_400, text: "two"), LyricWord(startMs: 1_400, endMs: 2_000, text: "words"),
         ])]
         let written = LRCFormat.enhancedLRC(from: lines)
-        XCTAssertEqual(written, "[00:01.00]<00:01.00>two <00:01.40>words<00:02.00>")
+        XCTAssertEqual(written, "[bitchord:2]\n[00:01.00]<00:01.00>two <00:01.40>words<00:02.00>")
         let read = LRCFormat.parse(written)
         XCTAssertEqual(read.map(\.text), ["two words"])
         XCTAssertEqual(read[0].words.map(\.text), ["two", "words"])
@@ -206,11 +206,12 @@ final class LRCWriterTests: XCTestCase {
     func testSyllablesWrittenWithoutASpaceAreReadAsOneWordAndWrittenBackAsOne() {
         let read = LRCFormat.parse("[00:30.18]<00:30.18>glass <00:31.83>lan<00:31.99>tern<00:32.52>").sung
         XCTAssertEqual(read.map(\.text), ["glass lantern"])
-        XCTAssertEqual(read.first?.words, [
+        // The word also carries its two syllables' own times, for the sweep.
+        XCTAssertEqual(read.first?.words.map { LyricWord(startMs: $0.startMs, endMs: $0.endMs, text: $0.text) }, [
             LyricWord(startMs: 30_180, endMs: 31_830, text: "glass"),
             LyricWord(startMs: 31_830, endMs: 32_520, text: "lantern"),
         ])
-        XCTAssertEqual(LRCFormat.enhancedLRC(from: read), "[00:30.18]<00:30.18>glass <00:31.83>lantern<00:32.52>")
+        XCTAssertEqual(LRCFormat.enhancedLRC(from: read), "[bitchord:2]\n[00:30.18]<00:30.18>glass <00:31.83>lantern<00:32.52>")
     }
 
     func testWhitespaceAfterTheLastStampDoesNotGlueALineWithoutSpaces() {

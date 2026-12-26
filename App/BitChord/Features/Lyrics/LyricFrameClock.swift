@@ -47,7 +47,7 @@ final class LyricFrameClock {
     var isRunnable = true {
         didSet {
             // Coming back publishes even when nothing moved: reports while away were not published.
-            if isRunnable, !oldValue { resync(); publish() }
+            if isRunnable, !oldValue { resync(publishing: false); publish() }
             if !isRunnable {
                 lastFrameAt = nil
                 steadyReports = 0
@@ -103,6 +103,14 @@ final class LyricFrameClock {
 
     /// A position report from the player, already shifted by the lyrics offset.
     func report(positionMs reported: Int, isPlaying: Bool) {
+        take(positionMs: reported, isPlaying: isPlaying)
+        // Off screen or in the background, nobody sees the words: the panel kept following each
+        // line and scrolling a list nobody could see on every report. It catches up on coming back.
+        if isRunnable { publish() }
+    }
+
+    /// A report without the publish, for a frame: it publishes once, after carrying the words on.
+    private func take(positionMs reported: Int, isPlaying: Bool) {
         let at = now()
         let displayed = positionMs
         positionMs = reconciler.reconcile(
@@ -115,9 +123,6 @@ final class LyricFrameClock {
         steadyReports = isRunnable && reconciler.isAdvancing ? steadyReports + 1 : 0
         reportedMs = reported
         self.isPlaying = isPlaying
-        // Off screen or in the background, nobody sees the words: the panel kept following each
-        // line and scrolling a list nobody could see on every report. It catches up on coming back.
-        if isRunnable { publish() }
         updateLink()
     }
 
@@ -125,11 +130,15 @@ final class LyricFrameClock {
     /// when frames restart after a gap. Small corrections hold, discontinuities (a seek, a pause
     /// while nobody was looking) jump. A playing engine that hasn't reported anything new since the
     /// last report is itself stale, so the report plus the time since it stays the best estimate.
-    func resync() {
+    func resync(publishing: Bool = true) {
         guard let source else { return }
         let current = source()
         if current.isPlaying, isPlaying, current.positionMs == reportedMs { return }
-        report(positionMs: current.positionMs, isPlaying: current.isPlaying)
+        if publishing {
+            report(positionMs: current.positionMs, isPlaying: current.isPlaying)
+        } else {
+            take(positionMs: current.positionMs, isPlaying: current.isPlaying)
+        }
     }
 
     /// One frame, to be shown at `frameTime` (on the ``now`` clock): advance from the authoritative
@@ -140,10 +149,10 @@ final class LyricFrameClock {
         lastFrameAt = frameTime
         if resumed {
             steadyReports = 0
-            resync()
+            resync(publishing: false)
         }
         if isPlaying, !reconciler.isAdvancing, let sample = live?(), sample > reportedMs {
-            report(positionMs: sample, isPlaying: true)
+            take(positionMs: sample, isPlaying: true)
         }
         if reconciler.isAdvancing {
             positionMs = max(positionMs, reconciler.carriedMs(atMs: Self.ms(frameTime)))

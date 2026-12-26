@@ -138,23 +138,38 @@ public actor CanvasRepository {
         // question and run the whole chain a second time. `Entry.isReusable` decides when the
         // earlier answer still stands instead.
         let album = song.albumName
-        let key = Self.cacheKey(base: "song|\(song.videoId)", spotifyFirst: spotifyFirst)
-        return await resolve(key: key, withAlbum: album != nil) {
-            if spotifyFirst {
-                await self.firstHit(
-                    { await self.spotify.search(title: title, artist: artist, album: album) },
-                    { await self.apple.search(title: title, artist: artist, album: album) },
-                    { await self.tidal.search(title: title, artist: artist, album: album) },
-                    { await self.community.search(title: title, artist: artist, album: album) },
-                    accept: { $0.matches(title: title, artist: artist, album: album) })
-            } else {
-                await self.firstHit(
-                    { await self.apple.search(title: title, artist: artist, album: album) },
-                    { await self.tidal.search(title: title, artist: artist, album: album) },
-                    { await self.community.search(title: title, artist: artist, album: album) },
-                    { await self.spotify.search(title: title, artist: artist, album: album) },
-                    accept: { $0.matches(title: title, artist: artist, album: album) })
+        let enabled = await spotify.isEnabled()
+        let key = Self.cacheKey(base: "song|\(song.videoId)", spotifyFirst: spotifyFirst, spotifyEnabled: enabled)
+        return await resolve(key: key, withAlbum: album != nil, spotifyEnabled: enabled) {
+            async let spotifyTask = self.firstHit(
+                {
+                    guard enabled, await self.spotify.isEnabled() else { return nil }
+                    return await self.spotify.search(title: title, artist: artist, album: album)
+                },
+                accept: { $0.matches(title: title, artist: artist, album: album) }
+            )
+            async let otherTask = self.firstHit(
+                { await self.apple.search(title: title, artist: artist, album: album) },
+                { await self.tidal.search(title: title, artist: artist, album: album) },
+                { await self.community.search(title: title, artist: artist, album: album) },
+                accept: { $0.matches(title: title, artist: artist, album: album) }
+            )
+            let (spotifyHit, otherHit) = await (spotifyTask, otherTask)
+            let ordered = spotifyFirst
+                ? (primary: spotifyHit, secondary: otherHit)
+                : (primary: otherHit, secondary: spotifyHit)
+            if var primary = ordered.primary {
+                if let secondary = ordered.secondary {
+                    primary.companion = CanvasArtwork.Companion(
+                        url: secondary.url,
+                        fallbackUrl: secondary.fallbackUrl,
+                        tallUrl: secondary.tallUrl,
+                        source: secondary.source
+                    )
+                }
+                return primary
             }
+            return ordered.secondary
         }
     }
 
@@ -163,8 +178,16 @@ public actor CanvasRepository {
     /// Lets a caller paint what it knows before it starts waiting on anything — reopening the
     /// player on a track resolved a minute ago should not go through the settling delay again
     /// to arrive back at the same clip.
-    public func cached(_ song: Song, spotifyFirst: Bool = false) -> CanvasArtwork? {
-        cache[Self.cacheKey(base: "song|\(song.videoId)", spotifyFirst: spotifyFirst)]?.artwork
+    public func cached(_ song: Song, spotifyFirst: Bool = false) async -> CanvasArtwork? {
+        do {
+            let enabled = await spotify.isEnabled()
+            try Task.checkCancellation()
+            let key = Self.cacheKey(base: "song|\(song.videoId)", spotifyFirst: spotifyFirst, spotifyEnabled: enabled)
+            return cache[key]?.artwork
+        } catch {
+            canvasLogDebug("CanvasRepository: cache read cancelled: \(error.localizedDescription)")
+            return nil
+        }
     }
 
     /// The canvas for a release, for the album page's header artwork.
@@ -177,35 +200,38 @@ public actor CanvasRepository {
         let credit = CanvasText.cleanedTrackText(artist)
         if name.isBlankForCanvas || credit.isBlankForCanvas { return nil }
 
-        return await resolve(key: Self.cacheKey(
-            base: "album|\(name)|\(credit)", spotifyFirst: spotifyFirst), withAlbum: true)
-        {
+        let enabled = await spotify.isEnabled()
+        let key = Self.cacheKey(base: "album|\(name)|\(credit)", spotifyFirst: spotifyFirst, spotifyEnabled: enabled)
+        return await resolve(key: key, withAlbum: true, spotifyEnabled: enabled) {
+            let spotifyLookup: @Sendable () async -> CanvasArtwork? = {
+                guard enabled, await self.spotify.isEnabled() else { return nil }
+                return await self.spotify.searchAlbum(album: name, artist: credit)
+            }
             if spotifyFirst {
-                await self.firstHit(
-                    { await self.spotify.searchAlbum(album: name, artist: credit) },
+                return await self.firstHit(
+                    spotifyLookup,
                     { await self.apple.searchAlbum(album: name, artist: credit) },
                     { await self.tidal.searchAlbum(album: name, artist: credit) },
                     { await self.community.searchAlbum(album: name, artist: credit) },
                     accept: { $0.matches(title: name, artist: credit, album: name) })
             } else {
-                await self.firstHit(
+                return await self.firstHit(
                     { await self.apple.searchAlbum(album: name, artist: credit) },
                     { await self.tidal.searchAlbum(album: name, artist: credit) },
                     { await self.community.searchAlbum(album: name, artist: credit) },
-                    { await self.spotify.searchAlbum(album: name, artist: credit) },
+                    spotifyLookup,
                     accept: { $0.matches(title: name, artist: credit, album: name) })
             }
         }
     }
 
-    /// Priority is part of the question, so toggling the Spotify-first setting never reuses
-    /// the other order's answer.
-    static func cacheKey(base: String, spotifyFirst: Bool) -> String {
-        "\(base)|spotifyFirst=\(spotifyFirst)"
+    /// Separate cached and in-flight results, including Spotify companion clips, by provider policy.
+    static func cacheKey(base: String, spotifyFirst: Bool, spotifyEnabled: Bool = true) -> String {
+        spotifyEnabled ? "\(base)|spotifyFirst=\(spotifyFirst)" : "\(base)|spotifyDisabled"
     }
 
     private func resolve(
-        key: String, withAlbum: Bool, lookUp: @escaping @Sendable () async -> CanvasArtwork?
+        key: String, withAlbum: Bool, spotifyEnabled: Bool, lookUp: @escaping @Sendable () async -> CanvasArtwork?
     ) async -> CanvasArtwork? {
         if let entry = cache[key], entry.isReusable(nowWithAlbum: withAlbum) {
             touch(key)
@@ -218,6 +244,12 @@ public actor CanvasRepository {
         let id = UUID()
         let task = Task { () -> CanvasArtwork? in
             let found = await lookUp()
+            // A policy change can interrupt a fallback. Don't cache that partial result
+            // as a miss, or a later opt-in would keep skipping Spotify for this track.
+            guard await self.spotify.isEnabled() == spotifyEnabled else {
+                if self.inFlight[key]?.id == id { self.inFlight[key] = nil }
+                return nil
+            }
             self.settle(key: key, id: id, entry: Entry(artwork: found, withAlbum: withAlbum))
             return found
         }

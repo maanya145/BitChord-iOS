@@ -1,3 +1,4 @@
+import Automix
 import BitChordCore
 import Foundation
 import Playback
@@ -87,14 +88,95 @@ enum PlayerNerdStatsText {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    /// The dimmer second line, about the app rather than the audio: why Automix isn't analysing.
-    /// Only while Automix is on — otherwise it would report on analysis nothing is going to use.
-    /// A party is the broader rule, so it is named ahead of the video one.
-    static func automixLine(smartFadeEnabled: Bool, inParty: Bool, song: Song?) -> String? {
-        guard smartFadeEnabled else { return nil }
+    // MARK: Automix
+
+    /// One song of the pair, as the analyzer has it.
+    struct AutomixSong {
+        var state: AutomixAnalysisState
+        var analysis: TrackAnalysis
+    }
+
+    /// The dimmer second line, about the app rather than the audio: what Automix is doing.
+    /// Only for while Automix is on — otherwise it would report on analysis nothing is going to use.
+    @MainActor
+    static func automixLine(player: PlayerController, inParty: Bool, song: Song) -> String {
+        // On repeat-one the engine's next is this song again; what is measured is the one after the loop.
+        let upcoming = player.engine.upcomingItem
+        let loops = upcoming != nil && upcoming?.id == player.engine.currentItem?.id
+        let next = loops ? player.queue.state.upcoming.first : upcoming?.song
+        // Asking for the analyzer makes one, and its models with it: until the planner has, nothing
+        // is measured.
+        let analyzer = player.automix.flatMap { $0.hasAnalyzer ? $0.analyzer : nil }
+        func side(_ song: Song) -> AutomixSong {
+            AutomixSong(
+                state: analyzer?.state(of: song.videoId) ?? .waiting,
+                analysis: analyzer?.analysis(for: song.videoId) ?? TrackAnalysis(trackId: song.videoId)
+            )
+        }
+        // A plan can still move until the scrubber marks it; a gapless join has no mark to wait for.
+        let pair = player.automixPair.flatMap { $0.nextId == upcoming?.song?.videoId ? $0 : nil }
+        let settled = player.transitionWindow != nil || pair?.plan.style.id == .seam
+        return automixLine(
+            inParty: inParty, karaokeOn: player.karaoke != nil, song: song, deviceIsHot: TrackAnalyzer.deviceIsHot,
+            current: side(song), next: next.map(side), plan: settled ? pair?.plan : nil, position: player.position
+        )
+    }
+
+    /// What stops Automix, the broadest rule first; then the mix that is coming; then how far each
+    /// song's analysis is.
+    static func automixLine(
+        inParty: Bool, karaokeOn: Bool, song: Song, deviceIsHot: Bool,
+        current: AutomixSong, next: AutomixSong?, plan: MixPlan?, position: TimeInterval
+    ) -> String {
         if inParty { return L10n.automixStoppedInParty }
-        if song?.isVideoOrigin == true || song?.isVideo == true { return L10n.automixNotSupportedVideo }
-        return nil
+        if karaokeOn { return L10n.automixStoppedKaraoke }
+        if song.isVideoOrigin || song.isVideo { return L10n.automixNotSupportedVideo }
+        // "waiting" alone would read as stuck.
+        if deviceIsHot, current.state == .waiting || next?.state == .waiting { return L10n.automixWaitingCool }
+        if let plan { return describe(plan, position: position) }
+        let nextLabel = next.map { label($0, side: $0.analysis.headBeats) } ?? "none"
+        return "Automix · this song: \(label(current, side: current.analysis.tailBeats)) · next: \(nextLabel)"
+    }
+
+    // English on Android too: figures for whoever is chasing a mix, not prose.
+
+    /// "Automix · bass swap in 24 s · 8 bars · next at 1.017× · groove: one tempo, …".
+    private static func describe(_ plan: MixPlan, position: TimeInterval) -> String {
+        let seconds = plan.mixOut - position
+        let when = seconds > 0 ? "in \(number(seconds.rounded(.up), 0)) s" : "now"
+        // No blend to mark on the scrubber, so this line is the one place that says the join will be
+        // gapless, and why.
+        if plan.style.id == .seam {
+            let why = plan.decision.why.prefix { $0 != ":" }
+            return "Automix · gapless join \(when)" + (why.isEmpty ? "" : " · \(why)")
+        }
+        let length = plan.bars.map { "\($0) bars" } ?? "\(number(plan.duration, 1)) s"
+        var stretch = ""
+        if plan.style.beatMatched {
+            stretch = abs(plan.rate - 1) < 0.0005 ? " · same tempo" : " · next at \(number(plan.rate, 3))×"
+        }
+        return "Automix · \(plan.style.name) \(when) · \(length)\(stretch) · \(plan.decision.strategy): \(plan.decision.why)"
+    }
+
+    /// "analysed (124 BPM A minor, model grid 0.82)", with the beats of the end the mix uses.
+    private static func label(_ song: AutomixSong, side: BeatSide?) -> String {
+        switch song.state {
+        case .analysing: return "analysing…"
+        case .waiting: return "waiting"
+        case .failed: return "failed"
+        case .analysed, .refining: break
+        }
+        let analysis = song.analysis
+        guard analysis.isUsable else { return "failed" }
+        let key = analysis.key.isEmpty ? "" : " \(analysis.key)"
+        let grid = side == nil ? "dsp grid" : "model grid"
+        let refining = song.state == .refining ? ", refining" : ""
+        return "analysed (\(number((side?.bpm ?? analysis.bpm).rounded(), 0)) BPM\(key), "
+            + "\(grid) \(number(side?.confidence ?? analysis.beatConfidence, 2))\(refining))"
+    }
+
+    private static func number(_ value: Double, _ decimals: Int) -> String {
+        String(format: "%.\(decimals)f", locale: Locale(identifier: "en_US_POSIX"), value)
     }
 }
 
@@ -125,10 +207,25 @@ extension PlaybackQualityBadge {
         case .highQuality, .dataSaver, .mediumQuality: return nil
         }
     }
+
+    var isUpgrading: Bool {
+        if case .upgrading = self { return true }
+        return false
+    }
+
+    /// Only confirmed lossless and spatial formats get space beside the artist.
+    var miniPlayerLabel: String? {
+        switch self {
+        case .hiResLossless: return DownloadedQualityTier.hiResLossless.shortLabel
+        case .lossless, .dolbyAtmos: return playerLabel
+        case .upgrading, .highQuality, .mediumQuality, .dataSaver: return nil
+        }
+    }
 }
 
 // MARK: - Output names
 
+@MainActor
 enum PlayerOutputLabel {
     /// What to call an output on screen. Devices that carry their own name keep it; the built-in
     /// speaker and wired headphones get a label from here ("Kushagra's Phone", "This iPad",
@@ -253,13 +350,13 @@ enum PlayerPipelineWording {
     /// equalizer is set to reaches it.
     @MainActor
     static func dspSettings(_ settings: AppSettings, signalPath: PlaybackSignalPath?) -> AudioPipeline.DSPSettings {
-        let tapped = signalPath.map { $0 == .processed } ?? true
+        let tapped = !settings.pureAudio && (signalPath.map { $0 == .processed } ?? true)
         return AudioPipeline.DSPSettings(
             equalizerEnabled: settings.equalizerEnabled && tapped,
             equalizerDescription: settings.equalizerEnabled ? L10n.equalizer : nil,
             spatialAudio: settings.spatialAudio && tapped,
-            loudnessNormalization: settings.loudnessNormalization && tapped,
-            playbackSpeed: settings.playbackSpeed,
+            loudnessNormalization: settings.effectiveLoudnessNormalization && tapped,
+            playbackSpeed: settings.effectivePlaybackSpeed,
             tapped: tapped
         )
     }

@@ -47,6 +47,7 @@ struct SegmentedAudioSource: AudioRangeDataSource {
     /// The stream found again and laid out afresh (see ``refreshing(_:expiresAt:)``).
     typealias Refresh = @Sendable () async throws -> SegmentedAudioSource
 
+    let cacheOrigin: StreamOrigin?
     let initialization: Data
     let parts: [Part]
     let headers: [String: String]
@@ -70,7 +71,9 @@ struct SegmentedAudioSource: AudioRangeDataSource {
 
     /// Without `readSegment`, each read is `fetch`'s, handed over whole.
     init(initialization: Data, parts: [Part], headers: [String: String], fetch: @escaping Fetch, readSegment: ReadSegment? = nil,
-         stallTimer: @escaping StallTimer = SegmentedAudioSource.waitOutStallWindow, knownDuration: TimeInterval? = nil) {
+         stallTimer: @escaping StallTimer = SegmentedAudioSource.waitOutStallWindow, knownDuration: TimeInterval? = nil,
+         cacheOrigin: StreamOrigin? = nil) {
+        self.cacheOrigin = cacheOrigin
         self.initialization = initialization
         self.parts = parts
         self.headers = headers
@@ -221,7 +224,7 @@ struct SegmentedAudioSource: AudioRangeDataSource {
         let seconds = durations.count == media.count ? durations.reduce(0, +) : 0
         let known = seconds > 0 ? seconds : stream.durationSeconds.map(TimeInterval.init)
         return SegmentedAudioSource(initialization: initialization, parts: parts, headers: headers, fetch: fetch, readSegment: readSegment,
-                                    stallTimer: stallTimer, knownDuration: known)
+                                    stallTimer: stallTimer, knownDuration: known, cacheOrigin: stream.origin)
     }
 
     /// Each media segment's length from its `#EXTINF`, in playlist order.
@@ -481,6 +484,7 @@ final class SegmentedSources: @unchecked Sendable {
     private struct Layout: Hashable {
         let url: URL
         let playlist: String?
+        let addonID: String?
     }
     static let reuseFor: Duration = .seconds(ReadAheadStreams.freshness)
     /// Longest a start waits for the layout before playing the stream the old way. Only the wait
@@ -489,9 +493,12 @@ final class SegmentedSources: @unchecked Sendable {
     static let layoutDeadline: Duration = .seconds(8)
     /// How often a row nobody is listening to yet looks at whether somebody has started to.
     private static let listeningPoll: Duration = .milliseconds(150)
-    private let playlistText: @Sendable (URL, [String: String]) async throws -> String
-    private let fetch: SegmentedAudioSource.Fetch
-    private let readSegment: SegmentedAudioSource.ReadSegment?
+    private struct Requests: Sendable {
+        let playlistText: @Sendable (URL, [String: String]) async throws -> String
+        let fetch: SegmentedAudioSource.Fetch
+        let readSegment: SegmentedAudioSource.ReadSegment?
+    }
+    private let requests: @Sendable (ResolvedStream) -> Requests
     private let stallTimer: SegmentedAudioSource.StallTimer
     private let now: @Sendable () -> ContinuousClock.Instant
     private let deadline: Duration
@@ -504,17 +511,27 @@ final class SegmentedSources: @unchecked Sendable {
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
         layoutDeadline: Duration = SegmentedSources.layoutDeadline
     ) {
-        self.playlistText = playlistText
-        self.fetch = fetch
-        self.readSegment = readSegment
+        self.requests = { _ in Requests(playlistText: playlistText, fetch: fetch, readSegment: readSegment) }
         self.stallTimer = stallTimer
         self.now = now
         self.deadline = layoutDeadline
     }
 
     /// Over HTTP, with converted playlists read through `localPlaylist`.
-    convenience init(session: URLSession, localPlaylist: @escaping @Sendable (URL) -> String?,
-                     stallTimer: @escaping SegmentedAudioSource.StallTimer = SegmentedAudioSource.waitOutStallWindow) {
+    init(session: URLSession, localPlaylist: @escaping @Sendable (URL) -> String?,
+         stallTimer: @escaping SegmentedAudioSource.StallTimer = SegmentedAudioSource.waitOutStallWindow) {
+        self.stallTimer = stallTimer
+        now = { .now }
+        deadline = Self.layoutDeadline
+        requests = { stream in
+            Self.httpRequests(stream: stream, fallback: session, localPlaylist: localPlaylist)
+        }
+    }
+
+    private static func httpRequests(stream: ResolvedStream, fallback: URLSession,
+                                     localPlaylist: @escaping @Sendable (URL) -> String?) -> Requests {
+        // Look up the route on each segment so a cached layout cannot keep the old session alive.
+        @Sendable func session() throws -> URLSession { try stream.routedProxySession() ?? fallback }
         @Sendable func request(_ url: URL, _ headers: [String: String], _ range: Range<Int64>?) -> URLRequest {
             var request = URLRequest(url: url)
             for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
@@ -527,13 +544,13 @@ final class SegmentedSources: @unchecked Sendable {
             }
             return request
         }
-        self.init(playlistText: { url, headers in
+        return Requests(playlistText: { url, headers in
             if let local = localPlaylist(url) { return local }
-            let (data, response) = try await session.data(for: request(url, headers, nil))
+            let (data, response) = try await session().data(for: request(url, headers, nil))
             guard (200..<300).contains((response as? HTTPURLResponse)?.statusCode ?? 0) else { throw URLError(.badServerResponse) }
             return String(decoding: data, as: UTF8.self)
         }, fetch: { url, headers, range in
-            let (data, response) = try await session.data(for: request(url, headers, range))
+            let (data, response) = try await session().data(for: request(url, headers, range))
             guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
             // A refusal by status, which says the segment's link went stale (see `stream(_:)`).
             guard (200..<300).contains(http.statusCode) else { throw AudioCacheError.httpStatus(http.statusCode, url: url) }
@@ -551,7 +568,7 @@ final class SegmentedSources: @unchecked Sendable {
             // How HTTPAudioSource streams a range. Ending this loop cancels the request.
             var unwanted: Int64 = 0
             var left = Int64(range.count)
-            for try await event in HTTPAudioSource.events(for: request(url, headers, range), session: session) {
+            for try await event in HTTPAudioSource.events(for: request(url, headers, range), session: try session()) {
                 switch event {
                 case .response(let http):
                     // A refusal by status, which says the segment's link went stale (see `stream(_:)`).
@@ -578,7 +595,7 @@ final class SegmentedSources: @unchecked Sendable {
                     if left == 0 { return }
                 }
             }
-        }, stallTimer: stallTimer)
+        })
     }
 
     /// The laid-out source for `stream`, or nil when it can't be one file (the caller plays it as
@@ -612,14 +629,15 @@ final class SegmentedSources: @unchecked Sendable {
         // A converted playlist is a file on this device, rewritten in place: read now (at no cost)
         // to tell a rewrite from the one laid out, and handed to the layout so it isn't read twice.
         // A remote playlist is keyed by its URL alone, which a fresh resolution signs anew.
-        let playlistText = self.playlistText
+        let requests = self.requests(stream)
+        let playlistText = requests.playlistText
         let text = stream.url.scheme == "bitchord-hls" ? try? await playlistText(stream.url, stream.headers) : nil
-        let layout = Layout(url: stream.url, playlist: text)
+        let layout = Layout(url: stream.url, playlist: text, addonID: stream.origin == .addon ? stream.sourceConfigId : nil)
         let task: Task<SegmentedAudioSource?, Never> = lock.withLock {
             let now = self.now()
             building = building.filter { now - $0.value.at < Self.reuseFor && !$0.value.stream.isExpired() }
             if reuse, let running = building[layout] { return running.task }
-            let fetch = self.fetch, readSegment = self.readSegment, stallTimer = self.stallTimer
+            let fetch = requests.fetch, readSegment = requests.readSegment, stallTimer = self.stallTimer
             let token = UUID()
             // Its own task, which no waiter's deadline or skip cancels.
             let task = Task<SegmentedAudioSource?, Never> {

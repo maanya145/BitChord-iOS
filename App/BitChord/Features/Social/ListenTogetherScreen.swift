@@ -320,6 +320,7 @@ private struct InAPartySections: View {
                         }
                     }
                 }
+                .tint(AppTheme.switchTint)
                 .accessibilityIdentifier("party.hostOnly")
             }
             ForEach(state.members, id: \.memberId) { member in

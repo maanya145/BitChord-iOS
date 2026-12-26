@@ -12,6 +12,8 @@ public enum AudioSessionEvent: Hashable, Sendable {
     /// The output in use went away — headphones unplugged, a Bluetooth device disconnected. The
     /// iOS form of Android's "becoming noisy": pause rather than blare out of the speaker.
     case outputDeviceUnavailable
+    /// A Bluetooth audio output joined the active route after observation began.
+    case bluetoothOutputConnected
     /// The media server restarted; every player object is invalid and must be rebuilt.
     case mediaServicesReset
 }
@@ -37,8 +39,14 @@ enum PreferredSampleRatePolicy {
 protocol AudioSessionControlling: AnyObject {
     var trackSampleRate: Double? { get set }
     func activate()
+    func deactivate(force: Bool)
     func allowMultichannelContent()
     func mediaServicesWereReset()
+}
+
+extension AudioSessionControlling {
+    func deactivate() { deactivate(force: false) }
+    func deactivate(force: Bool) {}
 }
 
 extension AudioSessionController: AudioSessionControlling {}
@@ -52,6 +60,7 @@ final class AudioSessionController {
     private var observers: [NSObjectProtocol] = []
     private let onEvent: @MainActor (AudioSessionEvent) -> Void
     private var isActive = false
+    private var bluetoothOutputIDs: Set<String> = []
     /// What the session's preferred rate was before the engine asked for a track's rate, restored
     /// when the route stops being USB.
     private var originalPreferredSampleRate: Double?
@@ -67,6 +76,7 @@ final class AudioSessionController {
     init(onEvent: @escaping @MainActor (AudioSessionEvent) -> Void) {
         self.onEvent = onEvent
         configure()
+        bluetoothOutputIDs = currentBluetoothOutputs()
         observe()
     }
 
@@ -85,6 +95,7 @@ final class AudioSessionController {
         do {
             try session.setActive(true)
             isActive = true
+            AudioOutputStatus.shared.refreshFromAudioSession(session)
             // A USB rate asked for while inactive only lands now.
             let outputs = currentOutputs()
             if let rate = PreferredSampleRatePolicy.preferredSampleRate(outputs: outputs, trackSampleRate: trackSampleRate) {
@@ -92,6 +103,19 @@ final class AudioSessionController {
             }
         } catch {
             PlaybackLog.warning("audio session activation refused: \(error)")
+        }
+    }
+
+    /// Deactivates the audio session when playback stops completely or times out while paused.
+    func deactivate(force: Bool = false) {
+        guard isActive || force else { return }
+        do {
+            try session.setActive(false, options: .notifyOthersOnDeactivation)
+            isActive = false
+        } catch {
+            if isActive {
+                PlaybackLog.warning("audio session deactivation refused: \(error)")
+            }
         }
     }
 
@@ -111,6 +135,7 @@ final class AudioSessionController {
     func mediaServicesWereReset() {
         isActive = false
         configure()
+        bluetoothOutputIDs = currentBluetoothOutputs()
         applyPreferredSampleRate()
     }
 
@@ -121,6 +146,7 @@ final class AudioSessionController {
             if originalPreferredSampleRate == nil { originalPreferredSampleRate = session.preferredSampleRate }
             do {
                 try session.setPreferredSampleRate(rate)
+                if isActive { AudioOutputStatus.shared.refreshFromAudioSession(session) }
                 logSampleRateReadBack(requested: rate, on: outputs)
             } catch {
                 PlaybackLog.warning("USB route: \(Int(rate)) Hz refused: \(error)")
@@ -146,24 +172,41 @@ final class AudioSessionController {
         AudioRouting.currentPorts(session: session).compactMap { AudioRouting.kind(of: $0.type) }
     }
 
+    private func currentBluetoothOutputs() -> Set<String> {
+        Set(AudioRouting.currentPorts(session: session).compactMap { port in
+            AudioRouting.kind(of: port.type) == .bluetooth ? port.uid : nil
+        })
+    }
+
+    private func routeChanged(_ reason: AVAudioSession.RouteChangeReason?, previousOutputIDs: [String]) {
+        // Track every change, even while auto-play is off. Only a new output can start playback.
+        let previous = bluetoothOutputIDs.union(previousOutputIDs)
+        bluetoothOutputIDs = currentBluetoothOutputs()
+        // A DAC plugged in or out can change the preferred rate. Ignore our own rate changes.
+        if reason != .categoryChange, reason != .routeConfigurationChange { applyPreferredSampleRate() }
+        if reason == .oldDeviceUnavailable {
+            onEvent(.outputDeviceUnavailable)
+        } else if reason == .newDeviceAvailable, !bluetoothOutputIDs.isSubset(of: previous) {
+            onEvent(.bluetoothOutputConnected)
+        }
+    }
+
     private func observe() {
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: .main) { [weak self] note in
-            guard let event = Self.interruptionEvent(note.userInfo) else { return }
+            let began = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue
+            let event = Self.interruptionEvent(note.userInfo)
             MainActor.assumeIsolated {
-                if case .interruptionBegan = event { self?.isActive = false }
-                self?.onEvent(event)
+                if began { self?.isActive = false }
+                if let event { self?.onEvent(event) }
             }
         })
         observers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: session, queue: .main) { [weak self] note in
             let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
             let reason = raw.flatMap(AVAudioSession.RouteChangeReason.init(rawValue:))
-            MainActor.assumeIsolated {
-                // A DAC plugged in or out: follow it with the preferred rate. Not for the change our
-                // own rate request causes, which would only ask again for the same thing.
-                if reason != .categoryChange, reason != .routeConfigurationChange { self?.applyPreferredSampleRate() }
-                if reason == .oldDeviceUnavailable { self?.onEvent(.outputDeviceUnavailable) }
-            }
+            let previous = note.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription
+            let previousIDs = previous?.outputs.map(\.uid) ?? []
+            MainActor.assumeIsolated { self?.routeChanged(reason, previousOutputIDs: previousIDs) }
         })
         observers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: session, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.onEvent(.mediaServicesReset) }
@@ -175,10 +218,8 @@ final class AudioSessionController {
               let type = AVAudioSession.InterruptionType(rawValue: raw) else { return nil }
         switch type {
         case .began:
-            // An interruption reported because the app was suspended is history, not a new event:
-            // the audio stopped while the app wasn't running and there is nothing to pause now.
-            if let reason = info?[AVAudioSessionInterruptionReasonKey] as? UInt,
-               AVAudioSession.InterruptionReason(rawValue: reason) == .appWasSuspended {
+            // Suspension is reported on waking, possibly after playback has already resumed.
+            if info?[AVAudioSessionInterruptionReasonKey] as? UInt == AVAudioSession.InterruptionReason.appWasSuspended.rawValue {
                 return nil
             }
             return .interruptionBegan

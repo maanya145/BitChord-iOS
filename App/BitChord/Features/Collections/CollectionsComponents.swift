@@ -8,25 +8,26 @@ import Theming
 // DownloadedBadge (ui/screens/HomeScreen.kt, ui/components/Common.kt).
 
 /// Theme.kt's type scale as text styles, so every Collections screen follows Dynamic Type.
+@MainActor
 enum CollectionsType {
     /// displayLarge — the Library title, an artist's name.
-    static let display = Font.largeTitle.weight(.heavy)
+    static var display: Font { AppTheme.Typeface.styled(.largeTitle, .heavy) }
     /// headlineMedium — shelf headings, a release's title.
-    static let headline = Font.title2.weight(.bold)
+    static var headline: Font { AppTheme.Typeface.styled(.title2, .bold) }
     /// titleLarge — sheet panel titles.
-    static let titleLarge = Font.title3.weight(.bold)
+    static var titleLarge: Font { AppTheme.Typeface.styled(.title3, .bold) }
     /// titleMedium — row titles, card titles, the credit line.
-    static let title = Font.callout.weight(.semibold)
+    static var title: Font { AppTheme.Typeface.styled(.callout, .semibold) }
     /// titleSmall — "Show all".
-    static let titleSmall = Font.subheadline.weight(.semibold)
+    static var titleSmall: Font { AppTheme.Typeface.styled(.subheadline, .semibold) }
     /// bodyLarge — menu rows, the About text.
     static let body = Font.body
     /// bodyMedium — subtitles.
     static let bodySmall = Font.subheadline
     /// labelMedium / labelLarge — chips, "More".
-    static let label = Font.footnote.weight(.semibold)
+    static var label: Font { AppTheme.Typeface.styled(.footnote, .semibold) }
     /// labelSmall — the header's metadata line.
-    static let labelSmall = Font.caption2.weight(.semibold)
+    static var labelSmall: Font { AppTheme.Typeface.styled(.caption2, .semibold) }
 }
 
 /// Android's layout constants, in points.
@@ -120,6 +121,7 @@ struct CollectionsSectionHeader: View {
 /// a gradient tile with the folder's glyph — then the title (with a pin when pinned) and subtitle.
 struct LibraryShelfCard: View {
     let item: ShelfItem
+    var isCurrent = false
     var width: CGFloat? = CollectionsMetrics.shelfCardWidth
     var isPinned = false
 
@@ -129,6 +131,7 @@ struct LibraryShelfCard: View {
                 .aspectRatio(1, contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5))
+                .playingOverlay(isCurrent)
             HStack(spacing: 4) {
                 if isPinned {
                     Image(systemName: "pin.fill")
@@ -150,6 +153,7 @@ struct LibraryShelfCard: View {
         .frame(maxWidth: width == nil ? .infinity : nil, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+        .accessibilityValue(isCurrent ? L10n.nowPlaying : "")
     }
 
     @ViewBuilder
@@ -260,8 +264,8 @@ struct MessageState: View {
                 .multilineTextAlignment(.center)
             if let actionLabel, let action {
                 Button(actionLabel, action: action)
-                    .buttonStyle(.borderedProminent)
-                    .buttonBorderShape(.capsule)
+                    .font(CollectionsType.title)
+                    .buttonStyle(MonochromeCapsuleButtonStyle())
             }
         }
         .frame(maxWidth: .infinity)

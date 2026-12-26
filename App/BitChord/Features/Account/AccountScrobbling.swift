@@ -70,6 +70,15 @@ enum AccountScrobbling {
         settings.lastfmEnabled = true
     }
 
+    /// Saves optional user-supplied Last.fm / Libre.fm API key, shared secret, and custom endpoint.
+    static func saveLastfmConfig(apiKey: String, secret: String, endpoint: String, settings: AppSettings) throws {
+        let trimmedEndpoint = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedEndpoint = trimmedEndpoint.isEmpty ? "" : try LastFMConfiguration.normalizeEndpoint(trimmedEndpoint)
+        settings.lastfmApiKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        settings.lastfmSecret = secret.trimmingCharacters(in: .whitespacesAndNewlines)
+        settings.lastfmEndpoint = normalizedEndpoint
+    }
+
     /// What a failed login says: Last.fm's own message, else the error's, else "Login failed".
     static func loginErrorMessage(_ error: Error) -> String {
         if let lastfm = error as? LastFMError, !lastfm.message.isBlankText { return lastfm.message }
@@ -91,11 +100,17 @@ enum AccountScrobbling {
     /// person to allow it.
     static func liveLastfmSignIn(settings: AppSettings, finish: @escaping () -> Void,
                                  page: LastfmApprovalPage? = nil) -> LastfmSignIn {
-        let configuration = LastFMConfiguration.resolved(settings: settings)
-        let client = LastFMClient(configuration: configuration, session: BitChordHTTP.session)
+        var configuration = LastFMConfiguration.resolved(settings: settings)
         return LastfmSignIn(
-            requestToken: { try await client.requestToken() },
-            awaitSession: { try await client.awaitSession(token: $0) },
+            requestToken: {
+                configuration = LastFMConfiguration.resolved(settings: settings)
+                let client = LastFMClient(configuration: configuration, session: BitChordHTTP.session)
+                return try await client.requestToken()
+            },
+            awaitSession: {
+                let client = LastFMClient(configuration: configuration, session: BitChordHTTP.session)
+                return try await client.awaitSession(token: $0)
+            },
             page: page ?? LastfmApprovalPage(urlForToken: { configuration.authorizationURL(for: $0) }),
             onSession: { didSignInToLastfm($0, settings: settings) },
             finish: finish

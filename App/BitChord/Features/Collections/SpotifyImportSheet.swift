@@ -146,7 +146,7 @@ struct SpotifyImportSheet: View {
         isWorking = true
         failed = false
         statusMessage = preloaded.map { L10n.spotifyImportMatching(0, $0.tracks.count) } ?? L10n.spotifyImportFetching
-        let repository = model.repository
+        let service = store.service
         let router = model.router
         do {
             let playlist: SpotifyPlaylistImporter.Playlist
@@ -159,9 +159,7 @@ struct SpotifyImportSheet: View {
             }
             let missed = try await SpotifyImport.run(playlist, language: language == Self.manual ? typedLanguage : language,
                                                      privacy: privacy, store: store, search: { query in
-                // As ModuleAdapters' match does: nothing is searched while YouTube is refusing this network.
-                try await YouTubeNetworkBlock.shared.waitForCooldown()
-                return try await repository.searchSignedOut(query: query, filter: .songs).compactMap(\.song)
+                try await service.searchSongs(query)
             }, progress: { done, total in
                 statusMessage = L10n.spotifyImportMatching(done, total)
             }, open: { item in

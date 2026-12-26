@@ -65,9 +65,9 @@ final class NativeAnalyzerTests: XCTestCase {
 
     func testSilenceIsNeverTrustedAsAGrid() throws {
         // The tempo search's prior still names a number for silence; what matters is that the
-        // confidence it comes with is far below anything the policy will act on.
+        // confidence it comes with is far below anything the planner will act on.
         let features = try XCTUnwrap(TrackFeatures.analyze([Float](repeating: 0, count: Int(30 * rate)), durationSeconds: 30))
-        XCTAssertLessThan(features.beatConfidence, TransitionPolicy.minDJConfidence)
+        XCTAssertLessThan(features.beatConfidence, MixPlanner.minGridConfidence)
         XCTAssertTrue(features.mixInCandidates.allSatisfy { $0.time.isFinite })
         XCTAssertNil(TrackFeatures.analyze([], durationSeconds: 10))
     }
@@ -193,7 +193,7 @@ final class NativeAnalyzerTests: XCTestCase {
         XCTAssertTrue(features.key.hasSuffix(" major") || features.key.hasSuffix(" minor"))
         XCTAssertGreaterThan(features.keyConfidence, 0)
         // And the planner's key table reads it: a key it cannot place would be no key at all.
-        XCTAssertNotNil(TransitionPlanner.keyDistance(features.key, "C major"))
+        XCTAssertNotNil(MixPlanner.camelot(features.key))
     }
 
     // MARK: - Output parsing

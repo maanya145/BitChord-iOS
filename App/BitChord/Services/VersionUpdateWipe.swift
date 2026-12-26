@@ -1,12 +1,8 @@
-import AudioCache
+// Clears disposable visual caches and temporary Automix links when the app build changes.
+
 import BitChordCore
 import CryptoKit
 import Foundation
-
-// Ports the version-update wipe in BitChordApplication.kt. An update installs over the old build and
-// keeps its data, caches included, so the first launch of a new build clears them "so a format or
-// key change between builds can't serve stale or mismatched bytes from a cache the new code didn't
-// write".
 
 /// The build the app is running.
 enum AppBuild {
@@ -29,21 +25,10 @@ enum AppBuild {
 }
 
 enum VersionUpdateWipe {
-    /// Every cache a format or key change between builds could invalidate. Android clears its audio
-    /// cache and Coil's memory and disk caches. Here that's the audio cache (in Application Support,
-    /// out of iOS's reach, as Android's is in `noBackupFilesDir`) with Automix's links into it, and
-    /// the artwork cache, whose memory half is still empty this early. The Canvas clips and the
-    /// remote covers go too. All but the audio cache are under `Library/Caches`.
-    ///
-    /// Never listed: Downloads and the Automix analysis store (Application Support too: the
-    /// listener's files, and a store that versions its own schema), the lyrics translation cache (it
-    /// versions itself too), and settings.
+    /// Leave both song cache directories intact for migration and per-entry format checks
+    /// in AudioCacheStore. Automix can rebuild its temporary links to the preserved audio.
     static var cacheDirectories: [URL] {
         [
-            AudioStreamCache.Configuration.standard().directory,
-            // Still there only when launch couldn't move it: cleared here, so a later launch's move
-            // can't fold the old build's entries into the new cache.
-            AudioStreamCache.legacyDirectory,
             AudioCacheRenditions.defaultLinkDirectory,
             ArtworkImageCache.defaultDirectory,
             PlayerCanvasClips.directory,
@@ -56,10 +41,7 @@ enum VersionUpdateWipe {
     /// makes the next launch try again). Otherwise it touches nothing. Call it before anything opens those caches.
     ///
     /// Each directory is renamed into `tmp/stale-caches` and deleted from there in the background.
-    /// A rename costs the same however much the directory holds, so launch doesn't wait for up to
-    /// 10 GB of audio to be deleted (Android deletes on the main thread in `onCreate`). A delete
-    /// that the app quit before finishing is picked up again on the next launch. Each directory is
-    /// made again, empty, so a cache that's already open still has somewhere to write.
+    /// The next launch retries any interrupted deletion. Each directory is recreated empty.
     @MainActor @discardableResult
     static func run(settings: AppSettings, versionCode: Int = AppBuild.versionCode,
                     directories: [URL] = cacheDirectories) -> Bool {

@@ -16,7 +16,7 @@ final class RegularWidthPresentationTests: XCTestCase {
 
     func testASheetOpenedFromTheTabBarAtRegularWidthReadsTheAppsObjects() async {
         let shell = regularShell()
-        shell.router.sheet = .profileSwitcher
+        shell.router.sheet = .downloadManager
         await enableAccessibilityTree()
         await waitUntil("the sheet is up") { shell.host.presentedViewController != nil }
         await waitUntil("the sheet drew its rows") { shell.host.presentedViewController?.view.renderedLabels.isEmpty == false }

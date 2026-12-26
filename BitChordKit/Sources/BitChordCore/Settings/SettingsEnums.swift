@@ -36,7 +36,7 @@ public enum AudioQuality: String, Codable, Hashable, Sendable, CaseIterable, Ide
         case .low: return "~64 kbps · smallest download"
         case .medium: return "Best available from YouTube"
         case .high: return "JioSaavn up to 320kbps, YouTube fallback"
-        case .lossless: return "Your addons + JioSaavn, bit-exact where available"
+        case .lossless: return "Your addons + JioSaavn, Hi-Res & lossless where available"
         }
     }
 
@@ -100,7 +100,7 @@ public enum DownloadQuality: String, Codable, Hashable, Sendable, CaseIterable, 
         switch self {
         case .standard: return "~128 kbps AAC · fits more on the device"
         case .high: return "Best audio on offer; source quality first"
-        case .lossless: return "Bit-exact if a source has it, best AAC if not"
+        case .lossless: return "Hi-Res & lossless if a source has it, best AAC if not"
         }
     }
 
@@ -112,6 +112,12 @@ public enum DownloadQuality: String, Codable, Hashable, Sendable, CaseIterable, 
         case .lossless: return "~35 MB"
         }
     }
+}
+
+public enum PlayerTheme: String, Codable, CaseIterable, Sendable {
+    case `default` = "DEFAULT"
+    case legacy = "LEGACY"
+    case simple = "SIMPLE"
 }
 
 public enum ThemeMode: String, Codable, Hashable, Sendable, CaseIterable, Identifiable {
@@ -151,6 +157,18 @@ public enum DirectSourceStream: String, Codable, Hashable, Sendable, CaseIterabl
     case always = "ALWAYS"
 }
 
+/// Preferred YouTube audio codec for playback and new downloads.
+public enum YouTubeAudioCodec: String, Codable, Hashable, Sendable, CaseIterable {
+    /// Prefer WebM Opus (`WebMToFMP4AudioSource`) while keeping higher-bitrate Premium AAC
+    /// (such as `itag 141`) when no high-bitrate Opus format is offered.
+    case auto = "AUTO"
+    /// Always prefer WebM Opus (`itag 251` / Premium `774`), falling back to MP4 AAC only when
+    /// no usable Opus format exists.
+    case opus = "OPUS"
+    /// Stream MP4 AAC directly (`itag 140` / Premium `141`) without WebM remuxing.
+    case aac = "AAC"
+}
+
 /// CPU budget for Automix's background analysis (not its audible mix algorithm).
 public enum AutomixPerformanceMode: String, Codable, Hashable, Sendable, CaseIterable {
     case efficient = "EFFICIENT"
@@ -172,6 +190,33 @@ public enum LocalMusicSort: String, Codable, Hashable, Sendable, CaseIterable {
     case titleDesc = "TITLE_DESC"
     case dateAdded = "DATE_ADDED"
     case dateModified = "DATE_MODIFIED"
+    case qualityDesc = "QUALITY_DESC"
+    case custom = "CUSTOM"
+}
+
+/// Cached songs offer every local folder sort plus two cache-specific orders.
+public enum CachedMusicSort: RawRepresentable, Hashable, Sendable {
+    case local(LocalMusicSort)
+    case recent
+    case largest
+
+    public init?(rawValue: String) {
+        switch rawValue {
+        case "RECENT": self = .recent
+        case "LARGEST": self = .largest
+        default:
+            guard let sort = LocalMusicSort(rawValue: rawValue) else { return nil }
+            self = .local(sort)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .local(let sort): sort.rawValue
+        case .recent: "RECENT"
+        case .largest: "LARGEST"
+        }
+    }
 }
 
 /// Ordering for a Library "Show all" grid (playlists or albums). A card only carries a title, so

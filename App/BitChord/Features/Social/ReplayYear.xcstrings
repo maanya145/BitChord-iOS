@@ -1,0 +1,438 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "replay_year_albums" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Albums you lived in" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "آلبوم‌هایی که در آن‌ها زیستید" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "푹 빠져 있던 앨범" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Album du levde i" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "你沉浸其中的專輯" } }
+      }
+    },
+    "replay_year_albums_word_one" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "album" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "آلبوم" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "장의 앨범" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "album" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "張專輯" } }
+      }
+    },
+    "replay_year_albums_word_other" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "albums" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "آلبوم" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "장의 앨범" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "album" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "張專輯" } }
+      }
+    },
+    "replay_year_all_day" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Around the Clock" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "تمام‌وقت" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "하루 종일" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Dygnet runt" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "全天候" } }
+      }
+    },
+    "replay_year_all_day_detail" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Morning, noon or night, something was playing." } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "صبح، ظهر یا شب، همیشه چیزی در حال پخش بود." } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "아침이든 낮이든 밤이든, 늘 무언가가 재생 중이었어요." } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Morgon, middag eller natt – något spelades alltid." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "無論早上、中午或晚上，總有音樂在播放。" } }
+      }
+    },
+    "replay_year_artist_start" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Your top artist this year was…" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "برترین هنرمند امسال شما…" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "올해의 톱 아티스트는…" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Din toppartist i år var…" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "你今年最常聽的藝人是…" } }
+      }
+    },
+    "replay_year_artists_word_one" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "artist" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "هنرمند" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "명의 아티스트" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "artist" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "位藝人" } }
+      }
+    },
+    "replay_year_artists_word_other" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "artists" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "هنرمند" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "명의 아티스트" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "artister" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "位藝人" } }
+      }
+    },
+    "replay_year_building" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Building your year…" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "در حال آماده‌سازی مرور سال…" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "올해의 감상 기록을 정리하는 중…" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Sammanställer ditt år…" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "正在製作你的年度回顧…" } }
+      }
+    },
+    "replay_year_busiest_minutes" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%@ minutes of music in one day" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "%@ دقیقه موسیقی در یک روز" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "하루에 %@분의 음악" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "%@ minuter musik på en dag" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "一天內聽了 %@ 分鐘音樂" } }
+      }
+    },
+    "replay_year_busiest_song" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Mostly %@" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "عمدتاً %@" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "주로 %@" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Mest %@" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "主要是 %@" } }
+      }
+    },
+    "replay_year_busiest_start" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Your biggest day was" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "پرشنودترین روز شما" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "가장 많이 들은 날은" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Din största dag var" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "你聽歌最多的一天是" } }
+      }
+    },
+    "replay_year_clock_start" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "You came alive around" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "اوج شنیدن شما حوالی" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "가장 활발했던 시간은" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Du vaknade till liv runt" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "你最活躍的時間大約是" } }
+      }
+    },
+    "replay_year_daytime" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Daytime Drifter" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "همسفر روز" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "낮의 여행자" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Dagdrömmare" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "白日漫遊者" } }
+      }
+    },
+    "replay_year_daytime_detail" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "You kept the music going through the day." } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "موسیقی را در طول روز روشن نگه داشتید." } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "하루 종일 음악을 틀어 두었어요." } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Du höll musiken igång hela dagen." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "你整天都讓音樂播個不停。" } }
+      }
+    },
+    "replay_year_discovery_start" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "This year you explored" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "امسال کشف کردید" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "올해 새로 탐색한" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "I år utforskade du" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "今年你探索了" } }
+      }
+    },
+    "replay_year_early_bird" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Early Riser" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "سحرخیز" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "아침형" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Morgonpigg" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "早起的鳥兒" } }
+      }
+    },
+    "replay_year_early_bird_detail" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Your days started with music before 10 am." } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "روزهایتان پیش از ۱۰ صبح با موسیقی آغاز شد." } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "하루가 오전 10시 전에 음악으로 시작됐어요." } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Dina dagar började med musik före kl. 10." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "你的一天在早上 10 點前就以音樂展開。" } }
+      }
+    },
+    "replay_year_genres_start" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Your sound this year" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "صدای شما در امسال" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "올해의 사운드" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Ditt sound i år" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "你今年的聲音" } }
+      }
+    },
+    "replay_year_golden_hour" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Golden Hour" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "ساعت طلایی" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "골든 아워" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Gyllene timmen" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "黃金時刻" } }
+      }
+    },
+    "replay_year_golden_hour_detail" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Evenings were when the music came out." } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "عصرها زمان اوج پخش موسیقی شما بود." } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "저녁마다 음악이 흘러나왔어요." } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Det var på kvällarna musiken kom fram." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "每到傍晚，音樂就響起。" } }
+      }
+    },
+    "replay_year_minutes_days_end" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "of music." } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "موسیقی." } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "분량의 음악입니다." } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "musik." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "的音樂。" } }
+      }
+    },
+    "replay_year_minutes_days_start" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "That’s" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "که برابر است با" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "즉" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Det är" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "相當於" } }
+      }
+    },
+    "replay_year_minutes_days_value" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%@ days" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "%@ روز" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "%@일" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "%@ dagar" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "%@ 天" } }
+      }
+    },
+    "replay_year_minutes_hours_value" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%@ hours" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "%@ ساعت" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "%@시간" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "%@ timmar" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "%@ 小時" } }
+      }
+    },
+    "replay_year_minutes_start" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "This year you listened for" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "امسال شما گوش دادید به" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "올해 음악을 들은 시간은" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "I år lyssnade du i" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "今年你總共聽了" } }
+      }
+    },
+    "replay_year_minutes_together" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%@ minutes together" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "%@ دقیقه با هم" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "함께한 %@분" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "%@ minuter tillsammans" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "一起度過 %@ 分鐘" } }
+      }
+    },
+    "replay_year_minutes_word_one" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "minute" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "دقیقه" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "분" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "minut" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "分鐘" } }
+      }
+    },
+    "replay_year_minutes_word_other" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "minutes" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "دقیقه" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "분" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "minuter" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "分鐘" } }
+      }
+    },
+    "replay_year_months" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Your year, month by month" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "سال شما، ماه‌به‌ماه" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "월별로 보는 올해" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Ditt år, månad för månad" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "你的一年，逐月回顧" } }
+      }
+    },
+    "replay_year_mute" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Mute the story" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "بی‌صدا کردن داستان" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "스토리 음소거" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Stäng av ljudet för berättelsen" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "將故事靜音" } }
+      }
+    },
+    "replay_year_night_owl" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Night Owl" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "جغد شب" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "올빼미형" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Nattuggla" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "夜貓子" } }
+      }
+    },
+    "replay_year_night_owl_detail" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "So much of your listening happened after 10 pm." } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "بخش بزرگی از شنیدن‌های شما پس از ۱۰ شب اتفاق افتاد." } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "주로 밤 10시 이후에 음악을 들었어요." } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Så mycket av ditt lyssnande skedde efter kl. 22." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "你大部分的收聽都在晚上 10 點之後。" } }
+      }
+    },
+    "replay_year_opener_detail" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Let’s look back at what you played." } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "بیایید نگاهی به آنچه پخش کردید بیندازیم." } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "들었던 음악을 돌아볼까요." } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Låt oss se tillbaka på vad du har spelat." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "一起回顧你聽過的音樂吧。" } }
+      }
+    },
+    "replay_year_opener_end" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "in BitChord" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "شما در بیت‌کورد" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "년" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "i BitChord" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "年" } }
+      }
+    },
+    "replay_year_opener_start" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Your" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "سال" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "BitChord에서의" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Ditt" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "你在 BitChord 的" } }
+      }
+    },
+    "replay_year_played_times_one" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Played %@ time" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "%@ بار پخش شد" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "%@회 재생" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Spelad %@ gång" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "播放 %@ 次" } }
+      }
+    },
+    "replay_year_played_times_other" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Played %@ times" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "%@ بار پخش شد" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "%@회 재생" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Spelad %@ gånger" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "播放 %@ 次" } }
+      }
+    },
+    "replay_year_song_start" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "And your song of the year…" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "و آهنگ سال شما…" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "올해의 곡은…" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Och årets låt för dig…" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "你的年度歌曲是…" } }
+      }
+    },
+    "replay_year_songs_word_one" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "song" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "آهنگ" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "곡" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "låt" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "首歌曲" } }
+      }
+    },
+    "replay_year_songs_word_other" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "songs" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "آهنگ" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "곡" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "låtar" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "首歌曲" } }
+      }
+    },
+    "replay_year_summary_artists" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Top artists" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "برترین هنرمندان" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "톱 아티스트" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Toppartister" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "熱門藝人" } }
+      }
+    },
+    "replay_year_summary_minutes" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Minutes listened" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "دقایق شنیده" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "감상한 시간(분)" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Minuter lyssnade" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "收聽分鐘數" } }
+      }
+    },
+    "replay_year_summary_songs" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Top songs" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "برترین آهنگ‌ها" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "톱 곡" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Topplåtar" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "熱門歌曲" } }
+      }
+    },
+    "replay_year_summary_title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Your %@" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "%@ شما" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "나의 %@" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Ditt %@" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "你的 %@" } }
+      }
+    },
+    "replay_year_top_artists" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Your top artists" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "برترین هنرمندان شما" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "톱 아티스트" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Dina toppartister" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "你的熱門藝人" } }
+      }
+    },
+    "replay_year_top_songs" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "The rest of your top songs" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "سایر آهنگ‌های برتر شما" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "그 밖에 많이 들은 곡" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Resten av dina topplåtar" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "你的其他熱門歌曲" } }
+      }
+    },
+    "replay_year_unmute" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Unmute the story" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "صدادار کردن داستان" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "스토리 음소거 해제" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Slå på ljudet för berättelsen" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "取消故事靜音" } }
+      }
+    }
+  },
+  "version" : "1.0"
+}

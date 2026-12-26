@@ -7,6 +7,8 @@ extension AppDelegate {
     /// app next comes to the front.
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         MainActor.assumeIsolated {
+            OfflineSyncController.registerBackgroundSync()
+            DriveBackupManager.registerBackgroundSync()
             SharedLinkInbox.shared.start()
             WidgetLanguageMirror.shared.start()
             #if DEBUG
@@ -119,7 +121,7 @@ struct SystemWidgetGallery: View {
     static var sampleSnapshot: NowPlayingSnapshot {
         NowPlayingSnapshot(videoId: "5NV6Rdv1a3I", title: "Get Lucky", artist: "Daft Punk, Pharrell Williams", albumName: "Random Access Memories",
                            isPlaying: true, isLiked: true, shuffleEnabled: true, repeatMode: "OFF", hasNext: true, hasPrevious: false,
-                           positionMs: 0, durationMs: 248_000, updatedAt: Date())
+                           positionMs: 88_000, durationMs: 248_000, updatedAt: Date())
     }
 
     /// A made-up cover (warm gradient with a disc), so the blur and scrim have something to show.
@@ -137,23 +139,64 @@ struct SystemWidgetGallery: View {
         return WidgetArt.make(from: image)
     }
 
+    private func compactComparison(snapshot: NowPlayingSnapshot?, art: WidgetArt?, style: WidgetStyle) -> some View {
+        HStack(spacing: 16) {
+            CompactWidgetView(snapshot: snapshot, art: art, style: style, canvas: .inline)
+                .frame(width: 158, height: 158)
+            StandByWidgetContent(face: WidgetFace(snapshot), art: art, style: style)
+                .padding(12)
+                .frame(width: 158, height: 158)
+                .background(.black)
+        }
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                HStack(spacing: 18) {
-                    CompactWidgetView(snapshot: snapshot, art: art, canvas: .inline).frame(width: 158, height: 158)
-                    CompactWidgetView(snapshot: nil, art: nil, canvas: .inline).frame(width: 158, height: 158)
+                if ProcessInfo.processInfo.arguments.contains("-standByPreview") {
+                    VStack(spacing: 12) {
+                        HStack(spacing: 16) {
+                            Text("Home Screen").frame(width: 158)
+                            Text("StandBy").frame(width: 158)
+                        }
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                        ForEach(WidgetStyle.allCases, id: \.self) { style in
+                            compactComparison(snapshot: snapshot, art: art, style: style)
+                        }
+                        compactComparison(snapshot: nil, art: nil, style: .artwork)
+                    }
                 }
-                WideWidgetView(snapshot: snapshot, art: art, canvas: .inline).frame(width: 338, height: 158)
-                PillWidgetView(snapshot: snapshot, art: art, canvas: .inline).frame(width: 338, height: 158)
-                WideWidgetView(snapshot: nil, art: nil, canvas: .inline).frame(width: 338, height: 158)
+                PillWidgetView(snapshot: snapshot, art: art, style: .artwork, canvas: .inline).frame(width: 332, height: 112)
+                LargeWidgetView(snapshot: snapshot, art: art, style: .vinyl, canvas: .inline).frame(width: 332, height: 332)
+                LargeWidgetView(snapshot: snapshot, art: art, style: .glass, canvas: .inline).frame(width: 332, height: 332)
+                LockInlineWidgetView(snapshot: snapshot, lockStyle: .classic, canvas: .inline)
+                HStack(spacing: 16) {
+                    LockCircularWidgetView(snapshot: snapshot, art: art, lockStyle: .classic, canvas: .inline).frame(width: 58, height: 58)
+                    LockCircularWidgetView(snapshot: snapshot, art: art, lockStyle: .waveform, canvas: .inline).frame(width: 58, height: 58)
+                    LockRectangularWidgetView(snapshot: snapshot, art: art, lockStyle: .waveform, canvas: .inline).frame(width: 204, height: 58)
+                }
+                HStack(spacing: 16) {
+                    LockRectangularWidgetView(snapshot: snapshot, art: art, lockStyle: .deck, canvas: .inline).frame(width: 162, height: 58)
+                    LockRectangularWidgetView(snapshot: snapshot, art: art, lockStyle: .minimal, canvas: .inline).frame(width: 170, height: 60)
+                }
+                HStack(spacing: 16) {
+                    CompactWidgetView(snapshot: snapshot, art: art, style: .glass, canvas: .inline).frame(width: 158, height: 158)
+                    CompactWidgetView(snapshot: snapshot, art: art, style: .minimal, canvas: .inline).frame(width: 158, height: 158)
+                }
+                HStack(spacing: 16) {
+                    CompactWidgetView(snapshot: snapshot, art: art, style: .artwork, canvas: .inline).frame(width: 158, height: 158)
+                    CompactWidgetView(snapshot: snapshot, art: art, style: .vinyl, canvas: .inline).frame(width: 158, height: 158)
+                }
+                WideWidgetView(snapshot: snapshot, art: art, style: .glass, canvas: .inline).frame(width: 332, height: 156)
+                WideWidgetView(snapshot: snapshot, art: art, style: .vinyl, canvas: .inline).frame(width: 332, height: 156)
             }
             .padding(.horizontal, 27)
             .padding(.vertical, 60)
             .frame(maxWidth: .infinity)
         }
         .background(
-            LinearGradient(colors: [Color(red: 0.16, green: 0.3, blue: 0.55), Color(red: 0.45, green: 0.2, blue: 0.5)], startPoint: .top, endPoint: .bottom)
+            LinearGradient(colors: [Color(red: 0.07, green: 0.09, blue: 0.16), Color(red: 0.14, green: 0.08, blue: 0.16)], startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea()
         )
     }

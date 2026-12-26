@@ -32,15 +32,19 @@ extension SongVersionMatching {
 public final class YTMusicRepository: Sendable {
     public let client: InnerTubeClient
     private let likeState: LikeState?
+    private let searchLanguage: @Sendable () -> String?
     private let caches = RepositoryCaches()
     static let log = "InnerTube"
 
     /// - Parameters:
     ///   - client: the Innertube session to call through.
     ///   - likeState: where liked ids are seeded; nil means ``LikeState/shared``.
-    public init(client: InnerTubeClient = .shared, likeState: LikeState? = nil) {
+    ///   - searchLanguage: the current app language tag, including its script when available.
+    public init(client: InnerTubeClient = .shared, likeState: LikeState? = nil,
+                searchLanguage: @escaping @Sendable () -> String? = { nil }) {
         self.client = client
         self.likeState = likeState
+        self.searchLanguage = searchLanguage
     }
 
     // MARK: - Home
@@ -50,9 +54,18 @@ public final class YTMusicRepository: Sendable {
     /// Signed in, the continuation keeps paging into mood mixes and more personalised shelves;
     /// signed out it comes back empty.
     public func home() async throws -> HomeFeed {
-        try await call("home") {
-            let home = try await self.client.browse("FEmusic_home")
-            return HomeFeed(shelves: InnerTubeParser.parseHome(home), continuation: InnerTubeParser.continuationToken(home))
+        try await home(category: nil)
+    }
+
+    /// The server supplies the exact parameters for each category in the Home header.
+    public func home(category: HomeChip?) async throws -> HomeFeed {
+        try await call(category == nil ? "home" : "home:chip") {
+            let home = try await self.client.browse("FEmusic_home", params: category?.params)
+            return HomeFeed(
+                shelves: InnerTubeParser.parseHome(home, includeVideos: true),
+                continuation: InnerTubeParser.continuationToken(home),
+                chips: InnerTubeParser.parseHomeChips(home)
+            )
         }
     }
 
@@ -64,7 +77,9 @@ public final class YTMusicRepository: Sendable {
 
     /// Extra Home shelves, independently fetchable so each can appear as soon as it arrives.
     public func homeSupplement(browseId: String) async throws -> [HomeShelf] {
-        try await call("home:\(browseId)") { try await self.shelves(of: browseId) }
+        try await call("home:\(browseId)") {
+            InnerTubeParser.parseHome(try await self.client.browse(browseId), includeVideos: true)
+        }
     }
 
     public static let homeSupplementBrowseIds = ["FEmusic_new_releases", "FEmusic_explore"]
@@ -81,6 +96,88 @@ public final class YTMusicRepository: Sendable {
         }
     }
 
+    /// Signed-in listening history for Top Picks personalization; returns empty when signed out.
+    public func recentHistory() async -> [Song] {
+        guard await client.isSignedIn else { return [] }
+        do {
+            return try await fetchHistory()
+        } catch {
+            if !(error is CancellationError) {
+                DebugLog.w(Self.log, "recentHistory failed: \(error.localizedDescription)")
+            }
+            return []
+        }
+    }
+
+    /// Mixed for you shelf items (My Supermix, Discover Mix, New Release Mix) when signed in.
+    public func mixedForYou() async throws -> [ShelfItem] {
+        guard await client.isSignedIn else { return [] }
+        return try await call("mixedForYou") {
+            InnerTubeParser.parseTwoRowItemsDeep(try await self.client.browse("FEmusic_mixed_for_you"))
+        }
+    }
+
+    /// Mixed for you items paired with English titles so non-English locales still group mixes reliably.
+    public func mixedForYouKeyed() async throws -> [KeyedMix] {
+        guard await client.isSignedIn else { return [] }
+        return try await call("mixedForYouKeyed") {
+            let needsEnglish = await !self.client.currentLanguage.lowercased().hasPrefix("en")
+            async let shownTask: [ShelfItem] = InnerTubeParser.parseTwoRowItemsDeep(
+                try await self.client.browse("FEmusic_mixed_for_you")
+            )
+            async let englishTask: [ShelfItem]? = needsEnglish ? self.fetchEnglishMixes() : nil
+            let items = try await shownTask
+            let englishTitles = await englishTask ?? []
+            let byKey = Dictionary(
+                englishTitles.map { ($0.browseId ?? $0.title, $0.title) },
+                uniquingKeysWith: { first, _ in first }
+            )
+            return items.map { item in
+                KeyedMix(item: item, englishTitle: byKey[item.browseId ?? item.title] ?? item.title)
+            }
+        }
+    }
+
+    private func fetchEnglishMixes() async -> [ShelfItem]? {
+        do {
+            return InnerTubeParser.parseTwoRowItemsDeep(
+                try await client.browse("FEmusic_mixed_for_you", language: "en")
+            )
+        } catch {
+            if !(error is CancellationError) {
+                DebugLog.w(Self.log, "mixedForYou in English failed; sorting by shown titles: \(error.localizedDescription)")
+            }
+            return nil
+        }
+    }
+
+    /// Tracks of a playlist, artist radio, or artist shuffle target (`next`).
+    public func watchQueue(_ target: WatchTarget) async throws -> [Song] {
+        try await call("watch:\(target.playlistId)") {
+            let response = try await self.client.next(
+                playlistId: target.playlistId,
+                videoId: target.videoId,
+                params: target.params
+            )
+            return InnerTubeParser.parseWatchQueue(response)
+        }
+    }
+
+    /// Editorial playlist fetched through `next` with paired official videos mapped to audio tracks.
+    public func playlistAsAudio(playlistId: String) async throws -> [Song] {
+        try await call("watchAudio:\(playlistId)") {
+            let response = try await self.client.nextPlaylist(playlistId)
+            return InnerTubeParser.parseWatchQueue(response, preferAudio: true)
+        }
+    }
+
+    /// Artist landing page (shallow fetch for Home Top Picks without expanding every album carousel).
+    public func artistLanding(browseId: String) async throws -> ArtistPage {
+        try await call("artistLanding:\(browseId)") {
+            InnerTubeParser.parseArtistPage(try await self.client.browse(browseId))
+        }
+    }
+
     /// The lead shelf: the account's listening history, newest first.
     ///
     /// YouTube's home already carries a "Listen again", but it ranks by how *often* something has
@@ -89,7 +186,7 @@ public final class YTMusicRepository: Sendable {
     private func recentlyPlayed() async throws -> HomeShelf? {
         let songs: [Song]
         if await client.isSignedIn {
-            songs = (try? await fetchHistory()) ?? []
+            songs = try await fetchHistory()
         } else {
             songs = []
         }
@@ -97,7 +194,8 @@ public final class YTMusicRepository: Sendable {
         if recent.isEmpty { return nil }
         return HomeShelf(
             title: Self.recentTitle,
-            items: recent.map { ShelfItem(title: $0.title, subtitle: $0.artist, thumbnailUrl: $0.thumbnailUrl, videoId: $0.videoId, browseId: nil) }
+            items: recent.map { ShelfItem(title: $0.title, subtitle: $0.artist, thumbnailUrl: $0.thumbnailUrl,
+                                          videoId: $0.videoId, browseId: nil, isVideo: $0.isVideo) }
         )
     }
 
@@ -112,6 +210,27 @@ public final class YTMusicRepository: Sendable {
     /// the recents shelf's twenty is not enough.
     public func history() async throws -> [Song] {
         try await call("history") { try await self.fetchHistory() }
+    }
+
+    /// History screen only. Recents and recommendation callers never need account actions.
+    public func historyPage() async throws -> InnerTubeParser.HistoryPage {
+        do {
+            return try await call("history:page") {
+                InnerTubeParser.parseHistory(try await self.client.browse(Self.historyBrowseId))
+            }
+        } catch {
+            if Task.isCancelled { throw CancellationError() }
+            throw error
+        }
+    }
+
+    public func removeFromHistory(token: String) async throws {
+        do {
+            try await call("history:remove") { try await self.client.sendFeedback(token: token) }
+        } catch {
+            if Task.isCancelled { throw CancellationError() }
+            throw error
+        }
     }
 
     /// Account listening history for the Recents feed (CarPlay's browse tree); empty signed out.
@@ -209,7 +328,7 @@ public final class YTMusicRepository: Sendable {
     public func searchPage(query: String, filter: SearchFilter) async throws -> InnerTubeParser.SearchPage {
         try await call("search:\(filter.rawValue)") {
             Self.deduplicated(InnerTubeParser.parseSearchPage(
-                try await self.client.search(query, params: filter.params),
+                try await self.client.search(query, params: filter.params, language: self.searchLanguage()),
                 includeVideos: filter == .videos
             ))
         }
@@ -219,7 +338,7 @@ public final class YTMusicRepository: Sendable {
     public func searchContinuation(token: String, filter: SearchFilter) async throws -> InnerTubeParser.SearchPage {
         try await call("search:continuation") {
             Self.deduplicated(InnerTubeParser.parseSearchPage(
-                try await self.client.searchContinuation(token),
+                try await self.client.searchContinuation(token, language: self.searchLanguage()),
                 includeVideos: filter == .videos
             ))
         }
@@ -235,7 +354,7 @@ public final class YTMusicRepository: Sendable {
     /// is a query, and which tab it runs against is the user's to pick afterwards.
     public func searchSuggestions(input: String) async throws -> [String] {
         try await call("suggest") {
-            InnerTubeParser.parseSearchSuggestions(try await self.client.searchSuggestions(input))
+            InnerTubeParser.parseSearchSuggestions(try await self.client.searchSuggestions(input, language: self.searchLanguage()))
         }
     }
 
@@ -255,9 +374,19 @@ public final class YTMusicRepository: Sendable {
         }
     }
 
+    /// Read both suggestion sections in a single request. This endpoint can rank cards
+    /// for the current account without recording each partial query as a submitted search.
+    public func searchCompletions(input: String) async throws -> (queries: [String], rows: [SearchResult]) {
+        try await call("suggest") {
+            let response = try await self.client.searchSuggestions(input, language: self.searchLanguage())
+            return (InnerTubeParser.parseSearchSuggestions(response), InnerTubeParser.parseSearchPage(response).rows)
+        }
+    }
+
+    /// Anonymous fallback for prefixes without media cards in the suggestions response.
     public func searchTypeahead(input: String) async throws -> InnerTubeParser.SearchPage {
         try await call("typeahead") {
-            Self.deduplicated(InnerTubeParser.parseSearchPage(try await self.client.searchTypeahead(input), includeVideos: false))
+            Self.deduplicated(InnerTubeParser.parseSearchPage(try await self.client.searchTypeahead(input, language: self.searchLanguage())))
         }
     }
 
@@ -297,6 +426,7 @@ public final class YTMusicRepository: Sendable {
         let queries = matcher.searchQueries(for: song)
         var everyQueryAnswered = !queries.isEmpty
         for query in queries {
+            guard !Task.isCancelled else { return song }
             guard let results = try? await search(query: query, filter: .songs) else {
                 everyQueryAnswered = false
                 continue
@@ -318,6 +448,7 @@ public final class YTMusicRepository: Sendable {
                 return match
             }
         }
+        guard !Task.isCancelled else { return song }
         DebugLog.w(Self.log, "audio switch: no official song match for '\(song.title)' by '\(song.artist)'")
         if everyQueryAnswered {
             await caches.storeAudioVersion(song, for: song.videoId)
@@ -409,6 +540,10 @@ public final class YTMusicRepository: Sendable {
     ]
     /// A runaway feed can't hold a background load open forever.
     public static let maxPages = 10
+
+    // Full sync can exceed the preview limit. Bound even feeds that issue a fresh
+    // token on every page, without passing a partial playlist to offline sync.
+    private static let maxListingPages = 250
 
     /// The whole library in one shot — requires a signed-in session.
     ///
@@ -572,7 +707,13 @@ public final class YTMusicRepository: Sendable {
 
     /// The page ``SongPage/continuation`` points at.
     public func moreSongs(token: String) async throws -> SongPage {
-        try await call("browse:more") { Self.page(of: try await self.client.browseContinuation(token)) }
+        try await call("browse:more") {
+            let page = Self.page(of: try await self.client.browseContinuation(token))
+            guard !page.songs.isEmpty || page.continuation != nil else {
+                throw InnerTubeError.missingData("Couldn't load the rest of the tracks. Please try again.")
+            }
+            return page
+        }
     }
 
     /// Whether `browseId` is a playlist the account made — asked on its own by whatever needs it
@@ -602,20 +743,47 @@ public final class YTMusicRepository: Sendable {
         )
     }
 
-    /// The complete track listing behind an album or playlist browse id — for callers that act on
-    /// all of it at once ("Add to queue" on a card whose page was never opened). Queueing the first
-    /// hundred rows of a three-hundred-track playlist and calling it the playlist would be a quieter
-    /// kind of wrong than failing outright.
-    public func allSongs(browseId: String) async throws -> [Song] {
-        try await call("all:\(browseId)") {
-            let songs = try await self.songsPaged(browseId)
-            if songs.isEmpty { throw InnerTubeError.missingData("No tracks here") }
-            return songs
+    /// Whole-release actions and offline sync need every page, including the first page's metadata.
+    public func completeListing(browseId: String) async throws -> SongPage {
+        do {
+            try Task.checkCancellation()
+            var listing = try await browseSongs(browseId: browseId)
+            var seen = Set<String>()
+            var ids = Set(listing.songs.map(\.videoId))
+            while let token = listing.continuation {
+                try Task.checkCancellation()
+                // The first page did not require a continuation token.
+                guard seen.count + 1 < Self.maxListingPages else {
+                    throw InnerTubeError.missingData("This playlist is too long to load in full.")
+                }
+                guard !token.isEmpty, seen.insert(token).inserted else {
+                    throw InnerTubeError.missingData("Couldn't load the rest of the tracks. Please try again.")
+                }
+                let next = try await moreSongs(token: token)
+                listing.songs.append(contentsOf: next.songs.filter { ids.insert($0.videoId).inserted })
+                listing.continuation = next.continuation
+            }
+            try Task.checkCancellation()
+            return listing
+        } catch {
+            if !Task.isCancelled { DebugLog.w(Self.log, "Failed to load complete track list", error: error) }
+            throw error
         }
     }
 
-    /// Every track behind a browse id, following continuations up to ``maxPages``. A failed page
-    /// keeps whatever was already collected.
+    /// A menu action must fail before enqueueing anything if the listing is incomplete.
+    public func allSongs(browseId: String) async throws -> [Song] {
+        do {
+            let songs = try await completeListing(browseId: browseId).songs
+            if songs.isEmpty { throw InnerTubeError.missingData("No tracks here") }
+            return songs
+        } catch {
+            if !Task.isCancelled { DebugLog.w(Self.log, "Release unavailable", error: error) }
+            throw error
+        }
+    }
+
+    /// Best-effort library and artist previews can use partial results up to ``maxPages``.
     func songsPaged(_ browseId: String) async throws -> [Song] {
         var order: [String] = []
         var byId: [String: Song] = [:]
@@ -727,12 +895,50 @@ public final class YTMusicRepository: Sendable {
     /// Retry. The credits are the credits page (`MPTC<videoId>`, Android's `fetchCredits`), asked
     /// alongside; a failure there only leaves the credits out.
     public func songInfo(videoId: String) async throws -> SongInfo {
-        guard Self.youtubeVideoId.matches(videoId) else { return SongInfo() }
+        guard Self.youtubeVideoId.matches(videoId) else { throw InnerTubeError.missingData("YouTube video ID") }
         async let credits = try? await client.browse("MPTC\(videoId)")
         var info = try InnerTubeParser.parseSongInfo(try await client.webNext(videoId: videoId))
         let creditsPage = await credits
         info.credits = creditsPage.map(InnerTubeParser.parseSongCredits) ?? []
         return info
+    }
+
+    /// Extended metadata, engagement counts, and structured credits (fetched anonymously via `webNext`
+    /// plus `next` fallback so signed-in watch history is untouched).
+    public func mediaInfo(videoId: String) async -> MediaDetails? {
+        guard Self.youtubeVideoId.matches(videoId) else { return nil }
+        if let cached = await caches.mediaDetails(videoId) {
+            return cached
+        }
+        async let webTask = fetchWebNextLogged(videoId: videoId)
+        async let musicTask = fetchMusicNextLogged(videoId: videoId)
+        let (webJson, musicJson) = await (webTask, musicTask)
+        guard webJson != nil || musicJson != nil else { return nil }
+        let details = InnerTubeParser.parseMediaDetails(videoId: videoId, webNext: webJson, musicNext: musicJson)
+        await caches.storeMediaDetails(details, for: videoId)
+        return details
+    }
+
+    private func fetchWebNextLogged(videoId: String) async -> InnerTubeJSON? {
+        do {
+            return try await client.webNext(videoId: videoId)
+        } catch {
+            if !(error is CancellationError) {
+                DebugLog.w(Self.log, "mediaInfo webNext failed for \(videoId)", error: error)
+            }
+            return nil
+        }
+    }
+
+    private func fetchMusicNextLogged(videoId: String) async -> InnerTubeJSON? {
+        do {
+            return try await client.next(videoId: videoId)
+        } catch {
+            if !(error is CancellationError) {
+                DebugLog.w(Self.log, "mediaInfo next failed for \(videoId)", error: error)
+            }
+            return nil
+        }
     }
 
     /// The lyrics YouTube Music's Lyrics tab shows for exactly this video: `next` → the Lyrics tab's
@@ -811,8 +1017,93 @@ public final class YTMusicRepository: Sendable {
         try await call("playlist:remove") { try await self.client.removeFromPlaylist(playlistId: playlistId, entries: entries) }
     }
 
+    public func playlistMetadata(playlistId: String) async throws -> PlaylistMetadata {
+        do {
+            return try await call("playlist:details") {
+                let page = try await self.client.browse("VL" + playlistId.removingPrefix("VL"))
+                guard let metadata = InnerTubeParser.parsePlaylistMetadata(page, playlistId: playlistId) else {
+                    throw InnerTubeError.missingData("No editable playlist header")
+                }
+                return metadata
+            }
+        } catch {
+            // Treat a cancelled transport as a dismissed editor, even when it reports a URL error.
+            try Task.checkCancellation()
+            throw error
+        }
+    }
+
+    public func updatePlaylist(playlistId: String, from original: PlaylistMetadata, to draft: PlaylistMetadata) async throws {
+        do {
+            try await call("playlist:edit") {
+                try await self.client.updatePlaylist(
+                    playlistId: playlistId,
+                    title: draft.title == original.title ? nil : draft.title,
+                    description: draft.description == original.description ? nil : draft.description,
+                    privacy: draft.privacy == original.privacy ? nil : draft.privacy
+                )
+            }
+        } catch {
+            // Treat a cancelled transport as a dismissed editor, even when it reports a URL error.
+            try Task.checkCancellation()
+            throw error
+        }
+    }
+
     public func renamePlaylist(playlistId: String, title: String) async throws {
         try await call("playlist:rename") { try await self.client.renamePlaylist(playlistId: playlistId, title: title) }
+    }
+
+    /// Reordering needs every occurrence, including repeats hidden by the normal browse feed.
+    public func playlistEntries(browseId: String) async throws -> [Song] {
+        do {
+            return try await call("playlist:entries") {
+                var response = try await self.client.browse(browseId)
+                var songs: [Song] = []
+                var seen = Set<String>()
+                var tokens = Set<String>()
+                for page in 1...Self.maxPages {
+                    try Task.checkCancellation()
+                    guard let shelf = InnerTubeParser.parsePlaylistShelf(response, preservingEntries: true) else {
+                        throw InnerTubeError.missingData("Incomplete playlist")
+                    }
+                    for song in shelf.songs {
+                        guard let id = song.setVideoId, !id.isEmpty else {
+                            throw InnerTubeError.missingData("Missing playlist entry ID")
+                        }
+                        if seen.insert(id).inserted { songs.append(song) }
+                    }
+                    guard let token = shelf.continuation else { return songs }
+                    guard page < Self.maxPages, tokens.insert(token).inserted else { break }
+                    response = try await self.client.browseContinuation(token)
+                }
+                throw InnerTubeError.missingData("Incomplete playlist")
+            }
+        } catch {
+            if !(error is CancellationError) { DebugLog.w(Self.log, "Unable to read playlist order") }
+            throw error
+        }
+    }
+
+    public func movePlaylistItems(playlistId: String, moves: [PlaylistMove]) async throws {
+        do {
+            try await call("playlist:reorder") {
+                try await self.client.movePlaylistItems(playlistId: playlistId, moves: moves)
+            }
+        } catch {
+            if !(error is CancellationError) { DebugLog.w(Self.log, "Unable to save playlist order") }
+            throw error
+        }
+    }
+
+    public func moveInPlaylist(playlistId: String, setVideoId: String, successorSetVideoId: String?) async throws {
+        try await call("playlist:move") {
+            try await self.client.moveInPlaylist(
+                playlistId: playlistId,
+                setVideoId: setVideoId,
+                successorSetVideoId: successorSetVideoId
+            )
+        }
     }
 
     public func deletePlaylist(playlistId: String) async throws {
@@ -869,6 +1160,7 @@ private actor RepositoryCaches {
     private var audioVersions: [String: Song] = [:]
     /// Video lookups from audio tracks; a stored nil means "no video found".
     private var videoVersions: [String: VideoLookup] = [:]
+    private var mediaDetailsCache: [String: MediaDetails] = [:]
 
     struct VideoLookup { let song: Song? }
 
@@ -880,4 +1172,47 @@ private actor RepositoryCaches {
     func storeAudioVersion(_ song: Song, for id: String) { audioVersions[id] = song }
     func videoVersion(_ id: String) -> VideoLookup? { videoVersions[id] }
     func storeVideoVersion(_ song: Song?, for id: String) { videoVersions[id] = VideoLookup(song: song) }
+    func mediaDetails(_ id: String) -> MediaDetails? { mediaDetailsCache[id] }
+    func storeMediaDetails(_ details: MediaDetails, for id: String) { mediaDetailsCache[id] = details }
+}
+
+/// A playlist entry and the entry to place it before. A nil successor means the end.
+public struct PlaylistMove: Sendable {
+    let setVideoId: String
+    let before: String?
+
+    /// The target contains indices into the original playlist. Keep a longest increasing
+    /// subsequence in place and move the remaining entries from the end toward the front.
+    public static func plan(entries: [Song], order: [Int]) throws -> [PlaylistMove] {
+        let ids = entries.compactMap(\.setVideoId)
+        guard ids.count == entries.count, !ids.contains(""), Set(ids).count == ids.count,
+              order.count == ids.count, Set(order) == Set(ids.indices) else {
+            throw InnerTubeError.invalidResponse("Invalid playlist order")
+        }
+        var tails: [Int] = []
+        var previous = Array<Int?>(repeating: nil, count: order.count)
+        for index in order.indices {
+            var low = 0
+            var high = tails.count
+            while low < high {
+                let mid = (low + high) / 2
+                if order[tails[mid]] < order[index] { low = mid + 1 } else { high = mid }
+            }
+            if low > 0 { previous[index] = tails[low - 1] }
+            if low == tails.count { tails.append(index) } else { tails[low] = index }
+        }
+        var keep = tails.last
+        var moves: [PlaylistMove] = []
+        var successor: String?
+        for index in order.indices.reversed() {
+            let id = ids[order[index]]
+            if index == keep {
+                keep = previous[index]
+            } else {
+                moves.append(PlaylistMove(setVideoId: id, before: successor))
+            }
+            successor = id
+        }
+        return moves
+    }
 }

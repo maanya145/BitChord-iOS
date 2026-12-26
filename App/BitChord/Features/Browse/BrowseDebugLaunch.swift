@@ -5,7 +5,8 @@ import Foundation
 /// Debug-build launch arguments that drive the Browse screens for screenshots and manual checks:
 /// `-browseOpen explore`, `-browseOpen moodGenre` (Explore, then its first category),
 /// `-browseOpen search:<query>` (runs a search; `+` for spaces), `-browseOpen typing:<text>` (types
-/// without searching, so the completions show) and `-browseOpen recents` (seeds recent searches).
+/// without searching, so the completions show), `-browseOpen songMenu` (held song preview + frosted
+/// menu), `-browseOpen songPopover` (`•••` anchored popover), and `-browseOpen recents`.
 /// Release builds ignore them.
 enum BrowseDebugLaunch {
     static var target: String? {

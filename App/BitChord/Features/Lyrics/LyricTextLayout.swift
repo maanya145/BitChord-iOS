@@ -226,13 +226,13 @@ final class LyricTextLayout {
     }
 
     /// The sweep's soft edge on `row` (Android's `sweepTo`): the lit copy fades out over `width`
-    /// points, the share `ahead` (0...1) of it past `edge` and the rest behind it, so at half the
-    /// middle of the fade sits on the singing instead of showing it early. Fully lit up to `start`, gone at
-    /// `start + width`. The width is `feather`, grown in over the first `feather` points of the row
-    /// rather than opened at full width, or the first letter of every row would pop in half lit the
-    /// frame the sweep reached it. The part behind the edge shrinks to nothing over the row's last
-    /// stretch, so the row is whole as its last letter is reached instead of running out of time
-    /// with a faded tail still on it. `lead` is where the lit copy is cut: never past the row's
+    /// points, the share `ahead` (0...1) of it past `edge` and the rest behind it, so with `ahead` at a
+    /// half the middle of the fade sits on the singing instead of showing it early. Fully lit up to
+    /// `start`, gone `width` further on. The width is `feather`, grown in over the first `feather`
+    /// points of the row rather than opened at full width, or the first letter of every row would pop
+    /// in half lit the frame the sweep reached it. The part behind the edge shrinks to nothing over the
+    /// row's last stretch, so the row is whole as its last letter is reached instead of running out of
+    /// time with a faded tail still on it. `lead` is where the lit copy is cut: never past the row's
     /// end, so a row cut for an ellipsis is lit whole while the hidden words are sung. All measured
     /// along the reading direction.
     func featheredEdge(edge: CGFloat, row index: Int, feather: CGFloat, ahead: CGFloat) -> (start: CGFloat, lead: CGFloat, width: CGFloat) {

@@ -20,7 +20,7 @@ final class HLSAndResolvedAssetTests: EngineTestCase {
         await waitUntil("HLS playing", timeout: 20) { h.engine.isPlaying && h.engine.position > 1 }
         XCTAssertNil(h.engine.lastError)
         XCTAssertTrue(h.delegate.failures.isEmpty, "\(h.delegate.failures)")
-        XCTAssertEqual(h.engine.duration ?? 0, 7, accuracy: 0.5)
+        XCTAssertEqual(h.engine.duration, 7, accuracy: 0.5)
         XCTAssertTrue(server.requestedPaths.contains("/hls/seg-0.m4s"), "\(server.requestedPaths)")
         await waitUntil("stats from the variant's track", timeout: 10) { h.engine.stats?.codec != nil }
         XCTAssertEqual(h.engine.stats?.codec, "aac")

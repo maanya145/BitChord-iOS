@@ -1,3 +1,4 @@
+import BitChordCore
 import Foundation
 
 /// What a byte source says about the resource it serves.
@@ -28,6 +29,9 @@ public struct AudioContentInfo: Codable, Hashable, Sendable {
 /// Implementations must be safe to call concurrently (the player and read-ahead can both be
 /// fetching different parts of one track) and should respond to task cancellation.
 public protocol AudioRangeDataSource: Sendable {
+    /// Origin of the audio being delivered, available after a lazy source resolves.
+    var cacheOrigin: StreamOrigin? { get }
+
     /// Total length and type. Called once per entry that has no recorded length yet; may do I/O.
     func contentInfo() async throws -> AudioContentInfo
 
@@ -78,6 +82,8 @@ public protocol AudioRangeDataSource: Sendable {
 }
 
 extension AudioRangeDataSource {
+    public var cacheOrigin: StreamOrigin? { nil }
+
     public func expectContentLength(_ length: Int64?) {}
 
     public func stream(_ range: Range<Int64>) -> AsyncThrowingStream<Data, Error> {

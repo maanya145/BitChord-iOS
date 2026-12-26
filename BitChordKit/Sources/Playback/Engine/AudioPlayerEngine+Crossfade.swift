@@ -67,16 +67,13 @@ extension AudioPlayerEngine: CrossfadeHost {
         PlaybackLog.debug("handoff at cue=\(incoming.position)s out=\(outgoing.position)s", about: entry.item.trackID)
         itemBecameCurrent(entry.item, reason: .crossfade)
         entryBecameCurrent(entry)
+        incoming.checkSoundAfterBlend()
     }
 
     func retire(_ deck: TransitionDeck) {
         guard let deck = deck as? PlaybackDeck else { return }
         if deck === standby { armTask?.cancel() }
         deck.retire(rate: rate)
-    }
-
-    func setRate(_ rate: Float, on deck: TransitionDeck) {
-        (deck as? PlaybackDeck)?.rate = rate
     }
 
     func finishSleepFade(on deck: TransitionDeck) {
@@ -93,11 +90,12 @@ extension AudioPlayerEngine: CrossfadeHost {
 
     func transitionStateChanged(isTransitioning: Bool) {
         self.isTransitioning = isTransitioning
-        // A speed change that arrived mid-transition lands now.
+        // Off a beat match's tempo, and onto a speed the listener picked during the blend.
         if !isTransitioning {
-            active.rate = rate
-            standby.rate = rate
+            if standby.rate != rate { standby.rate = rate }
+            settleRate()
         }
+        syncBackgroundLoops()
     }
 
     func mixInProgressChanged(_ inProgress: Bool) {

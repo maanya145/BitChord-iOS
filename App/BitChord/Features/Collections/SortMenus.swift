@@ -43,26 +43,55 @@ extension LibrarySort {
 /// tap).
 struct SongSortButton: View {
     let browseId: String
+    let isPlaylist: Bool
 
+    @Environment(AppModel.self) private var model
     @Environment(AppSettings.self) private var settings
     @State private var open = false
+
+    private var store: CollectionsStore { CollectionsStore.shared(for: model) }
+
+    private var canReorder: Bool {
+        store.isPlaylistReorderable(browseId) && (store.page(browseId)?.songs.value?.count ?? 0) >= 2
+    }
 
     var body: some View {
         Button {
             Haptics.shared.play(.tap)
             open = true
         } label: {
-            Image(systemName: "arrow.up.arrow.down")
+            Image(systemName: "line.3.horizontal.decrease")
         }
         .accessibilityLabel(L10n.sortSongs)
         .accessibilityIdentifier("detail.sort")
+        .task(id: browseId) {
+            guard isPlaylist, !LocalBrowseID.isLocal(browseId), !SpotifyPage.isPage(browseId) else { return }
+            await store.loadPlaylistsIfNeeded()
+            await store.resolvePlaylistOwnership(browseId)
+        }
         .popover(isPresented: $open, arrowEdge: .top) {
-            SongSortPanel(selected: settings.detailSongSort(for: browseId)) { option in
-                settings.setDetailSongSort(option, for: browseId)
-                open = false
-            } onFlipDate: {
-                settings.setDetailSongSort(settings.detailSongSort(for: browseId).flippedDateDirection, for: browseId)
-            }
+            SongSortPanel(
+                selected: settings.detailSongSort(for: browseId),
+                onSelect: { option in
+                    settings.setDetailSongSort(option, for: browseId)
+                    open = false
+                },
+                onFlipDate: {
+                    settings.setDetailSongSort(settings.detailSongSort(for: browseId).flippedDateDirection, for: browseId)
+                },
+                onReorder: canReorder ? {
+                    let page = store.page(browseId)
+                    let item = BrowseItem(
+                        browseId: browseId,
+                        title: page?.title ?? "",
+                        subtitle: page?.subtitle ?? "",
+                        thumbnailUrl: page?.thumbnailUrl,
+                        type: .playlist
+                    )
+                    open = false
+                    model.router.startPlaylistReorder(item)
+                } : nil
+            )
             .presentationCompactAdaptation(.popover)
         }
     }
@@ -74,6 +103,7 @@ struct SongSortPanel: View {
     let selected: SongSort
     let onSelect: (SongSort) -> Void
     let onFlipDate: () -> Void
+    var onReorder: (() -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -102,6 +132,19 @@ struct SongSortPanel: View {
                     }
                 }
                 .accessibilityAddTraits(option == selected ? .isSelected : [])
+            }
+            if let onReorder {
+                Divider().padding(.vertical, 4)
+                Button {
+                    Haptics.shared.play(.tap)
+                    onReorder()
+                } label: {
+                    row(L10n.reorderSongs) {
+                        Image(systemName: "arrow.up.and.down.text.horizontal")
+                            .foregroundStyle(Color.accentColor)
+                    }
+                }
+                .accessibilityIdentifier("detail.sort.reorder")
             }
         }
         .buttonStyle(.plain)
@@ -136,7 +179,7 @@ struct LibrarySortButton: View {
                 }
             }
         } label: {
-            Image(systemName: "arrow.up.arrow.down")
+            Image(systemName: "line.3.horizontal.decrease")
         }
         .accessibilityLabel(L10n.sortLibrary)
         .accessibilityIdentifier("library.sort")

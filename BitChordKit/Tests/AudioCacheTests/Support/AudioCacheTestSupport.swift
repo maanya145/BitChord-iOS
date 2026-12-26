@@ -87,12 +87,13 @@ final class RangeServer: @unchecked Sendable {
     }
 
     private func respond(to request: URLRequest) throws -> URLProtocolStub.Response {
-        let state = lock.withLock { (_offline, refused, hosted, _maxBytesPerResponse, _emptyBodies, _ignoreRanges) }
-        let (offline, refused, hosted, maxBytes, empty, ignoreRanges) = state
-        if offline { throw URLError(.notConnectedToInternet) }
+        let (isOffline, refusedStatuses, hostedFiles, maxBytes, empty, ignoreRanges) = lock.withLock {
+            (self._offline, self.refused, self.hosted, self._maxBytesPerResponse, self._emptyBodies, self._ignoreRanges)
+        }
+        if isOffline { throw URLError(.notConnectedToInternet) }
         guard let url = request.url else { throw URLError(.badURL) }
-        if let status = refused[url.absoluteString] { return .status(status) }
-        guard let file = hosted[url.absoluteString] else { return .status(404) }
+        if let status = refusedStatuses[url.absoluteString] { return .status(status) }
+        guard let file = hostedFiles[url.absoluteString] else { return .status(404) }
         var headers: [String: String] = ["Accept-Ranges": "bytes"]
         if let mime = file.mimeType { headers["Content-Type"] = mime }
         let total = Int64(file.data.count)
@@ -213,7 +214,7 @@ extension XCTestCase {
             queueWarmUpStagger: .milliseconds(1),
             networkRetryDelays: [.milliseconds(50), .milliseconds(100), .milliseconds(200)],
             availableCapacity: capacity ?? { _ in nil },
-            clock: clock.map { clock in { clock.now } } ?? { Date() }
+            clock: { clock?.now ?? Date() }
         ))
     }
 
@@ -294,10 +295,12 @@ func writeTone(to url: URL, seconds: Double, sampleRate: Double = 44_100) throws
 }
 
 /// Decodes every audio sample of `asset`, off the cooperative pool (AVAssetReader blocks).
-func decodeAllFrames(of asset: AVAsset) async throws -> Int {
+func decodeAllFrames(of asset: sending AVAsset) async throws -> Int {
     guard let track = try await asset.loadTracks(withMediaType: .audio).first else { throw URLError(.cannotDecodeContentData) }
     return try await withCheckedThrowingContinuation { continuation in
-        DispatchQueue.global().async {
+        // The caller transfers the asset. Only this work item uses it and its track
+        // after loading, and the continuation returns just the frame count.
+        let decode = DispatchWorkItem {
             do {
                 let reader = try AVAssetReader(asset: asset)
                 let output = AVAssetReaderTrackOutput(track: track, outputSettings: [AVFormatIDKey: kAudioFormatLinearPCM])
@@ -313,6 +316,7 @@ func decodeAllFrames(of asset: AVAsset) async throws -> Int {
                 continuation.resume(throwing: error)
             }
         }
+        DispatchQueue.global().async(execute: decode)
     }
 }
 

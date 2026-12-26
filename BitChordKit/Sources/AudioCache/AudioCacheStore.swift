@@ -50,6 +50,8 @@ actor AudioCacheStore {
     /// How long touched-span timestamps wait before being written back.
     static let flushDelay: Duration = .seconds(2)
     private static let maxOpenFiles = 24
+    /// Bump only for incompatible changes to cache keys, audio layout or index records.
+    /// Each entry carries this version so compatible songs survive app updates.
     private static let recordVersion = 1
 
     struct Configuration: Sendable {
@@ -76,6 +78,7 @@ actor AudioCacheStore {
         var contentLength: Int64?
         var mimeType: String?
         var contentType: String?
+        var origin: StreamOrigin?
         /// Sorted by start, never overlapping.
         var spans: [AudioCacheSpan] = []
         var fd: Int32 = -1
@@ -136,6 +139,8 @@ actor AudioCacheStore {
         var contentLength: Int64?
         var mimeType: String?
         var contentType: String?
+        // Optional to keep existing indexes readable. Never persist request URLs or headers.
+        var origin: String?
         var spans: [SpanRecord]
     }
 
@@ -161,9 +166,7 @@ actor AudioCacheStore {
     private var capacityReading: (at: Date, available: Int64, cacheSize: Int64)?
     private var openFiles: [AudioCacheKey] = []
     private var flushTask: Task<Void, Never>?
-    /// The index load, started in ``init`` so construction never blocks on entry files. Every
-    /// public method awaits it before touching state, so nobody sees a half-loaded index.
-    private var loadTask: Task<Void, Never>? = nil
+    private var indexLoaded = false
 
     nonisolated var unownedExecutor: UnownedSerialExecutor {
         executorQueue.asUnownedSerialExecutor()
@@ -180,16 +183,15 @@ actor AudioCacheStore {
             headBudgetBytes: configuration.headBudgetBytes
         )
         try FileManager.default.createDirectory(at: configuration.directory, withIntermediateDirectories: true)
-        // Reconcile the index off the caller's thread. Every public method awaits ``ensureLoaded``
-        // before touching cache state, so nobody sees a half-loaded index, and a read, write or
-        // eviction issued right after ``init`` waits for the load rather than racing it.
-        loadTask = Task { await loadIndex() }
+        // Start warming immediately. A caller that reaches the actor first can do
+        // the same work without waiting for this task to be scheduled.
+        Task { await ensureLoaded() }
     }
 
-    /// The rest of what ``init`` used to do synchronously: walk the directory, decode each index
-    /// file, drop what no longer matches the bytes, and seed the evictor. Runs on this actor's
-    /// serial queue, never on the thread that constructed the cache.
-    private func loadIndex() {
+    /// Both the warm-up and first access run on this actor's serial queue.
+    /// There is no suspension between checking the flag and installing the index.
+    private func ensureLoaded() {
+        guard !indexLoaded else { return }
         var loaded: [AudioCacheKey: Entry] = [:]
         var tracked = evictor
         var generation = 0
@@ -199,6 +201,7 @@ actor AudioCacheStore {
             fresh.contentLength = entry.contentLength
             fresh.mimeType = entry.mimeType
             fresh.contentType = entry.contentType
+            fresh.origin = entry.origin
             fresh.spans = entry.spans
             fresh.dirty = entry.dirty
             loaded[entry.key] = fresh
@@ -207,11 +210,7 @@ actor AudioCacheStore {
         entries = loaded
         evictor = tracked
         nextID = generation
-    }
-
-    /// Waits until the index has been loaded from disk. Idempotent: the same task is awaited.
-    private func ensureLoaded() async {
-        await loadTask?.value
+        indexLoaded = true
     }
 
     /// Adds a loaded span to the evictor without evicting: the limit is applied once everything is
@@ -227,7 +226,7 @@ actor AudioCacheStore {
 
     /// Applies the configured limit (and free space) to what was loaded from disk.
     func applyLimitNow() async {
-        await ensureLoaded()
+        ensureLoaded()
         refreshCeiling(force: true)
         remove(evicted: evictor.applyNow())
     }
@@ -261,7 +260,7 @@ actor AudioCacheStore {
     }
 
     func effectiveCeiling() async -> Int64 {
-        await ensureLoaded()
+        ensureLoaded()
         refreshCeiling()
         return evictor.maxBytes
     }
@@ -270,41 +269,41 @@ actor AudioCacheStore {
 
     /// Sum of every cached span.
     func cachedBytes() async -> Int64 {
-        await ensureLoaded()
+        ensureLoaded()
         return evictor.currentSize
     }
 
     func keys() async -> [AudioCacheKey] {
-        await ensureLoaded()
+        ensureLoaded()
         return Array(entries.keys)
     }
 
     func keys(ofTrack trackID: String) async -> [AudioCacheKey] {
-        await ensureLoaded()
+        ensureLoaded()
         return entries.keys.filter { $0.belongs(toTrack: trackID) }.sorted()
     }
 
     func contentLength(of key: AudioCacheKey) async -> Int64? {
-        await ensureLoaded()
+        ensureLoaded()
         return entries[key]?.contentLength
     }
 
     func storedInfo(of key: AudioCacheKey) async -> AudioContentInfo? {
-        await ensureLoaded()
+        ensureLoaded()
         guard let entry = entries[key], let length = entry.contentLength else { return nil }
         return AudioContentInfo(contentLength: length, mimeType: entry.mimeType, contentType: entry.contentType)
     }
 
     /// The committed spans of `key`, in order.
     func spans(of key: AudioCacheKey) async -> [Range<Int64>] {
-        await ensureLoaded()
+        ensureLoaded()
         return entries[key]?.spans.map { $0.start..<$0.end } ?? []
     }
 
     /// Media3's `getCachedLength`: from `position`, the length of the cached run (capped at
     /// `length`) when `position` is cached, otherwise minus the length of the hole.
     func cachedLength(_ key: AudioCacheKey, position: Int64, length: Int64) async -> Int64 {
-        await ensureLoaded()
+        ensureLoaded()
         guard length > 0 else { return 0 }
         let end = position + length
         let runs = committedRuns(key)
@@ -317,7 +316,7 @@ actor AudioCacheStore {
 
     /// Media3's `getCachedBytes`: every cached byte in the range, however scattered.
     func cachedBytes(_ key: AudioCacheKey, position: Int64, length: Int64) async -> Int64 {
-        await ensureLoaded()
+        ensureLoaded()
         guard length > 0 else { return 0 }
         let end = position + length
         return (entries[key]?.spans ?? []).reduce(0) { total, span in
@@ -333,19 +332,19 @@ actor AudioCacheStore {
     /// Bytes on disk contiguously from 0 (committed spans only), probed over the content length or
     /// ``headProbeBytes`` when that isn't known yet.
     func cachedPrefixBytes(_ key: AudioCacheKey) async -> Int64 {
-        await ensureLoaded()
+        ensureLoaded()
         let probe = entries[key]?.contentLength.flatMap { $0 > 0 ? $0 : nil } ?? Self.headProbeBytes
         return max(0, await cachedLength(key, position: 0, length: probe))
     }
 
     func isFullyCached(_ key: AudioCacheKey) async -> Bool {
-        await ensureLoaded()
+        ensureLoaded()
         guard let length = entries[key]?.contentLength, length > 0 else { return false }
         return await cachedPrefixBytes(key) >= length
     }
 
     func renditions(ofTrack trackID: String) async -> [AudioCacheRendition] {
-        await ensureLoaded()
+        ensureLoaded()
         var found: [AudioCacheRendition] = []
         for key in await keys(ofTrack: trackID) {
             let prefix = await cachedPrefixBytes(key)
@@ -355,17 +354,62 @@ actor AudioCacheStore {
         return found.sorted { ($0.contentLength, $0.key) < ($1.contentLength, $1.key) }
     }
 
+    /// Count every committed span, including ranges after a gap left by seeking or eviction.
+    func inventory(includeFileMetadata: Bool = false) async throws -> [CachedAudioFile] {
+        ensureLoaded()
+        do {
+            return try entries.values.compactMap { entry in
+                try Task.checkCancellation()
+                guard !entry.spans.isEmpty else { return nil }
+                let complete = completeLength(entry) != nil
+                let url = dataURL(entry.base)
+                // Read the audio file, not the index whose timestamp changes on playback.
+                var dates: URLResourceValues?
+                if includeFileMetadata {
+                    do {
+                        dates = try url.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
+                    } catch {
+                        TrackLog.w(Self.category, "Could not read cached audio dates", error: error)
+                    }
+                }
+                return CachedAudioFile(inspectionURL: includeFileMetadata && complete ? url : nil,
+                                       created: dates?.creationDate, modified: dates?.contentModificationDate,
+                                       contentLength: entry.contentLength, mimeType: entry.mimeType,
+                                       key: entry.key, origin: entry.origin, bytes: entry.cachedBytes, isComplete: complete)
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            TrackLog.w(Self.category, "could not read the audio cache inventory", error: error)
+            throw error
+        }
+    }
+
     /// Every rendition that is whole on disk, across all tracks.
     func completeRenditions() async -> [AudioCacheRendition] {
-        await ensureLoaded()
+        ensureLoaded()
         var found: [AudioCacheRendition] = []
         // One pass with the actor held: no hop per entry for playback's reads to queue behind.
         for (key, entry) in entries {
-            guard let length = entry.contentLength, length > 0,
-                  let opening = committedRuns(key).first, opening.lowerBound == 0, opening.upperBound >= length else { continue }
+            guard let length = completeLength(entry) else { continue }
             found.append(AudioCacheRendition(key: key, contentLength: length, cachedPrefix: length))
         }
         return found
+    }
+
+    /// Downloads can only keep committed bytes, never a live transfer's uncommitted tail.
+    func exportReaders(ofTrack trackID: String) async -> [AudioCacheReader] {
+        ensureLoaded()
+        return entries.values.compactMap { entry -> AudioCacheReader? in
+            guard entry.key.trackID == trackID, let length = completeLength(entry) else { return nil }
+            return AudioCacheReader(key: entry.key, store: self, size: length, generation: entry.generation)
+        }.sorted { ($0.size, $0.key) > ($1.size, $1.key) }
+    }
+
+    private func completeLength(_ entry: Entry) -> Int64? {
+        guard let length = entry.contentLength, length > 0,
+              let opening = committedRuns(entry.key).first, opening.lowerBound == 0, opening.upperBound >= length else { return nil }
+        return length
     }
 
     /// Committed spans merged into contiguous runs.
@@ -409,7 +453,7 @@ actor AudioCacheStore {
     ///   read-ahead replacing the bytes under it played a 16-bit FLAC to a decoder set up for 24-bit,
     ///   which ran in silence.
     func contentInfo(for key: AudioCacheKey, source: (any AudioRangeDataSource)?, opening: Bool = false) async throws -> AudioContentInfo {
-        await ensureLoaded()
+        ensureLoaded()
         // A source that states another length before it is asked anything is another file under
         // this key (a substitute's slot filled ahead by one add-on's copy, opened now on another's):
         // answered from the index, the player was handed the old file's length and opening, and the
@@ -501,7 +545,7 @@ actor AudioCacheStore {
 
     /// Records a length learned elsewhere (a bounded fetch never describes the whole resource).
     func recordContentLength(_ key: AudioCacheKey, _ total: Int64) async {
-        await ensureLoaded()
+        ensureLoaded()
         guard total > 0, let entry = entries[key], (entry.contentLength ?? 0) <= 0 else { return }
         entry.contentLength = total
         markDirty(entry, persistNow: true)
@@ -511,8 +555,9 @@ actor AudioCacheStore {
 
     /// Up to `maxLength` contiguous bytes of `key` from `position` that are already on disk, or nil
     /// when `position` isn't.
-    func read(_ key: AudioCacheKey, at position: Int64, maxLength: Int64) async -> Data? {
-        await ensureLoaded()
+    func read(_ key: AudioCacheKey, at position: Int64, maxLength: Int64, generation: Int? = nil) async -> Data? {
+        ensureLoaded()
+        if let generation, entries[key]?.generation != generation { return nil }
         guard maxLength > 0 else { return nil }
         let runs = availableRuns(key)
         guard let run = runs.first(where: { $0.lowerBound <= position && position < $0.upperBound }) else { return nil }
@@ -582,7 +627,7 @@ actor AudioCacheStore {
         exact: Bool = false,
         background: Bool = false
     ) async throws -> Subscription {
-        await ensureLoaded()
+        ensureLoaded()
         if entries[key]?.contentLength == nil, let info, source != nil {
             let fresh = entry(for: key)
             fresh.contentLength = info.contentLength
@@ -661,7 +706,7 @@ actor AudioCacheStore {
     /// seek, a replaced read-ahead) stops the fetch; one that simply got what it wanted lets it
     /// run on to its planned end.
     func release(_ subscription: Subscription, cancelled: Bool) async {
-        await ensureLoaded()
+        ensureLoaded()
         guard let fetch = fetches[subscription.fetchID],
               let subscriber = fetch.subscribers.removeValue(forKey: subscription.subscriberID) else { return }
         subscriber.continuation.finish()
@@ -683,6 +728,9 @@ actor AudioCacheStore {
         var gate: InitSegmentGate? = fetch.start == 0 ? InitSegmentGate() : nil
         do {
             for try await piece in source.stream(fetch.start..<fetch.requestEnd) {
+                if fetch.persist, entry?.origin == nil, entry?.generation == fetch.generation {
+                    entry?.origin = source.cacheOrigin
+                }
                 var ready = piece
                 if var held = gate {
                     let patch: (inout Data) -> Int = source.requiresYouTubeDurationFix
@@ -696,9 +744,18 @@ actor AudioCacheStore {
                 }
                 if !accept(ready, into: fetch) { break }
             }
-            // A stream shorter than an init segment: what arrived is all there is.
+            // A stream shorter than an init segment: what arrived is all there is. When the
+            // YouTube duration fix applies, only commit if the entire short file arrived
+            // uncancelled so an early stop never writes an unpatched offset-0 prefix to disk.
             if var held = gate {
-                _ = accept(held.release(), into: fetch)
+                let currentLength = entries[fetch.key]?.contentLength ?? 0
+                let isCompleteShortFile = !fetch.cancelled
+                    && currentLength > 0
+                    && fetch.requestEnd >= currentLength
+                    && Int64(held.bufferedCount) >= currentLength
+                if !source.requiresYouTubeDurationFix || isCompleteShortFile {
+                    _ = accept(held.release(), into: fetch)
+                }
             }
             finish(fetch, error: nil)
         } catch {
@@ -790,6 +847,7 @@ actor AudioCacheStore {
         entry.spans.insert(span, at: index)
         markDirty(entry, persistNow: true)
         remove(evicted: evictor.spanAdded(span))
+        NotificationCenter.default.post(name: AudioStreamCache.contentsDidChange, object: nil)
     }
 
     /// Fills `range` of `key` (skipping what is already there), for read-ahead and the analysis
@@ -800,7 +858,7 @@ actor AudioCacheStore {
     /// about to be read).
     func fill(_ key: AudioCacheKey, range: Range<Int64>, source: (any AudioRangeDataSource)?, info: AudioContentInfo? = nil,
               exact: Bool = false) async throws {
-        await ensureLoaded()
+        ensureLoaded()
         var position = range.lowerBound
         while position < range.upperBound {
             try Task.checkCancellation()
@@ -824,7 +882,7 @@ actor AudioCacheStore {
 
     /// Whether anything is fetching into `key` right now.
     func isFetching(_ key: AudioCacheKey) async -> Bool {
-        await ensureLoaded()
+        ensureLoaded()
         return fetches.values.contains { $0.key == key && !$0.finished }
     }
 
@@ -833,7 +891,7 @@ actor AudioCacheStore {
     /// Drops `key` from disk. A fetch still filling it keeps feeding whoever is listening, but
     /// writes nothing more, so the bytes really are gone.
     func remove(_ key: AudioCacheKey) async {
-        await ensureLoaded()
+        ensureLoaded()
         removeKey(key)
     }
 
@@ -842,6 +900,7 @@ actor AudioCacheStore {
     private func removeKey(_ key: AudioCacheKey) {
         guard let entry = entries.removeValue(forKey: key) else { return }
         for span in entry.spans { evictor.spanRemoved(span) }
+        if !entry.spans.isEmpty { NotificationCenter.default.post(name: AudioStreamCache.contentsDidChange, object: nil) }
         for fetch in fetches.values where fetch.key == key { fetch.persist = false }
         closeDescriptor(of: entry)
         try? FileManager.default.removeItem(at: dataURL(entry.base))
@@ -850,7 +909,7 @@ actor AudioCacheStore {
 
     /// Drops everything, including files the index doesn't know about.
     func removeAll() async {
-        await ensureLoaded()
+        ensureLoaded()
         for key in Array(entries.keys) { removeKey(key) }
         let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))) ?? []
         for name in names {
@@ -860,6 +919,8 @@ actor AudioCacheStore {
 
     /// Spans the evictor picked: out of the index, their blocks handed back to the file system.
     private func remove(evicted spans: [AudioCacheSpan]) {
+        guard !spans.isEmpty else { return }
+        defer { NotificationCenter.default.post(name: AudioStreamCache.contentsDidChange, object: nil) }
         for span in spans {
             guard let entry = entries[span.key], let index = entry.spans.firstIndex(where: { $0.start == span.start && $0.length == span.length }) else { continue }
             entry.spans.remove(at: index)
@@ -909,7 +970,7 @@ actor AudioCacheStore {
     }
 
     func entryCount() async -> Int {
-        await ensureLoaded()
+        ensureLoaded()
         return entries.count
     }
 
@@ -937,7 +998,7 @@ actor AudioCacheStore {
 
     /// Writes back every index with unsaved touches.
     func flushDirty() async {
-        await ensureLoaded()
+        ensureLoaded()
         flushTask?.cancel()
         flushTask = nil
         for entry in entries.values where entry.dirty { save(entry) }
@@ -951,6 +1012,7 @@ actor AudioCacheStore {
             contentLength: entry.contentLength,
             mimeType: entry.mimeType,
             contentType: entry.contentType,
+            origin: entry.origin?.rawValue,
             spans: entry.spans.map { SpanRecord(start: $0.start, length: $0.length, touched: $0.touched) }
         )
         do {
@@ -967,6 +1029,7 @@ actor AudioCacheStore {
         let contentLength: Int64?
         let mimeType: String?
         let contentType: String?
+        let origin: StreamOrigin?
         let spans: [AudioCacheSpan]
         let dirty: Bool
     }
@@ -1007,7 +1070,8 @@ actor AudioCacheStore {
             described.insert(base)
             loaded.append(LoadedEntry(
                 key: record.key, base: base, contentLength: record.contentLength, mimeType: record.mimeType,
-                contentType: record.contentType, spans: spans, dirty: spans.count != record.spans.count
+                contentType: record.contentType, origin: record.origin.flatMap(StreamOrigin.init(rawValue:)),
+                spans: spans, dirty: spans.count != record.spans.count
             ))
         }
         for name in names where name.hasSuffix(".audio") && !described.contains(String(name.dropLast(6))) {

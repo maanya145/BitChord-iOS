@@ -1,3 +1,4 @@
+import AudioDSP
 import BitChordCore
 import XCTest
 @testable import Playback
@@ -236,6 +237,29 @@ final class CrossfadeCurveTests: XCTestCase {
         XCTAssertEqual(host.deckA.volume, equalPower(0.5).fall, accuracy: 0.0001)
     }
 
+    func testALateFadeEndsWhereTheTrimmedOutgoingTrackDoes() {
+        let host = FakeCrossfadeHost.playing()
+        host.deckA.knownDuration = 60
+        let controller = CrossfadeController(host: host)
+        startStandardFade(host, controller, at: 27)
+        host.deckB.position = 1
+        controller.tick()
+        XCTAssertEqual(host.deckB.volume, equalPower(0.25).rise, accuracy: 0.0001, "3 s left of the 30 s it plays to, not of the 60 s file")
+    }
+
+    func testAPlayheadPastAnEarlyMixOutStillGetsItsWholeFade() {
+        let host = FakeCrossfadeHost.playing()
+        host.automixActive = true
+        host.planner = StubPlanner(spec: TransitionSpec(startTime: 10, overlap: 6))
+        let controller = CrossfadeController(host: host)
+        startStandardFade(host, controller, at: 20)
+        XCTAssertEqual(controller.phase, .fading)
+        host.deckB.position = 3
+        controller.tick()
+        XCTAssertEqual(controller.phase, .fading, "the plan ended at 16 s, but the track plays on to 30 s")
+        XCTAssertEqual(host.deckB.volume, 0.5, accuracy: 0.0001, "halfway, with room left for both tracks' peaks")
+    }
+
     func testAPauseParksTheFadeAndTakesTheOtherDeckWithIt() {
         let host = FakeCrossfadeHost.playing()
         let controller = CrossfadeController(host: host)
@@ -259,13 +283,18 @@ final class CrossfadeCurveTests: XCTestCase {
         XCTAssertTrue(host.deckA.playWhenReady)
     }
 
-    func testTheOutgoingTrackEndingFinishesTheFade() {
+    func testTheIncomingTrackFinishesRisingWhenTheOutgoingOneEndsEarly() {
         let host = FakeCrossfadeHost.playing()
         let controller = CrossfadeController(host: host)
         startStandardFade(host, controller)
         host.deckB.position = 2
         controller.tick()
+        let volume = host.deckB.volume
         host.deckA.hasEnded = true
+        controller.tick()
+        XCTAssertEqual(controller.phase, .fading)
+        XCTAssertEqual(host.deckB.volume, volume, accuracy: 0.001, "no jump to full volume")
+        host.deckB.position = 6
         controller.tick()
         XCTAssertEqual(controller.phase, .idle)
         XCTAssertEqual(host.deckB.volume, 1)
@@ -311,7 +340,7 @@ final class CrossfadeInterruptionTests: XCTestCase {
         let host = FakeCrossfadeHost.playing()
         let controller = CrossfadeController(host: host)
         startStandardFade(host, controller)
-        controller.onSeek()
+        controller.onSeek(to: 3)
         XCTAssertEqual(controller.phase, .bailing)
     }
 
@@ -385,24 +414,6 @@ final class CrossfadeInterruptionTests: XCTestCase {
         controller.tick()
         XCTAssertEqual(controller.phase, .idle)
         XCTAssertEqual(host.deckB.volume, 1)
-    }
-
-    func testABailOpensBothFilters() {
-        let host = FakeCrossfadeHost.playing()
-        host.automixActive = true
-        host.planner = StubPlanner(spec: TransitionSpec(startTime: 22, overlap: 8, filters: .ride(TransitionFilterRide(style: .djFilter, filterSweep: 1))))
-        let controller = CrossfadeController(host: host)
-        host.deckA.position = 18
-        controller.tick()
-        host.deckB.isReadyToPlay = true
-        host.deckA.position = 22
-        controller.tick()
-        host.deckB.position = 2
-        controller.tick()
-        XCTAssertFalse(host.deckA.filter.isOpen)
-        controller.onSkipRequested()
-        XCTAssertTrue(host.deckA.filter.isOpen)
-        XCTAssertTrue(host.deckB.filter.isOpen)
     }
 }
 
@@ -510,7 +521,9 @@ final class AutomixExecutionTests: XCTestCase {
             overlap: 8,
             incomingCueTime: 30,
             incomingRate: 1.05,
-            filters: .ride(TransitionFilterRide(style: .djFilter, filterSweep: 1)),
+            outgoing: [.gain: [MixKey(0, 1), MixKey(1, 0, .cos)], .lowPass: [MixKey(0, 7_000), MixKey(1, 300)]],
+            incoming: [.gain: [MixKey(0, 0), MixKey(1, 1, .sin)], .highPass: [MixKey(0, 1_200), MixKey(1, 20)]],
+            isRealMix: true,
             markerVisible: true
         )
         let planner = StubPlanner(spec: spec)
@@ -529,7 +542,6 @@ final class AutomixExecutionTests: XCTestCase {
         XCTAssertEqual(context?.position, 15.9)
         XCTAssertEqual(context?.duration, 30)
         XCTAssertEqual(context?.incomingDuration, 200)
-        XCTAssertEqual(context?.fallbackOverlap, CrossfadeController.defaultSmartFallback, "crossfade at Off falls back to 6 s")
 
         host.deckA.position = 16
         controller.tick()
@@ -547,19 +559,18 @@ final class AutomixExecutionTests: XCTestCase {
         XCTAssertTrue(host.mixInProgress, "a cued, stretched, filtered transition is a real mix")
         XCTAssertNil(host.window)
 
-        host.deckB.position = 34
+        // 8 s of the outgoing track is 8.4 s of one running 5% faster.
+        host.deckB.position = 34.2
         controller.tick()
-        let half = equalPower(0.5)
-        XCTAssertEqual(host.deckB.volume, half.rise, accuracy: 0.001, "progress runs from the cue, not from zero")
-        XCTAssertEqual(host.deckA.volume, half.fall, accuracy: 0.001)
-        XCTAssertLessThan(host.deckA.filter.lowPassHz, TransitionFilterCutoffs.openHz, "the outgoing track rides a closing low-pass")
-        XCTAssertGreaterThan(host.deckB.filter.highPassHz, TransitionFilterCutoffs.offHz, "the incoming track arrives high-passed")
+        XCTAssertEqual(host.deckB.volume, 0.5, accuracy: 0.001, "progress runs from the cue, not from zero")
+        XCTAssertEqual(host.deckA.volume, 0.5, accuracy: 0.001)
+        XCTAssertEqual(host.deckA.effects.lowPassHz, 1_449, accuracy: 1, "halfway from 7 kHz to 300 Hz in pitch")
+        XCTAssertEqual(host.deckB.effects.highPassHz, 155, accuracy: 1, "halfway from 1.2 kHz to 20 Hz in pitch")
 
-        host.deckB.position = 38
+        host.deckB.position = 38.5
         controller.tick()
         XCTAssertEqual(controller.phase, .idle)
-        XCTAssertEqual(host.deckB.rate, 1.25, "the stretch is undone when the blend finishes")
-        XCTAssertTrue(host.deckB.filter.isOpen)
+        XCTAssertEqual(host.deckB.effects, .open)
         XCTAssertFalse(host.mixInProgress)
     }
 

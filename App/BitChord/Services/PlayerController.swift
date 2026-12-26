@@ -35,6 +35,42 @@ struct QueueNotice: Identifiable, Hashable {
     var symbol: String?
 }
 
+/// Only the removals are reversed. Keep live metadata and any newly loaded AutoPlay tail.
+struct QueueUndoState: Identifiable {
+    let notice: QueueNotice
+    let removed: IndexSet
+    let original: [Song]
+    let currentIndex: Int
+    var id: UUID { notice.id }
+
+    /// A skip, reorder or another manual edit invalidates the old row positions.
+    func matches(_ state: PlaybackQueueState) -> Bool {
+        guard state.currentIndex == currentIndex - removed.count(in: 0..<currentIndex) else { return false }
+        var live = 0
+        for index in original.indices where !removed.contains(index) {
+            guard state.songs.indices.contains(live) else { return false }
+            let before = original[index]
+            let after = state.songs[live]
+            guard before.queueEntryId == after.queueEntryId, before.queueTier == after.queueTier,
+                  before.queueEntryId != nil || before.videoId == after.videoId else { return false }
+            live += 1
+        }
+        return state.songs.dropFirst(live).allSatisfy { $0.queueTier == .autoplay }
+    }
+
+    func restoring(in songs: [Song]) -> [Song] {
+        var live = songs.makeIterator()
+        var result: [Song] = []
+        result.reserveCapacity(songs.count + removed.count)
+        for index in original.indices {
+            if removed.contains(index) { result.append(original[index]) }
+            else if let song = live.next() { result.append(song) }
+        }
+        while let extra = live.next() { result.append(extra) }
+        return result
+    }
+}
+
 /// Told about playback as it happens: scrobbling, Discord, Replay, YouTube history, the widget.
 @MainActor
 protocol PlaybackEventObserver: AnyObject {
@@ -79,11 +115,19 @@ final class PlayerController {
     @ObservationIgnored let settings: AppSettings
     @ObservationIgnored let sources: PlaybackSourceFactory
     @ObservationIgnored let likeState: LikeState
+    @ObservationIgnored var localPlaylistStore: () -> LocalPlaylistStore? = { nil }
     @ObservationIgnored let processors: [AudioDSPProcessor]
+    let karaokeSafety = KaraokeSafety()
+    @ObservationIgnored var karaokeRelease: Task<Void, Never>?
+    var karaoke: KaraokePlayback? {
+        didSet { updateTransitionSuspension() }
+    }
     /// Sends a rating to YouTube Music; nil keeps likes on the device (signed out, tests).
     @ObservationIgnored var rate: (@Sendable (String, LikeStatus) async throws -> Void)?
     /// Finds the song ↔ music video counterpart of a track (InnerTube's resolveAudio/resolveVideo).
     @ObservationIgnored var versionFinder: (@MainActor (Song) async -> Song?)?
+    @ObservationIgnored var musicOnlyRequest: (() -> StreamRequest)?
+    @ObservationIgnored var musicOnlyFinder: (@MainActor (Song, StreamRequest) async -> Song?)?
     /// Measures the offset between two versions (Automix's VersionAudioAligner), in ms.
     @ObservationIgnored var versionAligner: (@MainActor (Song, Song) async -> Int64?)?
     /// Whether a Listen Together party member put the current track on, for "Played by".
@@ -100,6 +144,8 @@ final class PlayerController {
     @ObservationIgnored var partyTransport: (@MainActor (_ playing: Bool) async -> Bool)?
     /// Tells Listen Together the listener moved the playhead, so the party follows.
     @ObservationIgnored var partySeekIntent: (@MainActor () -> Void)?
+    /// Notifies listeners (offline sync) immediately when the user likes a track.
+    @ObservationIgnored var onSongLiked: (@MainActor (Song) -> Void)?
     @ObservationIgnored private var observers: [ObjectIdentifier: PlaybackEventObserver] = [:]
     @ObservationIgnored private var trackers: [ChangeTracker] = []
 
@@ -110,6 +156,13 @@ final class PlayerController {
     private(set) var currentStream: ResolvedStream?
     /// The latest queue action's notice, for the toast above the mini player.
     var notice: QueueNotice?
+    /// Latest removable queue edit snapshot surfaced in QueuePanel with an Undo button.
+    private var pendingQueueUndo: QueueUndoState?
+    var queueUndo: QueueUndoState? {
+        guard let undo = pendingQueueUndo, !controlsLocked, undo.matches(queue.state) else { return nil }
+        return undo
+    }
+    @ObservationIgnored private var queueUndoTask: Task<Void, Never>?
     /// A version swap (song ↔ video, revert, upgrade) is under way.
     private(set) var isSwappingVersion = false
     /// How far the last song ↔ music video switch got lining the two cuts up (fetching,
@@ -119,7 +172,10 @@ final class PlayerController {
     /// In a Listen Together party: transitions stay off (every device must change track at the
     /// same moment) and Automix measures nothing.
     var isInParty = false {
-        didSet { updateTransitionSuspension() }
+        didSet {
+            if isInParty { karaoke?.stop() }
+            updateTransitionSuspension()
+        }
     }
 
     /// Set while the queue follows a move the engine already made, so the queue's report of it
@@ -139,6 +195,7 @@ final class PlayerController {
     @ObservationIgnored private var awaitingFirstCheckpoint: String?
     @ObservationIgnored private var lastReportedPlaying = false
     @ObservationIgnored private var reopenCount = 0
+    @ObservationIgnored private var transportGeneration = 0
     @ObservationIgnored private var holdingTransitionsForSwap = false
     /// A video the listener deliberately switched back to from its audio version: the music-only
     /// preference must leave it alone until the playing song changes (Android's `keepVideoId`).
@@ -183,6 +240,11 @@ final class PlayerController {
         queue.queueLabel = L10n.queue
         queue.onCurrentItemChange = { [weak self] change in self?.queueDidChangeItem(change) }
         engine.delegate = self
+        engine.shouldResumeOnBluetooth = { [weak self] in
+            guard let self else { return false }
+            return self.settings.bluetoothAutoPlay && self.currentSong != nil &&
+                !self.isInParty && !self.isSwappingVersion
+        }
         engine.sourceRecovery = { [weak self, sources] item, reason in
             if let self, await self.fellBackToYouTube(item, reason: reason) { return nil }
             return await sources.recoveredSource(for: item, reason: reason)
@@ -212,9 +274,11 @@ final class PlayerController {
     /// What the play/pause button shows: true while buffering towards play.
     var playWhenReady: Bool { engine.playWhenReady }
     var isBuffering: Bool { engine.isBuffering }
-    /// Seconds into the current track. Read it only where a scrubber is drawn: it changes four
-    /// times a second.
-    var position: TimeInterval { engine.position }
+    /// Audible track time for the scrubbers and lyrics. Decoding, seeks and mask
+    /// lookup use the original engine timeline, including at non-unit speed.
+    var position: TimeInterval {
+        max(0, engine.position - Double(karaoke?.delayMs ?? 0) / 1_000)
+    }
     /// The decoder's length once known, else the catalogue's; 0 when unknown.
     var duration: TimeInterval {
         if engine.duration > 0 { return engine.duration }
@@ -275,6 +339,18 @@ final class PlayerController {
         return status
     }
     var isSmartMixInProgress: Bool { engine.isSmartMixInProgress }
+    /// The Automix blend being heard. Not observable: read it per frame, while ``isSmartMixInProgress``.
+    var blend: BlendReadout? { engine.blend }
+
+    var playbackRestriction: String? {
+        guard let error = engine.lastError, !engine.isPlaying, !engine.isLoadingItem else { return nil }
+        return playbackFailureMessage(error)
+    }
+
+    private func playbackFailureMessage(_ error: PlaybackError) -> String? {
+        guard !error.willRetry, error.itemID == engine.currentItem?.id else { return nil }
+        return error.isPermanent || error.sourcesExhausted ? error.message : nil
+    }
 
     var pipelineStatus: PipelineStatus {
         guard currentSong != nil, engine.currentItem != nil else { return .idle }
@@ -289,12 +365,15 @@ final class PlayerController {
 
     private var isLocalItem: Bool {
         guard let song = currentSong else { return false }
-        return PlaybackSourceFactory.localFileURL(of: song) != nil || sources.savedFile(song) != nil
+        return PlaybackSourceFactory.isLocalDeviceTrack(song) || sources.savedFile(song) != nil
     }
 
     /// The like status of `song` (the current track by default), as this device last knew it.
     func likeStatus(of song: Song? = nil) -> LikeStatus {
         guard let song = song ?? currentSong else { return .indifferent }
+        if LocalPlaylistStore.isDeviceSong(song) {
+            return localPlaylistStore()?.likedDeviceIDs.contains(song.videoId) == true ? .like : .indifferent
+        }
         return likeState.status(for: song.videoId) ?? .indifferent
     }
 
@@ -312,6 +391,7 @@ final class PlayerController {
         let songs = songs.playable
         guard !songs.isEmpty else { return .ignored }
         let index = index - skipped
+        dismissQueueUndo()
         let result: QueueEditResult
         if let source {
             result = queue.playFrom(songs, index: index, source: source)
@@ -326,6 +406,7 @@ final class PlayerController {
     /// queue follows, and AutoPlay carries on from it.
     @discardableResult
     func playSong(_ song: Song, source: QueueSource) -> QueueEditResult {
+        dismissQueueUndo()
         let result = queue.playSong(song, source: source)
         announce(result)
         return result
@@ -334,6 +415,8 @@ final class PlayerController {
     /// The Shuffle button on an album or playlist page: the list plays shuffled, from a random track.
     @discardableResult
     func shufflePlay(_ songs: [Song], source: QueueSource? = nil) -> QueueEditResult {
+        // Before the draw: a start on a Spotify row with no song would play nothing.
+        let songs = songs.playable
         guard !songs.isEmpty else { return .ignored }
         queue.enableShuffleForNextQueue()
         return play(songs, startAt: Int.random(in: songs.indices), source: source)
@@ -342,6 +425,7 @@ final class PlayerController {
     /// "Start radio": replaces the queue with YouTube Music's radio for `song`.
     @discardableResult
     func startRadio(from song: Song) async -> RadioStartResult {
+        dismissQueueUndo()
         let result = await queue.startRadio(from: song)
         switch result {
         case .started(let name): notice = QueueNotice(message: L10n.radioStarted(name), symbol: AppSymbol.radio)
@@ -376,6 +460,15 @@ final class PlayerController {
         return result
     }
 
+    /// A swipe right on a row already inside Queue: promotes Context/AutoPlay rows into `Next in queue`
+    /// without leaving a duplicate row behind, or queues a fresh copy from History.
+    @discardableResult
+    func promoteFromSwipe(at index: Int, next: Bool) -> QueueEditResult {
+        let result = queue.promoteInQueue(at: index, next: next)
+        announce(result, next: next)
+        return result
+    }
+
     @discardableResult
     func jump(to index: Int) -> QueueEditResult { refusalNotice(queue.jump(to: index)) }
 
@@ -383,10 +476,66 @@ final class PlayerController {
     func move(from: Int, to: Int) -> QueueEditResult { refusalNotice(queue.moveInQueue(from: from, to: to)) }
 
     @discardableResult
-    func remove(at index: Int) -> QueueEditResult { refusalNotice(queue.removeFromQueue(at: index)) }
+    func remove(at index: Int) -> QueueEditResult {
+        // Undo puts a removed playing song back where it was; the progress loop's last sample is up to 5 s old.
+        queue.recordPlayhead(positionMs: Int64(engine.position * 1_000), isPlaying: engine.isPlaying)
+        return refusalNotice(queue.removeFromQueue(at: index))
+    }
+
+    @discardableResult
+    func undoQueueRemoval() -> QueueEditResult { refusalNotice(queue.undoLastRemoval()) }
+
+    @discardableResult
+    func remove(at indices: IndexSet) -> QueueEditResult {
+        let valid = indices.intersection(IndexSet(songs.indices))
+        guard let first = valid.first, !valid.contains(currentIndex) else { return .ignored }
+        let message = valid.count == 1
+            ? String(format: L10n.tr("queue_removed_song"), locale: LanguageBundle.locale, songs[first].title)
+            : String(format: L10n.tr("queue_removed_count"), locale: LanguageBundle.locale, valid.count)
+        return removeEntries(valid, message: message)
+    }
 
     @discardableResult
     func clearQueue() -> QueueEditResult { refusalNotice(queue.clearUserQueue()) }
+
+    @discardableResult
+    func undoQueueEdit() -> QueueEditResult {
+        guard let undo = queueUndo else { return .ignored }
+        dismissQueueUndo()
+        return refusalNotice(queue.restoreTimeline(undo.restoring(in: songs), currentIndex: undo.currentIndex))
+    }
+
+    func dismissQueueUndo() {
+        queueUndoTask?.cancel()
+        queueUndoTask = nil
+        pendingQueueUndo = nil
+    }
+
+    private func removeEntries(_ indices: IndexSet, message: String) -> QueueEditResult {
+        guard !indices.isEmpty else { return .ignored }
+        let entry = QueueUndoState(
+            notice: QueueNotice(message: message, symbol: "arrow.uturn.backward.circle.fill"),
+            removed: indices, original: songs, currentIndex: currentIndex
+        )
+        let result = refusalNotice(queue.removeFromQueue(at: indices))
+        guard result == .done else { return result }
+        dismissQueueUndo()
+        pendingQueueUndo = entry
+        let id = entry.id
+        queueUndoTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(5))
+            } catch is CancellationError {
+                return
+            } catch {
+                DebugLog.w("Queue", "Undo timeout interrupted", error: error)
+            }
+            guard !Task.isCancelled, let self, self.pendingQueueUndo?.id == id else { return }
+            self.pendingQueueUndo = nil
+            self.queueUndoTask = nil
+        }
+        return result
+    }
 
     // MARK: - Transport
 
@@ -396,10 +545,13 @@ final class PlayerController {
 
     func play() {
         guard currentSong != nil else { return }
+        transportGeneration &+= 1
         if let partyTransport, isInParty {
+            let generation = transportGeneration
             Task { @MainActor [weak self] in
-                guard await partyTransport(true) == false else { return }
-                self?.playNow()
+                guard let self, self.transportGeneration == generation else { return }
+                guard await partyTransport(true) == false, self.transportGeneration == generation else { return }
+                self.playNow()
             }
             return
         }
@@ -426,12 +578,15 @@ final class PlayerController {
 
     func pause() {
         musicOnlyHold = nil
+        transportGeneration &+= 1
         if let partyTransport, isInParty {
             // A listener in a locked party pauses their own device only; anyone else's pause is
             // published to the party.
+            let generation = transportGeneration
             Task { @MainActor [weak self] in
-                guard await partyTransport(false) == false else { return }
-                self?.engine.pause()
+                guard let self, self.transportGeneration == generation else { return }
+                guard await partyTransport(false) == false, self.transportGeneration == generation else { return }
+                self.engine.pause()
             }
             return
         }
@@ -458,7 +613,13 @@ final class PlayerController {
         engine.seek(to: seconds)
         // Here rather than in the checkpoint handler, which drops zeros: a seek to the start is real. The engine's
         // position is the clamped target.
-        if let song = currentSong { lastCheckpointMs[Self.itemID(for: song)] = Int64(engine.position * 1_000) }
+        if let song = currentSong {
+            let posMs = Int64(engine.position * 1_000)
+            lastCheckpointMs[Self.itemID(for: song)] = posMs
+            let durMs = Int64(duration * 1_000)
+            let playing = playWhenReady
+            observers.values.forEach { $0.playback(progress: song, positionMs: posMs, durationMs: durMs, isPlaying: playing) }
+        }
         queue.recordPlayhead(positionMs: Int64(seconds * 1_000), isPlaying: engine.isPlaying)
         if isInParty { partySeekIntent?() }
     }
@@ -501,6 +662,12 @@ final class PlayerController {
     @discardableResult
     func toggleLike(_ song: Song? = nil) -> LikeStatus {
         guard let song = song ?? currentSong else { return .indifferent }
+        if LocalPlaylistStore.isDeviceSong(song) {
+            if localPlaylistStore()?.toggleDeviceLike(song) != true {
+                notice = QueueNotice(message: L10n.tr("playlist_save_failed"), symbol: nil)
+            }
+            return likeStatus(of: song)
+        }
         let next: LikeStatus = likeStatus(of: song) == .like ? .indifferent : .like
         setLike(next, for: song)
         return next
@@ -510,6 +677,7 @@ final class PlayerController {
     @discardableResult
     func toggleDislike(_ song: Song? = nil) -> LikeStatus {
         guard let song = song ?? currentSong else { return .indifferent }
+        guard !LocalPlaylistStore.isDeviceSong(song) else { return likeStatus(of: song) }
         let previous = likeStatus(of: song)
         let next: LikeStatus = previous == .dislike ? .indifferent : .dislike
         setLike(next, for: song)
@@ -517,11 +685,24 @@ final class PlayerController {
         return next
     }
 
+    /// The picker and the heart both write the same playlist. Publish only committed changes.
+    func deviceLikesChanged(_ ids: Set<String>) {
+        guard let song = currentSong, ids.contains(song.videoId), LocalPlaylistStore.isDeviceSong(song) else { return }
+        publishFeedback(likeStatus(of: song), for: song)
+    }
+
+    private func publishFeedback(_ status: LikeStatus, for song: Song) {
+        engine.setFeedback(status)
+        observers.values.forEach { $0.playback(didChangeLike: status, song: song) }
+    }
+
     private func setLike(_ status: LikeStatus, for song: Song) {
         likeState.set(status, for: song.videoId)
+        if status == .like {
+            onSongLiked?(song)
+        }
         if song.videoId == currentSong?.videoId {
-            engine.setFeedback(status)
-            observers.values.forEach { $0.playback(didChangeLike: status, song: song) }
+            publishFeedback(status, for: song)
         }
         guard let rate else { return }
         let videoId = song.videoId
@@ -535,6 +716,18 @@ final class PlayerController {
     }
 
     // MARK: - Versions
+
+    /// The `bitchord://` URI describing what `song` is playing right now, carrying any active
+    /// upgrade rendition marker (`q=hifi` / `q=hifi-2`) or revert pin (`direct_youtube=1&q=original`).
+    func currentPlaybackURI(for song: Song) -> String {
+        let pinned = OriginalVersion.shared.isPinned(song.videoId)
+        var uri = PlaybackURI.forStreaming(song, pinnedToOriginal: pinned)
+        if PlaybackURI.queryValue(PlaybackURI.renditionParameter, in: uri) == nil,
+           let tag = sources.renditionTag(for: song), tag.hasPrefix("hifi") {
+            uri += "&\(PlaybackURI.renditionParameter)=\(tag)"
+        }
+        return uri
+    }
 
     /// Reverts the playing track to YouTube's own upload (pinned until "Upgrade quality").
     func revertToOriginal() {
@@ -573,6 +766,9 @@ final class PlayerController {
         trackers.append(ChangeTracker.track({ [weak self] in self?.musicOnlyKey ?? "" }, initial: false) { [weak self] _ in
             self?.maybeConvertToMusicOnly()
         })
+        trackers.append(ChangeTracker.track({ [settings] in settings.preferMusicOnly }, initial: false) { [weak self] enabled in
+            if !enabled { self?.invalidateMusicOnlyLookups() }
+        })
         // A video that arrives by crossfade or Automix becomes the playing song at the hand-over,
         // with the mix still running, and the swap is refused until it ends: nothing else would ask
         // again, so the mix ending does.
@@ -602,8 +798,23 @@ final class PlayerController {
 
     /// Version lookups by video id, in flight or answered: the music-only preference looks the next
     /// videos' audio versions up while the current track plays, so their switch needs no search.
-    @ObservationIgnored private var versionLookups: [String: Task<Song?, Never>] = [:]
-    @ObservationIgnored private var versionLookupOrder: [String] = []
+    private struct VersionKey: Hashable {
+        let id: String
+        // Manual switching stays independent of automatic add-on matches and connection limits.
+        let request: StreamRequest?
+    }
+    @ObservationIgnored private var versionLookups: [VersionKey: Task<Song?, Never>] = [:]
+    @ObservationIgnored private var versionLookupOrder: [VersionKey] = []
+    @ObservationIgnored private var musicOnlyRevision = 0
+
+    func invalidateMusicOnlyLookups() {
+        musicOnlyRevision += 1
+        for key in versionLookupOrder where key.request != nil {
+            versionLookups.removeValue(forKey: key)?.cancel()
+        }
+        versionLookupOrder.removeAll { $0.request != nil }
+    }
+
     /// How many videos ahead the music-only preference converts: a quick skip through two or three
     /// still lands on songs the engine could preload.
     private static let musicOnlyLookahead = 3
@@ -611,16 +822,36 @@ final class PlayerController {
     /// the two cuts aren't measured (seconds of fetching and decoding for nothing heard yet).
     private static let musicOnlyFromTheTopSeconds: TimeInterval = 3
 
-    private func otherVersion(of song: Song) async -> Song? {
+    // The same recording can replace different uploads. Return to this queue entry's own video.
+    @ObservationIgnored private var originals: [(audioID: String, video: Song)] = []
+
+    private func otherVersion(of song: Song, automatic: Bool) async -> Song? {
+        if !automatic, !song.isVideo, let slot = song.queueEntryId,
+           let original = originals.last(where: { $0.audioID == song.videoId && $0.video.queueEntryId == slot }) {
+            return original.video
+        }
         guard let versionFinder else { return nil }
-        if let running = versionLookups[song.videoId] { return await running.value }
-        let task = Task { await versionFinder(song) }
-        versionLookups[song.videoId] = task
-        versionLookupOrder.append(song.videoId)
-        if versionLookupOrder.count > 32 { versionLookups[versionLookupOrder.removeFirst()] = nil }
+        let key = VersionKey(id: song.videoId, request: automatic ? musicOnlyRequest?() : nil)
+        let task: Task<Song?, Never>
+        if let running = versionLookups[key] {
+            task = running
+        } else {
+            task = Task { [musicOnlyFinder] in
+                if let request = key.request, let musicOnlyFinder {
+                    return await musicOnlyFinder(song, request)
+                }
+                return await versionFinder(song)
+            }
+            versionLookups[key] = task
+            versionLookupOrder.append(key)
+            if versionLookupOrder.count > 32 { versionLookups[versionLookupOrder.removeFirst()] = nil }
+        }
         let found = await task.value
-        // A miss may be a network blip: asked again next time, not remembered.
-        if found == nil { versionLookups[song.videoId] = nil }
+        if found == nil, versionLookups[key] == task {
+            versionLookups[key] = nil
+            versionLookupOrder.removeAll { $0 == key }
+        }
+        guard !task.isCancelled, !Task.isCancelled, !automatic || key.request == musicOnlyRequest?() else { return nil }
         return found
     }
 
@@ -634,20 +865,28 @@ final class PlayerController {
         let ahead = (state.currentIndex + 1)..<min(state.currentIndex + 1 + Self.musicOnlyLookahead, state.songs.count)
         for index in ahead {
             let video = state.songs[index]
-            guard video.isVideo else { continue }
+            guard video.isVideo, !video.isPodcast else { continue }
             Task { [weak self] in
-                guard let self, let audio = await self.otherVersion(of: video), audio.videoId != video.videoId, !audio.isVideo else { return }
+                guard let self, self.settings.preferMusicOnly, !self.isInParty,
+                      let audio = await self.otherVersion(of: video, automatic: true),
+                      audio.videoId != video.videoId, !audio.isVideo, !audio.isPodcast else { return }
                 let now = self.queue.state
                 guard self.settings.preferMusicOnly, !self.isInParty, now.songs.indices.contains(index), index != now.currentIndex,
                       now.songs[index].queueEntryId == video.queueEntryId, now.songs[index].videoId == video.videoId else { return }
-                self.queue.replaceItems(in: index..<(index + 1), with: [Self.inQueueSlot(of: video, audio)])
+                self.queue.replaceItems(in: index..<(index + 1), with: [self.inQueueSlot(of: video, audio)])
             }
         }
     }
 
     /// `replacement` dressed in `row`'s queue identity: same entry, tier and play source.
-    private static func inQueueSlot(of row: Song, _ replacement: Song) -> Song {
+    private func inQueueSlot(of row: Song, _ replacement: Song) -> Song {
+        if row.isVideo, !replacement.isVideo, let slot = row.queueEntryId {
+            originals.removeAll { $0.video.queueEntryId == slot }
+            originals.append((replacement.videoId, row))
+            if originals.count > 32 { originals.removeFirst() }
+        }
         var swapped = replacement
+        swapped.isVideoOrigin = row.isVideoOrigin || replacement.isVideo
         swapped.queueEntryId = row.queueEntryId
         swapped.queueTier = row.queueTier
         swapped.playbackSource = row.playbackSource
@@ -662,7 +901,7 @@ final class PlayerController {
         // A video the listener switched back to stays theirs until the song changes
         // (MainActivity's `if (keepVideoId != player.song?.videoId) keepVideoId = null`).
         if let kept = keepVideoId, kept != currentSong?.videoId { keepVideoId = nil }
-        guard settings.preferMusicOnly, let song = currentSong, song.isVideo, song.videoId != keepVideoId else { return }
+        guard settings.preferMusicOnly, let song = currentSong, song.isVideo, !song.isPodcast, song.videoId != keepVideoId else { return }
         Task { await switchVersion(automatic: true) }
     }
 
@@ -680,6 +919,9 @@ final class PlayerController {
     /// video playing rather than reporting it.
     func switchVersion(automatic: Bool = false) async {
         guard let song = currentSong, versionFinder != nil else { return }
+        if automatic {
+            guard settings.preferMusicOnly, song.isVideo, !song.isPodcast, song.videoId != keepVideoId else { return }
+        }
         guard !isSwappingVersion else {
             // A skip onto a second video while the first one's lookup runs: converted once that
             // lookup ends, or nothing would ever ask again.
@@ -712,11 +954,14 @@ final class PlayerController {
                 maybeConvertToMusicOnly()
             }
         }
-        let found = await otherVersion(of: song)
+        let revision = musicOnlyRevision
+        let request = automatic ? musicOnlyRequest?() : nil
+        let found = await otherVersion(of: song, automatic: automatic)
         // The queue moved on while the other cut was looked up: nothing to switch, and nothing
         // failed either, so no "Couldn't find" for a track that is no longer playing.
         guard currentSong?.queueEntryId == song.queueEntryId, currentSong?.videoId == song.videoId else { return }
-        guard let other = found, other.videoId != song.videoId else {
+        guard let other = found, other.videoId != song.videoId,
+              !automatic || (settings.preferMusicOnly && !other.isVideo && !other.isPodcast && !isInParty) else {
             if automatic {
                 DebugLog.w("Player", "music-only switch found no distinct song")
                 if musicOnlyHold != nil { play() }
@@ -738,7 +983,9 @@ final class PlayerController {
             updateTransitionSuspension()
         }
         let stillCurrent = currentSong?.queueEntryId == song.queueEntryId && currentSong?.videoId == song.videoId
-        guard stillCurrent, !isInParty, !engine.isTransitioning else {
+        let stillWanted = !automatic || (settings.preferMusicOnly && revision == musicOnlyRevision
+            && request == musicOnlyRequest?() && song.videoId != keepVideoId)
+        guard stillCurrent, stillWanted, !isInParty, !engine.isTransitioning else {
             if automatic, stillCurrent, engine.isTransitioning { musicOnlyWaitingForMix = true }
             // A listener who moved on took playback with them; the same track left held resumes.
             if stillCurrent, musicOnlyHold != nil { play() }
@@ -765,7 +1012,7 @@ final class PlayerController {
     /// Replaces the playing entry with `replacement` (same queue slot) and continues from `atMs`.
     func swapCurrent(to replacement: Song, atMs positionMs: Int64) {
         guard let current = currentSong else { return }
-        let swapped = Self.inQueueSlot(of: current, replacement)
+        let swapped = self.inQueueSlot(of: current, replacement)
         let index = queue.state.currentIndex
         qualityUpgrades?.forget(current)
         sources.clearRendition(for: current)
@@ -792,7 +1039,7 @@ final class PlayerController {
     }
 
     private func updateTransitionSuspension() {
-        engine.transitionsSuspended = isInParty || holdingTransitionsForSwap
+        engine.transitionsSuspended = isInParty || holdingTransitionsForSwap || karaoke != nil
     }
 
     /// Same row, same timeline, another copy: crossed over without a gap while it plays (see
@@ -849,6 +1096,24 @@ final class PlayerController {
         queue.flushPersistence(positionMs: Int64(engine.position * 1_000), isPlaying: engine.isPlaying)
     }
 
+    /// Stops active playback, deactivates the audio session, and clears current engine state while preserving the saved queue.
+    func stopPlaybackForIdle() {
+        karaoke?.stop()
+        musicOnlyHold = nil
+        transportGeneration &+= 1
+        flushPersistence()
+        if let song = lastStartedSong ?? currentSong {
+            qualityUpgrades?.forget(song)
+        }
+        lastStartedSong = nil
+        lastReportedPlaying = false
+        currentStream = nil
+        heldStreams.removeAll()
+        heldStreamOrder.removeAll()
+        engine.stop()
+        observers.values.forEach { $0.playbackDidStop() }
+    }
+
     func addObserver(_ observer: PlaybackEventObserver) {
         observers[ObjectIdentifier(observer)] = observer
     }
@@ -878,7 +1143,10 @@ final class PlayerController {
     // MARK: - Queue → engine
 
     private func queueDidChangeItem(_ change: QueueItemChange) {
+        if pendingQueueUndo != nil { dismissQueueUndo() }
+        transportGeneration &+= 1
         guard let song = change.song else {
+            karaoke?.stop()
             engine.stop()
             currentStream = nil
             heldStreams.removeAll()
@@ -915,8 +1183,12 @@ final class PlayerController {
         }
         if engineBase != itemID { currentStream = nil }
         let start = TimeInterval(max(change.startPositionMs, 0)) / 1_000
-        let play = change.reason == .restored ? false : playWhenReady
-        engine.load(sources.item(for: song), startingAt: start, playWhenReady: play)
+        let item = sources.item(for: song)
+        if change.reason == .restored {
+            engine.restore(item, startingAt: start)
+        } else {
+            engine.load(item, startingAt: start, playWhenReady: playWhenReady)
+        }
     }
 
     private func bindQueue() {
@@ -946,7 +1218,8 @@ final class PlayerController {
         // same rows (Queue only's whole next-track copy needs an unmetered one), so a change in
         // either re-plans it.
         return ["playing:\(engine.playWhenReady)", "unmetered:\(sources.isUnmetered())",
-                "direct:\(settings.directSourceStream)", Self.itemID(for: current)]
+                "direct:\(settings.directSourceStream)", "ytCodec:\(settings.youtubeAudioCodec)",
+                "ytPremium:\(settings.youtubePremiumAudio)", Self.itemID(for: current)]
             + state.upcoming.prefix(AudioStreamCache.queueDepth).map(Self.itemID(for:))
     }
 
@@ -966,6 +1239,11 @@ final class PlayerController {
             _ = await previous?.value
             await cache.prefetch(items)
         }
+    }
+
+    /// Re-evaluates read-ahead immediately (for example, when enabled sources change).
+    func refreshPrefetch() {
+        prefetchUpcoming()
     }
 
     /// Identifies what plays after the current track, for noticing when it changes.
@@ -1043,24 +1321,38 @@ final class PlayerController {
 
     // MARK: - Settings → engine
 
+    private struct ProcessingOptions: Equatable {
+        let dsp: AudioDSPSettings
+        let automix: Bool
+        let pureAudio: Bool
+    }
+
     private func bindSettings() {
         let settings = self.settings
-        trackers.append(ChangeTracker.track({ settings.crossfadeSeconds }) { [weak self] seconds in
+        trackers.append(ChangeTracker.track({ settings.effectiveCrossfadeSeconds }) { [weak self] seconds in
             self?.engine.crossfadeDuration = TimeInterval(seconds)
         })
-        trackers.append(ChangeTracker.track({ settings.skipSilence }) { [weak self] on in
+        trackers.append(ChangeTracker.track({ !settings.pureAudio && settings.skipSilence }) { [weak self] on in
             self?.engine.skipSilence = on
         })
-        trackers.append(ChangeTracker.track({ settings.playbackSpeed }) { [weak self] speed in
+        trackers.append(ChangeTracker.track({ settings.karaokeFeature }) { [weak self] enabled in
+            if !enabled { self?.karaoke?.stop() }
+        })
+        trackers.append(ChangeTracker.track({ settings.sleepTimerFadeOut }) { [weak self] on in
+            self?.engine.sleepTimerFadeOut = on
+        })
+        trackers.append(ChangeTracker.track({ settings.effectivePlaybackSpeed }) { [weak self] speed in
             self?.engine.rate = speed
         })
-        trackers.append(ChangeTracker.track({ settings.smartFadeEnabled }) { [weak self] on in
-            self?.engine.automixEnabled = on
-        })
-        trackers.append(ChangeTracker.track({ AudioDSPSettings.from(settings) }) { [weak self] dsp in
+        trackers.append(ChangeTracker.track({
+            ProcessingOptions(dsp: AudioDSPSettings.from(settings), automix: settings.effectiveAutomix,
+                              pureAudio: settings.pureAudio)
+        }) { [weak self] options in
             guard let self else { return }
-            for processor in self.processors { processor.apply(dsp, automix: settings.smartFadeEnabled) }
-            self.engine.audioProcessingDidChange()
+            if options.pureAudio { self.karaoke?.stop() }
+            self.engine.automixEnabled = options.automix
+            for processor in self.processors { processor.apply(options.dsp, automix: options.automix) }
+            self.engine.audioProcessingDidChange(bypass: options.pureAudio)
         })
     }
 
@@ -1198,6 +1490,7 @@ extension PlayerController: AudioPlayerEngineDelegate {
     }
 
     func audioPlayerEngine(_ engine: AudioPlayerEngine, didChangeItemTo item: PlayableItem, reason: ItemChangeReason) {
+        karaoke?.stop()
         switch reason {
         case .requested:
             break
@@ -1235,6 +1528,7 @@ extension PlayerController: AudioPlayerEngineDelegate {
     }
 
     func audioPlayerEngine(_ engine: AudioPlayerEngine, didFinishQueueAfter item: PlayableItem) {
+        karaoke?.stop()
         followingEngine = true
         queue.trackDidFinish()
         followingEngine = false
@@ -1245,6 +1539,9 @@ extension PlayerController: AudioPlayerEngineDelegate {
         // Filed under the track, so its pasted log says why it stopped.
         TrackLog.w("Player", "playback failed (\(willRetry ? "retrying" : "giving up")): \(error.message)",
                    about: song(forEngineItemID: error.itemID)?.videoId ?? TrackLog.currentTrack)
+        if let message = playbackFailureMessage(error) {
+            notice = QueueNotice(message: message, symbol: AppSymbol.error)
+        }
         // Read now: the engine's own retry captured the same playhead a moment ago.
         failedAt = (error.itemID, engine.position)
     }
@@ -1273,29 +1570,34 @@ extension PlayerController: AudioPlayerEngineDelegate {
         observers.values.forEach { $0.playback(progress: song, positionMs: positionMs, durationMs: durationMs, isPlaying: checkpoint.isPlaying) }
     }
 
-    /// Lock screen, Control Center, AirPods, CarPlay. Next/previous go through the queue; the heart
-    /// rates the track; transport is held while a Listen Together host has control.
+    func audioPlayerEngineDidCancelSleepTimer(_ engine: AudioPlayerEngine) {
+        queue.sleepTimer?.cancel()
+    }
+
+    /// Give feedback at the command source. Observing playback state would also buzz on
+    /// automatic transitions, repeats and interruptions, and duplicate in-app button feedback.
     func handleRemoteCommand(_ command: RemoteCommand) -> RemoteCommandResult {
         guard currentSong != nil else { return .noActionableNowPlayingItem }
         switch command {
         case .nextTrack:
-            return next() ? .success : (controlsLocked ? .commandFailed : .noSuchContent)
+            guard next() else { return controlsLocked ? .commandFailed : .noSuchContent }
+            Haptics.shared.play(.skipNext)
+            return .success
         case .previousTrack:
-            return previous() ? .success : (controlsLocked ? .commandFailed : .noSuchContent)
+            guard previous() else { return controlsLocked ? .commandFailed : .noSuchContent }
+            Haptics.shared.play(.skipPrevious)
+            return .success
         case .like:
             toggleLike()
             return .success
         case .dislike:
             toggleDislike()
             return .success
-        case .play:
-            play()
-            return .success
-        case .pause:
-            pause()
-            return .success
-        case .togglePlayPause:
-            togglePlayPause()
+        case .play, .pause, .stop, .togglePlayPause:
+            let wantsPlay = command == .play || (command == .togglePlayPause && !playWhenReady)
+            let changed = wantsPlay != playWhenReady
+            if wantsPlay { play() } else { pause() }
+            if changed { Haptics.shared.play(wantsPlay ? .resume : .pause) }
             return .success
         case .changePlaybackPosition(let seconds):
             guard !controlsLocked else { return .commandFailed }
@@ -1310,10 +1612,8 @@ extension PlayerController: AudioPlayerEngineDelegate {
             seek(to: max(engine.position - seconds, 0))
             return .success
         case .changePlaybackRate(let rate):
+            guard !settings.pureAudio else { return .commandFailed }
             setSpeed(rate)
-            return .success
-        case .stop:
-            pause()
             return .success
         }
     }

@@ -126,7 +126,8 @@ final class EdgeBlurView: UIVisualEffectView {
 
     init() {
         super.init(effect: nil)
-        gradient.colors = [0, 0.55, 1, 0.45, 0].map { UIColor.black.withAlphaComponent($0).cgColor }
+        let opacity: [CGFloat] = [0, 0.55, 1, 0.45, 0]
+        gradient.colors = opacity.map { UIColor.black.withAlphaComponent($0).cgColor }
         gradient.locations = [0, 0.15, 0.35, 0.7, 1]
         fadeMask.layer.addSublayer(gradient)
         mask = fadeMask

@@ -1,3 +1,4 @@
+import Automix
 import BitChordCore
 import Playback
 import PlaybackPolicy
@@ -98,11 +99,99 @@ final class StatsForNerdsTests: XCTestCase {
         XCTAssertTrue(PlayerNerdStatsText.line(snapshot)?.hasSuffix(L10n.downgradedFrom(promised.summary)) == true)
     }
 
-    func testAutomixSaysWhyItIsntAnalysingOnlyWhileItsOn() {
+    func testAutomixSaysWhatStopsItBroadestRuleFirst() {
         let video = Song(videoId: "v", title: "t", artist: "a", isVideo: true)
-        XCTAssertNil(PlayerNerdStatsText.automixLine(smartFadeEnabled: false, inParty: true, song: video))
-        XCTAssertEqual(PlayerNerdStatsText.automixLine(smartFadeEnabled: true, inParty: true, song: video), L10n.automixStoppedInParty)
-        XCTAssertEqual(PlayerNerdStatsText.automixLine(smartFadeEnabled: true, inParty: false, song: video), L10n.automixNotSupportedVideo)
+        XCTAssertEqual(automixLine(inParty: true, karaokeOn: true, song: video, deviceIsHot: true), L10n.automixStoppedInParty)
+        XCTAssertEqual(automixLine(karaokeOn: true, song: video, deviceIsHot: true), L10n.automixStoppedKaraoke)
+        XCTAssertEqual(automixLine(song: video, deviceIsHot: true), L10n.automixNotSupportedVideo)
+        XCTAssertEqual(automixLine(deviceIsHot: true), L10n.automixWaitingCool)
+        // Heat holds nothing up once both songs are measured, or with nothing to mix into.
+        XCTAssertNotEqual(automixLine(deviceIsHot: true, current: measured(), next: measured()), L10n.automixWaitingCool)
+        XCTAssertNotEqual(automixLine(deviceIsHot: true, current: measured(), next: nil), L10n.automixWaitingCool)
+    }
+
+    /// Android's wording (CrossfadeController.kt's `describeAutomix`).
+    func testAutomixDescribesTheMixThatIsComing() {
+        var mix = plan(.bassSwap, "groove", "one tempo, keys and vocals clear", mixOut: 100)
+        mix.bars = 8
+        mix.rate = 1.0171
+        XCTAssertEqual(automixLine(plan: mix, position: 75.5),
+                       "Automix · bass swap in 25 s · 8 bars · next at 1.017× · groove: one tempo, keys and vocals clear")
+        mix.rate = 1.0004
+        XCTAssertEqual(automixLine(plan: mix, position: 100.2),
+                       "Automix · bass swap now · 8 bars · same tempo · groove: one tempo, keys and vocals clear")
+
+        var fade = plan(.softLanding, "soft", "a loose pulse: no beat mix", mixOut: 100)
+        fade.duration = 9.96
+        XCTAssertEqual(automixLine(plan: fade, position: 40), "Automix · soft landing in 60 s · 10.0 s · soft: a loose pulse: no beat mix")
+
+        let seam = plan(.seam, "seam", "same album: gapless, as the album runs", mixOut: 100)
+        XCTAssertEqual(automixLine(plan: seam, position: 40), "Automix · gapless join in 60 s · same album")
+    }
+
+    func testAutomixSaysHowFarEachSongsAnalysisIs() {
+        XCTAssertEqual(automixLine(current: unmeasured(.analysing), next: unmeasured(.waiting)),
+                       "Automix · this song: analysing… · next: waiting")
+        XCTAssertEqual(automixLine(current: unmeasured(.failed), next: nil), "Automix · this song: failed · next: none")
+
+        // Each song by the end the mix uses: this one's last beats, the next one's first.
+        var song = measured()
+        song.analysis.headBeats = BeatSide(beats: [], downbeats: [], bpm: 90, confidence: 0.3)
+        song.analysis.tailBeats = BeatSide(beats: [], downbeats: [], bpm: 123.6, confidence: 0.816)
+        var next = song
+        next.state = .refining
+        XCTAssertEqual(automixLine(current: song, next: next),
+                       "Automix · this song: analysed (124 BPM A minor, model grid 0.82) · next: analysed (90 BPM A minor, model grid 0.30, refining)")
+        // No model grid at that end: the analyzer's own.
+        XCTAssertEqual(automixLine(current: measured(), next: nil), "Automix · this song: analysed (120 BPM A minor, dsp grid 0.50) · next: none")
+    }
+
+    /// Two songs from one album, through the real engine and planner: no mark on the scrubber, so the
+    /// line has to say the join is gapless.
+    func testAnAlbumsNextSongReadsAsAGaplessJoinWhilePlaying() async throws {
+        let harness = PlayerHarness(test: self)
+        var songs = [try harness.song("album-a", seconds: 30), try harness.song("album-b", seconds: 30)]
+        for index in songs.indices { songs[index].albumId = "album" }
+        let analyzer = RecordedAnalyses()
+        for song in songs { analyzer.analyses[song.videoId] = measured().analysis }
+        let planner = AutomixTransitionPlanner { analyzer }
+        harness.engine.transitionPlanner = planner
+        harness.player.automix = planner
+        harness.settings.smartFadeEnabled = true
+        harness.player.play(songs)
+
+        await waitUntil("the pair is planned") { harness.player.automixPair != nil }
+        let line = PlayerNerdStatsText.automixLine(player: harness.player, inParty: false, song: songs[0])
+        XCTAssertTrue(line.hasPrefix("Automix · gapless join in "), line)
+        XCTAssertTrue(line.hasSuffix(" s · same album"), line)
+    }
+
+    private func automixLine(
+        inParty: Bool = false, karaokeOn: Bool = false, song: Song = Song(videoId: "s", title: "t", artist: "a"), deviceIsHot: Bool = false,
+        current: PlayerNerdStatsText.AutomixSong? = nil, next: PlayerNerdStatsText.AutomixSong? = nil,
+        plan: MixPlan? = nil, position: TimeInterval = 0
+    ) -> String {
+        PlayerNerdStatsText.automixLine(inParty: inParty, karaokeOn: karaokeOn, song: song, deviceIsHot: deviceIsHot,
+                                        current: current ?? unmeasured(.waiting), next: next, plan: plan, position: position)
+    }
+
+    private func unmeasured(_ state: AutomixAnalysisState) -> PlayerNerdStatsText.AutomixSong {
+        .init(state: state, analysis: TrackAnalysis())
+    }
+
+    private func measured() -> PlayerNerdStatsText.AutomixSong {
+        .init(state: .analysed, analysis: TrackAnalysis(status: TrackAnalysis.statusReady, bpm: 120, beatConfidence: 0.5, key: "A minor"))
+    }
+
+    private func plan(_ style: MixStyleID, _ strategy: String, _ why: String, mixOut: Double) -> MixPlan {
+        var plan = MixPlanner.plan(MixPlanInput(
+            out: TrackAnalysis(), into: TrackAnalysis(), outID: "a", inID: "b", outDuration: 200, inDuration: 200, earliest: 0
+        ))
+        plan.decision.style = .of(style)
+        plan.decision.strategy = strategy
+        plan.decision.why = why
+        plan.mixOut = mixOut
+        return plan
     }
 
     func testTurningOnTheToggleShowsRealStreamStatsOnTheSleeve() async throws {

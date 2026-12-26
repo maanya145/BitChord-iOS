@@ -164,6 +164,10 @@ final class LibraryShelfLogicTests: XCTestCase {
     /// up), each playlist downloaded whole, then each playlist kept on this device.
     func testTheOnDeviceShelfListsTheFoldersSharesAndDownloadedPlaylists() {
         let settings = makeTestSettings()
+        let folders = LibraryShelves.onDevice(settings: settings, downloadedPlaylists: [])
+        XCTAssertEqual(folders.items.map(\.browseId), [LocalBrowseID.downloads, LocalBrowseID.all,
+                                                       LocalBrowseID.webDAV, LocalBrowseID.smb])
+        settings.showCacheFolder = true
         let kept = DevicePlaylist(id: "sp_local_2", title: "Kept", songs: [
             Song(videoId: "a", title: "A", artist: ""), Song(videoId: "b", title: "B", artist: "", thumbnailUrl: "https://img/b"),
         ])

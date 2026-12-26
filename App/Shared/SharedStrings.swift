@@ -8,12 +8,7 @@ import Foundation
 /// rather than shipping a second copy of every translation. In the app this is what `L10n` does.
 enum SharedStrings {
     /// The containing app's bundle: `Bundle.main` in the app, two levels up from an `.appex`.
-    static var appBundle: Bundle {
-        let main = Bundle.main
-        guard main.bundleURL.pathExtension == "appex" else { return main }
-        let appURL = main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
-        return Bundle(url: appURL) ?? main
-    }
+    static var appBundle: Bundle { SharedConstants.hostAppBundle }
 
     /// The in-app language key (`LanguageBundle.overrideKey`). The app keeps it in its own defaults;
     /// the app mirrors it into the App Group under the same key (``WidgetLanguageMirror``) so the
@@ -39,6 +34,10 @@ enum SharedStrings {
         return app
     }
 
+    private static var locale: Locale {
+        languageOverride.map(Locale.init(identifier:)) ?? .current
+    }
+
     static func tr(_ key: String, _ fallback: String) -> String {
         NSLocalizedString(key, tableName: "Localizable", bundle: bundle, value: fallback, comment: "")
     }
@@ -55,11 +54,17 @@ enum SharedStrings {
     static var widgetPillLabel: String { tr("widget_pill_label", "Now playing 4×1") }
     static var widgetLargeLabel: String { tr("widget_large_label", "Now playing 4×4") }
     static var widgetLargeDescription: String { tr("widget_large_description", "Album art with the track, progress and all playback controls, on a large square.") }
-    static var widgetNowPlayingLabel: String { tr("widget_now_playing_label", "Now playing") }
+    static var widgetNowPlayingLabel: String { tr("now_playing", "Now playing") }
     static var widgetLockScreenDescription: String { tr("widget_lock_screen_description", "The track on the Lock Screen, without playback controls. Tapping opens BitChord.") }
     static var widgetSquareDescription: String { tr("widget_square_description", "Album art with playback controls, in a square.") }
     static var widgetWideDescription: String { tr("widget_wide_description", "Album art with the track and playback controls, full width.") }
     static var widgetPillDescription: String { tr("widget_pill_description", "The track with Like, Shuffle and playback controls, in a single row.") }
+    static var widgetLockCircularLabel: String { tr("widget_lock_circular_label", "Lock Screen circular") }
+    static var widgetLockCircularDescription: String { tr("widget_lock_circular_description", "Album art with live progress ring and play/pause toggle.") }
+    static var widgetLockRectangularLabel: String { tr("widget_lock_rectangular_label", "Lock Screen bar") }
+    static var widgetLockRectangularDescription: String { tr("widget_lock_rectangular_description", "Track name, album art, live progress, and controls on the Lock Screen.") }
+    static var widgetLockInlineLabel: String { tr("widget_lock_inline_label", "Lock Screen inline") }
+    static var widgetLockInlineDescription: String { tr("widget_lock_inline_description", "Shows the current track right above your Lock Screen clock.") }
     static var widgetPreviewTitle: String { tr("widget_preview_title", "Song title") }
     static var widgetPreviewArtist: String { tr("widget_preview_artist", "Artist") }
     static var like: String { tr("like", "Like") }
@@ -67,4 +72,46 @@ enum SharedStrings {
     static var shuffleOn: String { tr("shuffle_on", "Shuffle on") }
     static var shuffleOff: String { tr("shuffle_off", "Shuffle off") }
     static var appName: String { tr("app_name", "BitChord") }
+
+    static var widgetBuffering: String { tr("widget_buffering", "Buffering…") }
+    static var widgetLoading: String { tr("widget_loading", "Loading…") }
+    static var widgetMediaOutput: String { tr("widget_media_output", "Media output") }
+    static func widgetMediaOutputLabel(_ value1: String) -> String {
+        String(format: tr("widget_media_output_label", "Media output: %1$@"), locale: locale, value1)
+    }
+    static var widgetPhoneSpeaker: String { tr("widget_phone_speaker", "Phone speaker") }
+    static var widgetPlaybackUnavailable: String { tr("widget_playback_unavailable", "Playback unavailable") }
+    static func widgetSeekPercent(_ value1: Int) -> String {
+        String(format: tr("widget_seek_percent", "Seek to %1$lld percent"), locale: locale, value1)
+    }
+    static var widgetSlotBottom: String { tr("widget_slot_bottom", "Bottom") }
+    static var widgetSlotBottomLeft: String { tr("widget_slot_bottom_left", "Bottom left (2×2)") }
+    static var widgetSlotBottomRight: String { tr("widget_slot_bottom_right", "Bottom right (2×2)") }
+    static func widgetSlotBottomSize(_ value1: String) -> String {
+        String(format: tr("widget_slot_bottom_size", "Bottom (%1$@)"), locale: locale, value1)
+    }
+    static var widgetSlotLeft: String { tr("widget_slot_left", "Left") }
+    static var widgetSlotMiddle: String { tr("widget_slot_middle", "Middle") }
+    static var widgetSlotMiddleLeft: String { tr("widget_slot_middle_left", "Middle left (2×2)") }
+    static var widgetSlotMiddleRight: String { tr("widget_slot_middle_right", "Middle right (2×2)") }
+    static func widgetSlotMiddleSize(_ value1: String) -> String {
+        String(format: tr("widget_slot_middle_size", "Middle (%1$@)"), locale: locale, value1)
+    }
+    static var widgetSlotRight: String { tr("widget_slot_right", "Right") }
+    static var widgetSlotTop: String { tr("widget_slot_top", "Top") }
+    static var widgetSlotTopLeft: String { tr("widget_slot_top_left", "Top left (2×2)") }
+    static var widgetSlotTopRight: String { tr("widget_slot_top_right", "Top right (2×2)") }
+    static func widgetSlotTopSize(_ value1: String) -> String {
+        String(format: tr("widget_slot_top_size", "Top (%1$@)"), locale: locale, value1)
+    }
+    static var widgetStyleArtwork: String { tr("widget_style_artwork", "Artwork") }
+    static var widgetStyleClean: String { tr("widget_style_clean", "Clean") }
+    static var widgetStyleControls: String { tr("widget_style_controls", "Controls") }
+    static var widgetStyleGlass: String { tr("widget_style_glass", "Glass") }
+    static var widgetStyleGlassRing: String { tr("widget_style_glass_ring", "Glass ring") }
+    static var widgetStyleMeter: String { tr("widget_style_meter", "Meter") }
+    static var widgetStyleMinimal: String { tr("widget_style_minimal", "Minimal") }
+    static var widgetStyleVinyl: String { tr("widget_style_vinyl", "Vinyl") }
+    static var widgetTrackLoading: String { tr("widget_track_loading", "Loading track…") }
+    static var widgetTrackUnavailable: String { tr("widget_track_unavailable", "Track unavailable") }
 }

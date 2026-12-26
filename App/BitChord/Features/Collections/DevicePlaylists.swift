@@ -27,8 +27,9 @@ struct DevicePlaylist: Codable, Hashable, Identifiable {
 /// The device's playlists, newest first, in `playlists.json`, written whole after each change.
 ///
 /// Unlike Android, a file that can't be used is never written over with an empty list: one that
-/// won't decode is set aside as `playlists.json.corrupt`, and one that can't be read (the device
-/// still locked, say) is read again before each write, which waits until it can be.
+/// won't decode is set aside as `playlists.json.corrupt` (a timestamped name if that is taken),
+/// and one that can't be read (the device still locked, say) is read again before each write,
+/// which waits until it can be.
 @MainActor
 @Observable
 final class DevicePlaylistStore {
@@ -37,7 +38,7 @@ final class DevicePlaylistStore {
     @ObservationIgnored private let files: JSONFileStore
     @ObservationIgnored private var loaded = false
     private static let fileName = "playlists.json"
-    private static let idPrefix = "sp_local_"
+    private static let idPrefix = String(LocalBrowseID.devicePlaylistPrefix.dropFirst(LocalBrowseID.playlistPrefix.count))
 
     init(files: JSONFileStore) {
         self.files = files
@@ -115,7 +116,16 @@ final class DevicePlaylistStore {
         } catch let error as DecodingError {
             DebugLog.e("DevicePlaylists", "device playlists corrupt; setting the file aside", error: error)
             let url = files.url(for: Self.fileName)
-            try? FileManager.default.moveItem(at: url, to: url.appendingPathExtension("corrupt"))
+            var backup = url.appendingPathExtension("corrupt")
+            if FileManager.default.fileExists(atPath: backup.path(percentEncoded: false)) {
+                backup = url.appendingPathExtension("corrupt-\(Int64(Date().timeIntervalSince1970 * 1000))")
+            }
+            do {
+                try FileManager.default.moveItem(at: url, to: backup)
+            } catch {
+                DebugLog.e("DevicePlaylists", "could not set the damaged file aside; will retry", error: error)
+                return
+            }
             loaded = true
             if !playlists.isEmpty { persist() }
         } catch {

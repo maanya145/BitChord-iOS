@@ -868,7 +868,7 @@ final class FakeSource: MusicSource, @unchecked Sendable {
 
     func health() async -> SourceHealth { .ok() }
 
-    func search(_ query: String, limit: Int, waitForAll: Bool, tier: StreamRequest.Tier?) async throws -> [Song] {
+    func search(_ query: String, limit: Int, waitForAll: Bool, tier: StreamRequest.Tier?, target: TrackMatcher.Target?) async throws -> [Song] {
         if let searchError = lock.withLock({ _asked = true; return _searchError }) { throw searchError }
         do {
             try await Task.sleep(nanoseconds: delay * 1_000_000)

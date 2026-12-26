@@ -3,7 +3,7 @@ import SwiftUI
 import Theming
 
 // The furniture the three sheets share (ui/components/SongActionsSheet.kt's ActionRow,
-// SheetTrackHeader, SheetHeading and TintedSheet; PlaylistPickerSheet.kt's RenamePlaylistForm), so
+// SheetTrackHeader, SheetHeading and TintedSheet), so
 // the song menu, the release menu and the playlist picker read as one control.
 
 /// One line of a sheet's menu (SongActionsSheet.kt's ActionRow). `tint` is for an icon that
@@ -82,7 +82,7 @@ struct SheetTrackHeader: View {
     var body: some View {
         HStack(spacing: 14) {
             ArtworkImage(song: song, pixels: ArtworkSize.row, cornerRadius: AppTheme.artCorner)
-                .artworkFrame(52, cornerRadius: AppTheme.artCorner)
+                .trackThumbnailFrame(isVideo: song.isVideo, height: 52)
             VStack(alignment: .leading, spacing: 2) {
                 ExplicitSongTitle(song: song, font: CollectionsType.title)
                 Text(song.artist)
@@ -126,7 +126,7 @@ struct SheetDivider: View {
     }
 }
 
-/// A panel's title row with a back button (the sleep-timer, new-playlist and rename panels).
+/// A panel's title row with a back button (such as the sleep timer).
 struct SheetPanelHeader: View {
     let title: String
     var subtitle: String?
@@ -189,12 +189,34 @@ struct TintedSheetBackground: View {
     }
 }
 
+extension EnvironmentValues {
+    @Entry var playlistEditorGlass = false
+}
+
+/// The editor shares controls with the solid New playlist sheet.
+struct PlaylistControlBackground<S: InsettableShape>: View {
+    let shape: S
+    var selected = false
+    @Environment(\.playlistEditorGlass) private var glass
+
+    var body: some View {
+        if selected {
+            shape.fill(Color.primary)
+        } else if glass {
+            Color.clear.liquidGlassSurface(in: shape, interactive: false)
+        } else {
+            shape.fill(Color(.secondarySystemFill))
+        }
+    }
+}
+
 /// A rounded name field (Common.kt's PillTextField as the playlist forms use it).
 struct PillNameField: View {
     let placeholder: String
     @Binding var text: String
     var focused: FocusState<Bool>.Binding
     var showsClear = true
+    var verticalPadding: CGFloat = 16
     let onSubmit: () -> Void
 
     var body: some View {
@@ -218,9 +240,17 @@ struct PillNameField: View {
             }
         }
         .padding(12)
-        .background(Color(.secondarySystemFill), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .background { PlaylistControlBackground(shape: RoundedRectangle(cornerRadius: 11, style: .continuous)) }
         .padding(.horizontal, 22)
-        .padding(.vertical, 16)
+        .padding(.vertical, verticalPadding)
+    }
+}
+
+extension View {
+    /// The app language's reading direction. A sheet is presented outside the root view that sets
+    /// it, so without this a Hebrew menu over a mirrored page reads left to right.
+    func inAppLayoutDirection() -> some View {
+        environment(\.layoutDirection, LanguageBundle.layoutDirection)
     }
 }
 
@@ -272,13 +302,5 @@ struct RenamePlaylistForm: View {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         focused = false
         onRename(name)
-    }
-}
-
-extension View {
-    /// The app language's reading direction. A sheet is presented outside the root view that sets
-    /// it, so without this a Hebrew menu over a mirrored page reads left to right.
-    func inAppLayoutDirection() -> some View {
-        environment(\.layoutDirection, LanguageBundle.layoutDirection)
     }
 }

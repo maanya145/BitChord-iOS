@@ -33,6 +33,7 @@ public enum PlaybackSourceType: String, Codable, Hashable, Sendable, CaseIterabl
 /// *before* either is asked for a URL. Without it a Deezer row and a 16-bit FLAC row look identical,
 /// the FLAC loses a tie-break on artist spelling, and the track plays as a 128 kbps MP3.
 public enum SourceQuality: String, Codable, Hashable, Sendable, CaseIterable {
+    case hiRes = "HI_RES"
     case lossless = "LOSSLESS"
     case high = "HIGH"
     case low = "LOW"
@@ -57,11 +58,15 @@ public struct Song: Codable, Hashable, Sendable, Identifiable {
     public var durationText: String?
     /// Browse ids lifted from the row, used by the long-press actions.
     public var artistId: String?
+    /// The individual names and page links supplied in the track byline.
+    public var artists: [ArtistCredit.Reference]
     public var albumId: String?
     /// Names the album page header, which ``albumId`` alone can't.
     public var albumName: String?
     /// A music-video upload rather than the catalogue track.
     public var isVideo: Bool
+    /// Podcast episodes are playable, but shouldn't seed or appear in playlist recommendations.
+    public var isPodcast: Bool
     /// True for a video upload and for its manually selected catalogue match. The latter stays
     /// video-origin so playback policies such as Automix don't mistake a converted video for a
     /// normal music track. Defaults to ``isVideo``.
@@ -110,9 +115,11 @@ public struct Song: Codable, Hashable, Sendable, Identifiable {
         thumbnailUrl: String? = nil,
         durationText: String? = nil,
         artistId: String? = nil,
+        artists: [ArtistCredit.Reference] = [],
         albumId: String? = nil,
         albumName: String? = nil,
         isVideo: Bool = false,
+        isPodcast: Bool = false,
         isVideoOrigin: Bool? = nil,
         setVideoId: String? = nil,
         queueTier: QueueTier = .context,
@@ -135,9 +142,11 @@ public struct Song: Codable, Hashable, Sendable, Identifiable {
         self.thumbnailUrl = thumbnailUrl
         self.durationText = durationText
         self.artistId = artistId
+        self.artists = artists
         self.albumId = albumId
         self.albumName = albumName
         self.isVideo = isVideo
+        self.isPodcast = isPodcast
         self.isVideoOrigin = isVideoOrigin ?? isVideo
         self.setVideoId = setVideoId
         self.queueTier = queueTier
@@ -199,8 +208,8 @@ public struct Song: Codable, Hashable, Sendable, Identifiable {
     // MARK: Codable
 
     private enum CodingKeys: String, CodingKey {
-        case videoId, title, artist, thumbnailUrl, durationText, artistId, albumId, albumName
-        case isVideo, isVideoOrigin, setVideoId, queueTier, queueEntryId, radioName, localUri
+        case videoId, title, artist, thumbnailUrl, durationText, artistId, artists, albumId, albumName
+        case isVideo, isPodcast, isVideoOrigin, setVideoId, queueTier, queueEntryId, radioName, localUri
         case downloadFormat, localPath, localDateAddedSeconds, localDateModifiedSeconds
         case sourceQuality, isExplicit, playbackSource, playbackSourceType, playbackSourceId
         /// Written by builds that predate ``queueTier``; read only.
@@ -215,9 +224,11 @@ public struct Song: Codable, Hashable, Sendable, Identifiable {
         thumbnailUrl = try c.decodeIfPresent(String.self, forKey: .thumbnailUrl)
         durationText = try c.decodeIfPresent(String.self, forKey: .durationText)
         artistId = try c.decodeIfPresent(String.self, forKey: .artistId)
+        artists = try c.decodeIfPresent([ArtistCredit.Reference].self, forKey: .artists) ?? []
         albumId = try c.decodeIfPresent(String.self, forKey: .albumId)
         albumName = try c.decodeIfPresent(String.self, forKey: .albumName)
         isVideo = try c.decodeIfPresent(Bool.self, forKey: .isVideo) ?? false
+        isPodcast = try c.decodeIfPresent(Bool.self, forKey: .isPodcast) ?? false
         isVideoOrigin = try c.decodeIfPresent(Bool.self, forKey: .isVideoOrigin) ?? isVideo
         setVideoId = try c.decodeIfPresent(String.self, forKey: .setVideoId)
         // Unknown tier names (a newer build) fall back rather than failing the whole queue.
@@ -250,9 +261,11 @@ public struct Song: Codable, Hashable, Sendable, Identifiable {
         try c.encodeIfPresent(thumbnailUrl, forKey: .thumbnailUrl)
         try c.encodeIfPresent(durationText, forKey: .durationText)
         try c.encodeIfPresent(artistId, forKey: .artistId)
+        if !artists.isEmpty { try c.encode(artists, forKey: .artists) }
         try c.encodeIfPresent(albumId, forKey: .albumId)
         try c.encodeIfPresent(albumName, forKey: .albumName)
         try c.encode(isVideo, forKey: .isVideo)
+        if isPodcast { try c.encode(true, forKey: .isPodcast) }
         try c.encode(isVideoOrigin, forKey: .isVideoOrigin)
         try c.encodeIfPresent(setVideoId, forKey: .setVideoId)
         try c.encode(queueTier, forKey: .queueTier)
@@ -354,6 +367,16 @@ public enum DurationText {
 
 /// Helpers on artist credit strings.
 public enum ArtistCredit {
+    public struct Reference: Codable, Hashable, Sendable {
+        public let name: String
+        public let browseId: String?
+
+        public init(name: String, browseId: String?) {
+            self.name = name
+            self.browseId = browseId
+        }
+    }
+
     /// The first credited artist, for services that don't handle joint credits well (Last.fm,
     /// ListenBrainz). Splits on `,`, ` & ` and the full-width ` ＆ `; the original value is kept
     /// when there is no separator, so names such as "AC/DC" remain intact.

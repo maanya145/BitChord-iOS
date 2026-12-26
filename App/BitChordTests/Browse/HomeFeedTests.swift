@@ -9,6 +9,19 @@ import XCTest
 /// the end nears, pull to refresh; a song card starts a one-off, a collection opens its page.
 @MainActor
 final class HomeFeedTests: XCTestCase {
+    func testShortDiscoveryStationKeepsOnlyUnheardSongsByOtherArtists() async {
+        let catalog = ScriptedCatalog()
+        catalog.stationSongs = [
+            Song(videoId: "heard", title: "One", artist: "Other"),
+            Song(videoId: "seed", title: "Two", artist: "Seed"),
+            Song(videoId: "new", title: "Three", artist: "Other")
+        ]
+        let pick = TopPick(kind: .discoveryStation, artistName: "Seed",
+                           watch: WatchTarget(playlistId: "radio"), exclude: ["heard"])
+        let queue = await TopPicksModel.stationQueue(for: pick, catalog: catalog, signedIn: false)
+        XCTAssertEqual(queue.map(\.videoId), ["new"])
+    }
+
     // MARK: - Against the real InnerTube client over recorded answers
 
     /// The regression for "Home stays on its skeletons forever": the model must reach .success
@@ -127,6 +140,32 @@ final class HomeFeedTests: XCTestCase {
         XCTAssertEqual(withSupplement.state.value?.map(\.title), ["Charts"], "a supplement already on screen stays")
     }
 
+    func testEmptyRefreshPreservesTheVisibleFeedsNextPage() async {
+        let catalog = ScriptedCatalog()
+        catalog.homeAnswer = { HomeFeed(shelves: [shelf("Quick picks", ["a"])], continuation: "old") }
+        let feed = HomeFeedModel(supplementIds: [])
+        await feed.load(catalog, listener: nil, signedIn: false)
+        catalog.homeAnswer = { HomeFeed(shelves: [], continuation: "new") }
+        await feed.refresh(catalog, listener: nil, signedIn: false)
+        catalog.moreAnswer = { token in
+            HomeFeed(shelves: [shelf("Quick picks", ["b"]), shelf(token, ["c"])], continuation: nil)
+        }
+        await feed.loadMore(catalog)
+        XCTAssertEqual(feed.state.value?.map(\.title), ["Quick picks", "old"])
+    }
+
+    func testEmptyCoreAnswerKeepsTheShelvesBesideRecents() async {
+        let catalog = ScriptedCatalog()
+        catalog.homeAnswer = { HomeFeed(shelves: [shelf("Quick picks", ["a"])], continuation: "old") }
+        catalog.recentAnswer = { shelf("Recents", ["r"]) }
+        let feed = HomeFeedModel(supplementIds: [])
+        await feed.load(catalog, listener: "k", signedIn: true)
+        catalog.homeAnswer = { HomeFeed(shelves: [], continuation: "new") }
+        await feed.refresh(catalog, listener: "k", signedIn: true)
+        XCTAssertEqual(feed.state.value?.map(\.title), ["Recents", "Quick picks"])
+        XCTAssertEqual(feed.continuation, "old")
+    }
+
     func testPagingStopsWhenAPageAddsNothingNew() async throws {
         let catalog = ScriptedCatalog()
         catalog.homeAnswer = { HomeFeed(shelves: [shelf("Quick picks", ["a"])], continuation: "t1") }
@@ -146,6 +185,27 @@ final class HomeFeedTests: XCTestCase {
         XCTAssertNil(feed.continuation, "a page of repeats means the feed looped: stop, don't spin")
         await feed.loadMore(catalog)
         XCTAssertEqual(catalog.calls.filter { $0.hasPrefix("more:") }, ["more:t1", "more:t2"])
+    }
+
+    func testRefreshRetainsOnlyFailedPartsAndClearsSuccessfulEmptyParts() async {
+        let catalog = ScriptedCatalog()
+        catalog.homeAnswer = { HomeFeed(shelves: [shelf("Old", ["a"])], continuation: nil) }
+        catalog.recentAnswer = { shelf("Recents", ["r"]) }
+        catalog.supplementAnswers["extra"] = { [shelf("Explore", ["x", "y"])] }
+        let feed = HomeFeedModel(supplementIds: ["extra"])
+        await feed.load(catalog, listener: "k", signedIn: true)
+
+        catalog.homeAnswer = { HomeFeed(shelves: [shelf("New", ["a"]), shelf("Recently played", ["stale"])], continuation: nil) }
+        catalog.recentAnswer = { throw URLError(.timedOut) }
+        catalog.supplementAnswers["extra"] = { throw URLError(.timedOut) }
+        await feed.refresh(catalog, listener: "k", signedIn: true)
+        XCTAssertEqual(feed.state.value?.map(\.title), ["Recents", "New", "Explore"])
+        XCTAssertEqual(feed.state.value?.first?.items.first?.videoId, "r")
+
+        catalog.recentAnswer = { nil }
+        catalog.supplementAnswers["extra"] = { [] }
+        await feed.refresh(catalog, listener: "k", signedIn: true)
+        XCTAssertEqual(feed.state.value?.map(\.title), ["New"])
     }
 
     func testPullToRefreshKeepsTheFeedOnScreenAndSwapsItInPlace() async throws {
@@ -386,6 +446,44 @@ final class HomeFeedTests: XCTestCase {
         await host(HomeScreen(), app: app, size: CGSize(width: 852, height: 393), timeout: 1)
         await host(HomeScreen().environment(\.dynamicTypeSize, .accessibility3), app: app, colorScheme: .light, timeout: 1)
     }
+
+    /// Home lays its shelves out to a width it measures. Measuring its own content instead of the
+    /// page kept it at the portrait width after a rotation.
+    func testHomeFillsThePageAfterRotatingBothWays() async throws {
+        let app = makeBrowseTestApp()
+        let page = PageWidth()
+        let controller = await host(ResizablePage(page: page) { HomeScreen() }, app: app,
+                                    size: CGSize(width: 852, height: 852), timeout: 5) {
+            app.homeFeed.state.value?.isEmpty == false
+        }
+        // Outside a scene the page stops redrawing when its state changes.
+        controller.view.window?.windowScene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        func contentWidth() -> CGFloat? {
+            controller.view.allSubviews.compactMap { $0 as? UIScrollView }
+                .max { $0.bounds.height < $1.bounds.height }?.contentSize.width
+        }
+        for width: CGFloat in [393, 852, 393] {
+            page.width = width
+            let deadline = Date().addingTimeInterval(5)
+            while contentWidth() != width, Date() < deadline {
+                try await Task.sleep(for: .milliseconds(50))
+                controller.view.layoutIfNeeded()
+            }
+            XCTAssertEqual(try XCTUnwrap(contentWidth()), width, accuracy: 0.5)
+        }
+    }
+}
+
+@Observable @MainActor
+private final class PageWidth {
+    var width: CGFloat = 393
+}
+
+private struct ResizablePage<Content: View>: View {
+    let page: PageWidth
+    @ViewBuilder let content: Content
+    var body: some View { content.frame(width: page.width) }
 }
 
 extension HomeFeedTests {
@@ -397,23 +495,17 @@ extension HomeFeedTests {
     /// the reader was, so opening Home walked the whole continuation chain with the list at the
     /// top. HomeScreen.kt only pages while one of the last three shelves is on screen.
     ///
-    /// The recorded first page is short (four shelves, the tail on screen), so it legitimately
-    /// asks for page two once. That page adds two shelves and pushes the tail below the fold: no
-    /// further request may follow while the reader stays at the top.
+    /// At phone height the first page already fills the screen. Wait for real shelves with a
+    /// continuation before checking that the untouched feed stays on the first page.
     func testHomeDoesNotPageWhileTheTailIsOffScreen() async throws {
         let app = makeBrowseTestApp()
-        await host(HomeScreen(), app: app, timeout: 5) { Self.continuationRequests() > 0 }
-        // Let page two land and the page settle: the count must hold still for a stretch long
-        // enough that a further request, if Home still walked the chain, would have shown up.
-        var seen = Self.continuationRequests()
-        var quietSince = Date()
-        let giveUp = Date().addingTimeInterval(20)
-        while Date().timeIntervalSince(quietSince) < 1.5, Date() < giveUp {
-            try await Task.sleep(for: .milliseconds(100))
-            let now = Self.continuationRequests()
-            if now != seen { seen = now; quietSince = Date() }
+        await host(HomeScreen(), app: app, timeout: 5) {
+            app.homeFeed.state.value?.isEmpty == false && app.homeFeed.continuation != nil
         }
-        XCTAssertEqual(Self.continuationRequests(), 1, InnerTubeStub.requests.joined(separator: "\n"))
+        XCTAssertFalse(try XCTUnwrap(app.homeFeed.state.value).isEmpty)
+        XCTAssertNotNil(app.homeFeed.continuation)
+        try await Task.sleep(for: .seconds(1.5))
+        XCTAssertEqual(Self.continuationRequests(), 0, InnerTubeStub.requests.joined(separator: "\n"))
     }
 
     /// With the whole feed on screen (a very tall window), the real shelves' rows appear — so the

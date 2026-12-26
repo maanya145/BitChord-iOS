@@ -170,10 +170,10 @@ final class SpotifyPageTests: XCTestCase {
         let missing = SpotifyPage.missingSong(track("t2", "Nowhere", "Nobody", cover: nil))
         let resolved = CollectionsFixtures.song("v3", "Digital Love", duration: "5:01")
         let controller = await host(VStack {
-            CollectionsSongRow(song: pending, onTap: {}, onMore: {})
-            CollectionsSongRow(song: stopped, matching: false, onTap: {}, onMore: {})
-            CollectionsSongRow(song: missing, onTap: {}, onMore: {})
-            CollectionsSongRow(song: resolved, onTap: {}, onMore: {})
+            CollectionsSongRow(song: pending, isCurrent: false, onTap: {}, onMore: {})
+            CollectionsSongRow(song: stopped, isCurrent: false, matching: false, onTap: {}, onMore: {})
+            CollectionsSongRow(song: missing, isCurrent: false, onTap: {}, onMore: {})
+            CollectionsSongRow(song: resolved, isCurrent: false, onTap: {}, onMore: {})
         }, model: model, inScene: true)
 
         func actions(_ song: Song) throws -> [String] {

@@ -13,10 +13,11 @@ extension XCTestCase {
 
     /// The app as a user starts it for a verification drive: `-uitesting` gives an empty queue, and
     /// `arguments` adds a demo mode or deep open (the screens under `Features/` read them, mostly in
-    /// `*DebugLaunch.swift` and `*DemoService.swift`).
+    /// `*DebugLaunch.swift` and `*DemoService.swift`). The drives match some rows by their English
+    /// label, so the app runs in English whatever the simulator's language.
     func launchForVerify(_ arguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-uitesting"] + arguments
+        app.launchArguments = ["-uitesting", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"] + arguments
         app.launch()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), "the app did not come to the front")
         return app

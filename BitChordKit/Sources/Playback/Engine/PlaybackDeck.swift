@@ -1,5 +1,6 @@
 import AVFoundation
 import AudioCache
+import AudioDSP
 import BitChordCore
 
 /// One item built for one deck: the `AVPlayerItem`, its tap, and what the engine knows about it.
@@ -20,6 +21,8 @@ final class DeckEntry {
     private(set) var signalPath: PlaybackSignalPath = .unprocessed
     /// Where playback is trimmed to end because of a silent outro, when skip silence found one.
     private(set) var trimmedEnd: TimeInterval?
+    /// Set if playback failed for this entry so a trailing `didPlayToEndTime` cannot trigger a reopen.
+    fileprivate(set) var hasFailed = false
     /// The whole length the cache's source knows ahead of the bytes (a segmented copy's playlist).
     let knownLength: TimeInterval?
 
@@ -73,10 +76,16 @@ final class DeckEntry {
     /// still arriving shows its playlist's length while AVFoundation, counting only the fragments
     /// it has read, says less; once whole, AVFoundation's own figure stands.
     var duration: TimeInterval? {
+        decodedDuration ?? item.duration
+    }
+
+    /// Length measured by the decoder (or the known playlist length while fragments are still
+    /// arriving), without falling back to the catalogue's estimate.
+    var decodedDuration: TimeInterval? {
         if let knownLength, isStillArriving { return knownLength }
         let decoded = playerItem.duration
         if decoded.isNumeric, decoded.seconds.isFinite, decoded.seconds > 0 { return decoded.seconds }
-        return item.duration
+        return nil
     }
 
     /// Whether a seek here lands where it says. Not one in a raw FLAC or MP3 opened for a play from the
@@ -119,6 +128,13 @@ final class DeckEntry {
     var loadedDescription: String {
         playerItem.loadedTimeRanges.map(\.timeRangeValue)
             .map { String(format: "%.1f-%.1fs", $0.start.seconds, $0.end.seconds) }.joined(separator: ", ")
+    }
+
+    /// Playback time reported by this entry's own item, unaffected by the queue player advancing
+    /// to a queued item before `currentItemChanged()` runs on the main queue.
+    var itemPosition: TimeInterval {
+        let time = playerItem.currentTime()
+        return time.isNumeric && time.seconds.isFinite ? max(time.seconds, 0) : 0
     }
 
     func trimEnd(at time: TimeInterval?) {
@@ -165,15 +181,14 @@ final class PlaybackDeck: TransitionDeck {
     /// The listener's intent on this deck, which is what the play/pause glyph shows. AVPlayer's own
     /// rate drops to 0 at the end of an item and while waiting, so it can't answer this.
     private(set) var wantsToPlay = false
-    /// Whether an item that ends moves straight on to the queued one. Off while "sleep after this
-    /// track" is armed, so the next track is never heard.
+    /// Off for sleep after this track and while a planned fade owns the next start.
     var advancesAutomatically = true { didSet { updateActionAtItemEnd() } }
     private var pendingSeek: TimeInterval?
     /// Preroll state for a deck armed to start a crossfade: requested, running, done.
     private var wantsPreroll = false
     private var prerolling = false
     private var prerolled = false
-    private var filter = TransitionFilterCutoffs.open
+    private var effects = TransitionEffects.open
     /// The current entry has stalled since it started (or was last sought): it then waits for
     /// ``resumeBuffer`` rather than ``startBuffer`` before it is started again.
     private var rebuffering = false
@@ -255,7 +270,7 @@ final class PlaybackDeck: TransitionDeck {
             }
         }
         player.insert(entry.playerItem, after: nil)
-        player.volume = storedVolume
+        applyVolume()
         updateActionAtItemEnd()
         if wantsToPlay { startPlayer() }
     }
@@ -397,7 +412,7 @@ final class PlaybackDeck: TransitionDeck {
             // The queue player refused (the item failed while waiting): put it in by hand.
             player.removeAllItems()
             player.insert(next.playerItem, after: nil)
-            player.volume = storedVolume
+            applyVolume()
         }
         updateActionAtItemEnd()
         if wantsToPlay { startPlayer() }
@@ -458,8 +473,8 @@ final class PlaybackDeck: TransitionDeck {
         player.removeAllItems()
     }
 
-    /// Puts the deck back in the drawer: emptied, at full volume, on the listener's rate, filter
-    /// open. The volume matters as much as the emptying — a deck left at the gain it faded out on is
+    /// Puts the deck back in the drawer: emptied, at full volume, on the listener's rate, effects
+    /// off. The volume matters as much as the emptying — a deck left at the gain it faded out on is
     /// the next transition's *incoming* deck, and would arrive already turned down.
     func retire(rate: Float) {
         wantsToPlay = false
@@ -467,7 +482,7 @@ final class PlaybackDeck: TransitionDeck {
         clear()
         volume = 1
         self.rate = rate
-        setTransitionFilter(.open)
+        setTransitionEffects(.open)
     }
 
     // MARK: - Transport
@@ -476,14 +491,19 @@ final class PlaybackDeck: TransitionDeck {
     /// volume set while it is empty (measured on macOS: a retired deck set back to 1 still read as
     /// the gain it had faded out on), and the next transition would then bring the incoming track in
     /// already turned down. Re-applied whenever an item goes onto the player.
-    private var storedVolume: Float = 1
+    var volume: Float = 1 {
+        didSet { applyVolume() }
+    }
 
-    var volume: Float {
-        get { storedVolume }
-        set {
-            storedVolume = newValue
-            player.volume = newValue
+    /// Independent of the transition gain, so the timer can fade both sides of a blend.
+    var sleepTimerGain: Float = 1 {
+        didSet {
+            if sleepTimerGain != oldValue { applyVolume() }
         }
+    }
+
+    private func applyVolume() {
+        player.volume = volume * sleepTimerGain
     }
 
     var rate: Float {
@@ -502,12 +522,19 @@ final class PlaybackDeck: TransitionDeck {
 
     func play() {
         wantsToPlay = true
+        if prerolling, let entry = current {
+            PlaybackLog.debug("\(entry.item.id): play while a preroll was still pending", about: entry.item.trackID)
+        }
         prerolling = false
         guard current != nil, !isHeldForBytes else { return }
         if hasEnded {
             hasEnded = false
             seek(to: 0)
+            return
         }
+        // If a seek is already in flight (for instance `PlayerController.playNow()` seeking back to 0
+        // from an ended state), `seekFinished(_:)` starts playback once the seek lands.
+        guard pendingSeek == nil else { return }
         startPlayer()
     }
 
@@ -517,7 +544,8 @@ final class PlaybackDeck: TransitionDeck {
     /// to sound, which differs with the DSP tap and the route. False, with nothing started, for a
     /// playlist (which can't be started that way), before `other` has a timebase, or with under
     /// `margin` seconds to schedule in.
-    func start(inStepWith other: PlaybackDeck, at otherTime: TimeInterval, margin: TimeInterval) -> Bool {
+    func start(inStepWith other: TransitionDeck, at otherTime: TimeInterval, margin: TimeInterval) -> Bool {
+        guard let other = other as? PlaybackDeck else { return false }
         // Both items need a timebase: the other's to say when it gets there, this one's for the
         // scheduled start itself.
         guard let entry = current, !entry.asset.isStreamingPlaylist, entry.playerItem.timebase != nil,
@@ -529,10 +557,32 @@ final class PlaybackDeck: TransitionDeck {
         guard rate > 0, player.defaultRate > 0, wait >= margin else { return false }
         wantsToPlay = true
         prerolling = false
-        // Required for a synchronized start (AVPlayer raises otherwise); back on with the next play().
+        // Required for a synchronized start (AVPlayer raises otherwise); back on once it sounds, or with
+        // the next play().
         player.automaticallyWaitsToMinimizeStalling = false
         player.setRate(player.defaultRate, time: .invalid, atHostTime: CMTimeAdd(hostNow, CMTime(seconds: wait, preferredTimescale: 1_000_000_000)))
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait + 0.5))
+            if let self, self.current === entry { self.player.automaticallyWaitsToMinimizeStalling = true }
+        }
         return true
+    }
+
+    /// After an item starts by crossfade, reads its tap's sound record once, 2 s on, and warns
+    /// only if frames went through but came out silent or non-finite against an audible input, or
+    /// none came at all while the position moved. Silent otherwise; items without a tap are skipped.
+    func checkSoundAfterBlend() {
+        guard let entry = current, let tap = entry.tap else { return }
+        tap.resetSoundRecord()
+        let startPosition = position
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard let self, self.current === entry, self.isPlaying else { return }
+            let moved = self.position - startPosition > 0.5
+            if let problem = tap.soundProblem(positionMoved: moved) {
+                PlaybackLog.warning("\(entry.item.id): no sound after the blend: \(problem)", about: entry.item.trackID)
+            }
+        }
     }
 
     func pause() {
@@ -542,10 +592,15 @@ final class PlaybackDeck: TransitionDeck {
     }
 
     func seek(to time: TimeInterval, completion: (@MainActor (Bool) -> Void)? = nil) {
+        currentItemChanged()
         guard let entry = current else { return }
         hasEnded = false
         pendingSeek = time
         forgetBuffering()
+        // What was primed was the old position: prime again once the seek lands (`seekFinished`).
+        if prerolling { player.cancelPendingPrerolls() }
+        prerolling = false
+        prerolled = false
         if isHeldForBytes {
             stopHolding()
             startPlayer()
@@ -563,9 +618,15 @@ final class PlaybackDeck: TransitionDeck {
     private func seekFinished(_ entry: DeckEntry) {
         guard current === entry else { return }
         pendingSeek = nil
+        // If a seek hit EOF / `forwardPlaybackEndTime` and `AVQueuePlayer` already moved on to the
+        // queued item before `currentItemChanged()` runs, do not preroll/start this finished entry.
+        guard player.currentItem === entry.playerItem else { return }
         attemptPreroll()
         startIfBuffered()
         resumeIfBytesArrived()
+        if wantsToPlay, !isHeldForBytes, failure == nil, player.timeControlStatus == .paused {
+            startPlayer()
+        }
     }
 
     // MARK: - Bytes still arriving
@@ -658,8 +719,11 @@ final class PlaybackDeck: TransitionDeck {
     }
 
     var position: TimeInterval {
+        guard let entry = current else { return 0 }
+        // `AVQueuePlayer` advances `player.currentItem` before async KVO runs `currentItemChanged()`;
+        // read the outgoing entry's own clock instead of leaking the queued item's `0.0s` back onto it.
+        guard player.currentItem === entry.playerItem else { return entry.itemPosition }
         if let pendingSeek { return pendingSeek }
-        guard current != nil else { return 0 }
         let time = player.currentTime()
         return time.isNumeric && time.seconds.isFinite ? max(time.seconds, 0) : 0
     }
@@ -681,13 +745,13 @@ final class PlaybackDeck: TransitionDeck {
     /// Nothing loaded, or what was loaded failed (Media3's `STATE_IDLE`).
     var isIdle: Bool { current == nil || failure != nil }
 
-    func setTransitionFilter(_ cutoffs: TransitionFilterCutoffs) {
-        guard cutoffs != filter else { return }
-        filter = cutoffs
-        binding.processor?.setTransitionFilter(cutoffs)
+    func setTransitionEffects(_ effects: TransitionEffects) {
+        guard effects != self.effects else { return }
+        self.effects = effects
+        binding.processor?.setTransitionEffects(effects)
     }
 
-    var transitionFilter: TransitionFilterCutoffs { filter }
+    var rendersEffects: Bool { binding.processor != nil && current?.signalPath == .processed }
 
     private func updateActionAtItemEnd() {
         let action: AVPlayer.ActionAtItemEnd = advancesAutomatically && queued != nil ? .advance : .pause
@@ -723,15 +787,17 @@ final class PlaybackDeck: TransitionDeck {
                     }
                 }
             },
-            // Bytes arriving while the player waits are what lets it start (see `startIfBuffered`).
+            // Bytes arriving while the player waits are what lets it start (see `startIfBuffered`),
+            // and what ends a byte hold.
             entry.playerItem.observe(\.loadedTimeRanges, options: [.new]) { [weak self] _, _ in
-                DispatchQueue.main.async { MainActor.assumeIsolated { self?.startIfBuffered() } }
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        self?.startIfBuffered()
+                        self?.resumeIfBytesArrived()
+                    }
+                }
             },
         ]
-        // Bytes arriving are what ends a hold.
-        itemObservations[key]?.append(entry.playerItem.observe(\.loadedTimeRanges, options: [.new]) { [weak self] _, _ in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.resumeIfBytesArrived() } }
-        })
         let center = NotificationCenter.default
         itemNotifications[key] = [
             center.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: entry.playerItem, queue: .main) { [weak self, weak entry] _ in
@@ -782,6 +848,7 @@ final class PlaybackDeck: TransitionDeck {
 
     private func failed(_ entry: DeckEntry, _ error: Error) {
         guard entry === current || entry === queued else { return }
+        entry.hasFailed = true
         if entry === current { failure = error }
         onEvent?(self, .itemFailed(entry, error))
     }

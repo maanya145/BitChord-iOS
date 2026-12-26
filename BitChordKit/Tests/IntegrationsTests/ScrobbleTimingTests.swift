@@ -1,6 +1,7 @@
 import BitChordCore
 import BitChordTestSupport
 import XCTest
+import os
 @testable import Integrations
 
 /// Scrobble timing: a track must exceed 30 s, then scrobbles after half its
@@ -52,6 +53,20 @@ final class ScrobbleTimingTests: XCTestCase {
         XCTAssertEqual(remaining, 0)
     }
 
+    func testLateDurationCountsPlayingIntervalsAcrossPauseAndSeek() async {
+        let tracker = ScrobbleTracker()
+        let song = Song(videoId: "v", title: "Stream", artist: "A")
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        await tracker.noteStarted(song: song, at: start)
+        await tracker.notePaused(at: start.addingTimeInterval(5))
+        await tracker.notePlayingChanged(isPlaying: true, song: song, at: start.addingTimeInterval(30))
+        await tracker.updateDurationIfUnknown(song: song, durationMs: 200_000, isPlaying: true,
+                                              positionMs: 150_000, at: start.addingTimeInterval(40))
+        let remaining = await tracker.remainingMilliseconds()
+        XCTAssertEqual(remaining, 85_000)
+        await tracker.noteStopped()
+    }
+
     func testTrackerSchedulesAndPauses() async {
         let tracker = ScrobbleTracker()
         let song = Song(videoId: "v", title: "Long", artist: "A", durationText: "3:20")
@@ -70,21 +85,21 @@ final class ScrobbleTimingTests: XCTestCase {
     }
 
     func testPrimaryArtistOnlyAppliesToScrobbleEvents() async {
-        var seen: [ScrobbleTracker.ScrobbleEvent] = []
+        let seen = OSAllocatedUnfairLock(initialState: [ScrobbleTracker.ScrobbleEvent]())
         let tracker = ScrobbleTracker(
             configuration: ScrobbleTracker.Configuration(
                 minDurationSeconds: 0, delayPercent: 0.0, maxDelaySeconds: 0,
                 useNowPlaying: false, usePrimaryArtistOnly: true
             ),
-            scrobble: { seen.append($0) }
+            scrobble: { event in seen.withLock { $0.append(event) } }
         )
         let song = Song(videoId: "v", title: "T", artist: "Anitta & Shakira", durationText: "4:00")
         await tracker.noteStarted(song: song)
         // Zero delay scrobbles on the next runloop turn; poll briefly.
         for _ in 0 ..< 50 {
-            if !seen.isEmpty { break }
+            if seen.withLock({ !$0.isEmpty }) { break }
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
-        XCTAssertEqual(seen.first?.artist, "Anitta")
+        XCTAssertEqual(seen.withLock { $0.first?.artist }, "Anitta")
     }
 }

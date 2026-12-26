@@ -19,29 +19,67 @@ public enum LRCFormat {
     ///
     /// Lines written by `enhancedLRC` come back word-synced, with their duet side.
     public static func parse(_ lrc: String) -> [LyricLine] {
-        let all = lrc.kLines.flatMap { line -> [LyricLine] in
-            guard let first = stamp.firstMatch(in: line) else { return [] }
+        parse(lrc, embedded: false)
+    }
+
+    private static let backgroundTag = LyricsRegex(#"\[bg:(.*)\]"#, caseInsensitive: true)
+    private static let escapedHeader = "[bitchord:2]\n"
+
+    static func parse(_ lrc: String, embedded: Bool) -> [LyricLine] {
+        let escaped = lrc.hasPrefix(escapedHeader)
+        let privateFormat = embedded || escaped
+        let decode: (String) -> String = { escaped || !embedded ? EnhancedLRC.decodeEntities($0) : $0 }
+        var rows: [(line: LyricLine, singer: String?)] = []
+        var leadStart = 0
+        for line in lrc.kLines {
+            if let tag = backgroundTag.matchEntire(line.kTrimmed) {
+                let raw = tag.groupValues[1]
+                let text = decode(wordStamp.replacing(in: raw, with: "")).kTrimmed
+                guard leadStart < rows.count, !text.isEmpty else { continue }
+                let words = wordRuns(raw, decode: decode)
+                let leads = leadStart..<rows.count
+                var owners = Array(leads)
+                if let start = words.first?.startMs {
+                    owners = [leads.filter { rows[$0].line.timeMs <= start }
+                        .max { rows[$0].line.timeMs < rows[$1].line.timeMs } ?? leadStart]
+                }
+                for index in owners {
+                    let earlier = rows[index].line.background
+                    let start = words.first?.startMs ?? rows[index].line.timeMs
+                    let combined = earlier.map { $0.isWordSynced && !words.isEmpty ? $0.words + words : [] } ?? words
+                    rows[index].line.background = LyricLine(timeMs: min(earlier?.timeMs ?? start, start),
+                                                           text: (earlier.map { $0.text + " " } ?? "") + text,
+                                                           words: combined)
+                }
+                continue
+            }
+            guard let first = stamp.firstMatch(in: line) else { continue }
+            leadStart = rows.count
             let (more, rest) = furtherStamps(line.kSubstring(from: first.end))
             let stamps = [milliseconds(first.groupValues[1], first.groupValues[2], first.groupValues[3])] + more
-            // Detect the RTL marker that was written by `enhancedLRC`.
-            let (body, alignment) = strippingAlignmentMarker(rest)
+            let (body, alignment, singer) = privateFormat ? privateBody(rest) : vocal(rest)
             // Stripped rather than rebuilt from the runs below: the spacing and punctuation
             // between two words belong to the line, and re-joining the words with single
             // spaces would quietly rewrite a line that never had them.
-            let text = wordStamp.replacing(in: body, with: "").kTrimmed
+            let text = decode(wordStamp.replacing(in: body, with: "")).kTrimmed
             // Trailing whitespace is not a space after the last word: it would turn the
             // gluing on for a line that has no spaces anywhere else.
-            let words = wordRuns(body.kTrimmedEnd)
-            return stamps.map { time -> LyricLine in
+            let words = wordRuns(body.kTrimmedEnd, decode: decode)
+            for time in stamps {
                 let shift = words.first.map { wordShiftMs(copy: time, of: stamps, firstWordMs: $0.startMs) } ?? 0
-                return LyricLine(
+                let line = LyricLine(
                     timeMs: time,
                     text: text,
-                    words: words.map { LyricWord(startMs: $0.startMs + shift, endMs: $0.endMs + shift, text: $0.text) },
+                    words: words.map { $0.shifted(by: shift) },
                     alignment: alignment
                 )
+                rows.append((line, singer))
             }
-        }.kSortedBy(\.timeMs)
+        }
+        rows = rows.kSortedBy(\.line.timeMs)
+        let sides = lineAlignments(singers: rows.map(\.singer), types: [:])
+        var all = rows.map(\.line)
+        for i in rows.indices where rows[i].singer != nil { all[i].alignment = sides[i] }
 
         let kept = all.enumerated().filter { index, line in
             if !line.isGap { return true }
@@ -79,6 +117,21 @@ public enum LRCFormat {
         copy - (stamps.filter { $0 <= firstWordMs }.max() ?? stamps.min() ?? copy)
     }
 
+    private static func privateBody(_ rest: String) -> (String, LyricAlignment, String?) {
+        let (body, alignment) = strippingAlignmentMarker(rest)
+        return (body, alignment, nil)
+    }
+
+    private static let voiceTag = LyricsRegex(#"^([vV][0-9]+):"#)
+
+    static func vocal(_ raw: String) -> (text: String, alignment: LyricAlignment, singer: String?) {
+        let rest = raw.kTrimmedStart
+        let (body, alignment) = strippingAlignmentMarker(rest)
+        let text = body.kTrimmedStart
+        guard let voice = voiceTag.firstMatch(in: text) else { return (text, alignment, nil) }
+        return (text.kSubstring(from: voice.end).kTrimmedStart, alignment, voice.groupValues[1].lowercased())
+    }
+
     /// Strip the alignment marker written by `enhancedLRC` and return the clean body with
     /// the recovered alignment. The marker is `<R>` — a word-stamp-looking token that never
     /// appears in genuine A2 output — at the very start of the body.
@@ -98,7 +151,7 @@ public enum LRCFormat {
     ///
     /// Empty for a plain line, which is what keeps `isWordSynced` honest — a line-synced
     /// source stays line-synced through this.
-    private static func wordRuns(_ body: String) -> [LyricWord] {
+    private static func wordRuns(_ body: String, decode: (String) -> String) -> [LyricWord] {
         let marks = wordStamp.allMatches(in: body)
         let starts = marks.map { milliseconds($0.groupValues[1], $0.groupValues[2], $0.groupValues[3]) }
         // The next run's stamp is this one's end, including when that run is the closing
@@ -108,7 +161,7 @@ public enum LRCFormat {
             TimedRun(
                 startMs: starts[index],
                 endMs: starts.kGet(index + 1) ?? starts[index],
-                raw: body.kSubstring(marks[index].end, marks.kGet(index + 1)?.start ?? body.kLength)
+                raw: decode(body.kSubstring(marks[index].end, marks.kGet(index + 1)?.start ?? body.kLength))
             )
         })
     }
@@ -164,12 +217,15 @@ public enum LRCFormat {
     /// lyrics field, where every other player looks, and this to `wordLyricsField`. That is
     /// what lets a downloaded song light up word by word offline.
     ///
-    /// Empty when nothing here is word-synced. Each line closes with a bare `<stamp>` at its
-    /// end, which is what carries `LyricLine.endMs` across.
+    /// Empty when the plain field preserves the words, timings and duet sides. A bare closing
+    /// stamp carries the end time of each word-synced line.
     public static func enhancedLRC(from lines: [LyricLine]) -> String {
         if lines.isEmpty { return "" }
-        if !lines.contains(where: { $0.isWordSynced || $0.background?.isWordSynced == true }) { return "" }
-        return lines.kSortedBy(\.timeMs).map { stampText($0.timeMs) + $0.enhancedBody }.joined(separator: "\n")
+        guard lines.contains(where: {
+            $0.isWordSynced || $0.background?.isWordSynced == true || $0.alignment == .end
+                || $0.flattenedText.hasPrefix(alignmentMarker) || wordStamp.firstMatch(in: $0.flattenedText) != nil
+        }) else { return "" }
+        return escapedHeader + lines.kSortedBy(\.timeMs).map { stampText($0.timeMs) + $0.enhancedBody }.joined(separator: "\n")
     }
 
     /// `[mm:ss.xx]`, in centiseconds — the two-digit fraction, which has the widest support.
@@ -207,10 +263,10 @@ extension LyricLine {
     /// vocal rides along on the end, keeping its own stamps.
     fileprivate var enhancedBody: String {
         let runs = timedRuns
-        if runs.isEmpty { return flattenedText }
         var out = ""
         // Emit an RTL marker so the offline reader can restore vocal alignment.
         if alignment == .end { out += LRCFormat.alignmentMarker }
+        if runs.isEmpty { return out + Self.escapedBody(flattenedText) }
         // Clamped to run forwards. A background vocal legitimately starts partway through
         // the lead it answers, so concatenating the two can hand us a stamp earlier than the
         // one before it — and a reader taking each run's end from the next one's start would
@@ -218,12 +274,18 @@ extension LyricLine {
         var previous = timeMs
         for (index, word) in runs.enumerated() {
             let start = max(word.startMs, previous)
-            out += LRCFormat.wordStampText(start) + word.text
+            out += LRCFormat.wordStampText(start) + Self.escapedBody(word.text)
             if index != runs.count - 1 { out += " " }
             previous = start
         }
         out += LRCFormat.wordStampText(max(runs.map(\.endMs).max() ?? previous, previous))
         return out
+    }
+
+    /// Keep literal entities and stamp-like text intact when the private field is read back.
+    private static func escapedBody(_ text: String) -> String {
+        text.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
     }
 
     /// The line's words, the answering vocal's after them — or nothing, when the lead has no

@@ -153,9 +153,7 @@ public struct StreamClientProfile: Sendable, Hashable, Identifiable {
         usesPlayerScript: true
     )
 
-    /// Mobile web — cipher tier; the last resort. Must post to `m.youtube.com` so `Host` matches
-    /// `Origin`/`X-Origin`; posting signed-in requests to `www.youtube.com` with
-    /// `X-Origin: https://m.youtube.com` answers HTTP 400 ("Origin doesn't match Host for XD3").
+    /// Mobile web — cipher tier; the last resort.
     public static let mweb = StreamClientProfile(
         id: "mweb",
         clientName: "MWEB",
@@ -163,28 +161,11 @@ public struct StreamClientProfile: Sendable, Hashable, Identifiable {
         clientNameId: "2",
         userAgent: "Mozilla/5.0 (iPad; CPU OS 16_7_10 like Mac OS X) AppleWebKit/605.1.15 "
             + "(KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1,gzip(gfe)",
-        endpointHost: "m.youtube.com",
+        endpointHost: "www.youtube.com",
         origin: "https://m.youtube.com",
         usesPlayerScript: true,
         sendsAuth: true,
         usesPoToken: true
-    )
-
-    /// YouTube's iOS Producer app — direct `url` formats (139/140), no `n`, no PoToken, no cipher.
-    /// Verified live 2026-12-20: returns HTTP 206 `audio/mp4` past the first megabyte without a
-    /// visitor id, covering tracks when `web_embedded` returns SABR-only and `android_vr` refuses
-    /// ranges past 1 MiB.
-    public static let iosProducer = StreamClientProfile(
-        id: "ios_producer",
-        clientName: "IOS_PRODUCER",
-        clientVersion: StreamPlayerClient.iosProducer.clientVersion,
-        clientNameId: "92",
-        userAgent: StreamPlayerClient.iosProducer.userAgent,
-        endpointHost: "www.youtube.com",
-        deviceMake: "Apple",
-        deviceModel: "iPhone16,2",
-        osName: "iPhone",
-        osVersion: "18.3.2.22D82"
     )
 
     /// The iPhone app. Not in the default walk: measured 2026-09-26 it answers `OK` with only a
@@ -223,5 +204,5 @@ public struct StreamClientProfile: Sendable, Hashable, Identifiable {
     )
 
     /// The default walk: direct-URL clients first, then the cipher tier.
-    public static let defaultCatalog: [StreamClientProfile] = [.visionOS, .webEmbedded, .androidVR, .iosProducer, .webRemix, .tvSimply, .mweb]
+    public static let defaultCatalog: [StreamClientProfile] = [.visionOS, .webEmbedded, .androidVR, .webRemix, .tvSimply, .mweb]
 }

@@ -25,11 +25,11 @@ import Foundation
 import os
 
 /// Produces ``TrackAnalysis`` for tracks that are about to be mixed, and hands it to
-/// ``TransitionPlanner``.
+/// ``MixPlanner``.
 ///
 /// ``analysis(for:)`` is called from the crossfade watcher every tick, so it never blocks or
 /// computes: it returns what is already known, and an unanalysed track simply reads as no
-/// evidence, which the policy ladder answers with a plain fade.
+/// evidence, which the planner answers with a plain fade.
 ///
 /// Analysis runs one track at a time, off the caller's thread, in up to two passes per track:
 /// a head-only pass over whatever opening of a still-downloading track is cached (beat grid and
@@ -42,9 +42,17 @@ import os
 public final class TrackAnalyzer: @unchecked Sendable {
     private static let logger = Logger(subsystem: "com.music.bitchord", category: "Automix")
 
-    /// What an unmeasured instant reads as. Below the policy's vocal threshold by design, so
-    /// absence of measurement is never mistaken for absence of a vocal, or for the presence of one.
-    static let neutralVocal = 0.5
+    /// What an unmeasured instant reads as: below ``TrackAnalysis/vocalActiveThreshold`` by design,
+    /// so unmeasured material never reads as singing.
+    static let neutralVocal = 0.2
+
+    /// How many model windows cover the opening (what a song is mixed in on) and the ending (what
+    /// it is mixed out on).
+    static let headModelWindows = 2.0
+    static let tailModelWindows = 3.0
+
+    /// How far neighbouring model windows overlap, so a beat at the seam is seen from both sides.
+    static let windowOverlapSeconds = 1.0
 
     /// How much more than the average-bitrate estimate of the opening window to insist on before
     /// decoding it: the container header, and an opening rarely at its own average bitrate.
@@ -82,6 +90,7 @@ public final class TrackAnalyzer: @unchecked Sendable {
     private let store: AutomixAnalysisStore?
     private let catalogMatcher: AutomixCatalogMatcher?
     private let isStoppedProvider: @Sendable () -> Bool
+    private let isHot: @Sendable () -> Bool
     private let budget: @Sendable () -> AutomixAnalysisBudget
     private let tracker: BeatTracker
     private let vocals: VocalTracker
@@ -121,18 +130,21 @@ public final class TrackAnalyzer: @unchecked Sendable {
     ///   - isStopped: read fresh at every entry point and between stages. While true, nothing is
     ///     started and work in flight is abandoned — a Listen Together party never mixes, so
     ///     measuring for it is pure cost.
+    ///   - isHot: read on every request. While true, no new pass starts.
     ///   - budget: the analysis CPU budget, read per model session and per job.
     public init(
         renditions: AutomixRenditionProvider? = nil,
         store: AutomixAnalysisStore? = AutomixAnalysisStore(),
         catalogMatcher: AutomixCatalogMatcher? = nil,
         isStopped: @escaping @Sendable () -> Bool = { false },
+        isHot: @escaping @Sendable () -> Bool = { TrackAnalyzer.deviceIsHot },
         budget: @escaping @Sendable () -> AutomixAnalysisBudget = { .balanced }
     ) {
         self.renditions = renditions
         self.store = store
         self.catalogMatcher = catalogMatcher
         self.isStoppedProvider = isStopped
+        self.isHot = isHot
         self.budget = budget
         self.tracker = BeatTracker(threads: { budget().inferenceThreads })
         self.vocals = VocalTracker(threads: { budget().inferenceThreads })
@@ -143,6 +155,7 @@ public final class TrackAnalyzer: @unchecked Sendable {
         store: AutomixAnalysisStore?,
         catalogMatcher: AutomixCatalogMatcher?,
         isStopped: @escaping @Sendable () -> Bool,
+        isHot: @escaping @Sendable () -> Bool = { false },
         budget: @escaping @Sendable () -> AutomixAnalysisBudget,
         beatModelURL: URL?,
         vocalModelURL: URL?
@@ -151,12 +164,18 @@ public final class TrackAnalyzer: @unchecked Sendable {
         self.store = store
         self.catalogMatcher = catalogMatcher
         self.isStoppedProvider = isStopped
+        self.isHot = isHot
         self.budget = budget
         self.tracker = BeatTracker(modelURL: beatModelURL, threads: { budget().inferenceThreads })
         self.vocals = VocalTracker(modelURL: vocalModelURL, threads: { budget().inferenceThreads })
     }
 
     private var stopped: Bool { isStoppedProvider() || withLock { released } }
+
+    /// Whether the system has asked apps to shed load; see ``request(trackId:uri:durationSeconds:)``.
+    public static var deviceIsHot: Bool {
+        ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
+    }
 
     private func withLock<T>(_ body: () -> T) -> T {
         lock.lock()
@@ -167,7 +186,7 @@ public final class TrackAnalyzer: @unchecked Sendable {
     // MARK: - Reading
 
     /// What is known about `trackId` right now: never a computation, never a block. An empty
-    /// analysis for anything not yet finished, which the policy reads as no evidence.
+    /// analysis for anything not yet finished, which the planner reads as no evidence.
     public func analysis(for trackId: String) -> TrackAnalysis {
         withLock { results[trackId] } ?? TrackAnalysis(trackId: trackId)
     }
@@ -204,11 +223,19 @@ public final class TrackAnalyzer: @unchecked Sendable {
         // match on the network for a track that will never be mixed.
         if stopped { return }
         if isAnalysing(trackId) { return }
-        guard let analysisURI = analysisURI(for: trackId, playbackURI: uri) else { return }
-
-        // Queued before the cache is even consulted, so a track measured in an earlier session
-        // short-circuits the whole path rather than being re-earned from evicted audio.
+        // A pass is tens of seconds of decoding and inference, and on a device already throttled
+        // it is the load that keeps it hot. Restoring a stored result costs nothing; anything
+        // unmeasured gets a plain crossfade and is asked for again on a later tick. A pass
+        // already running finishes.
+        if isHot() {
+            restoreOnce(trackId)
+            return
+        }
+        // Queued before the cache is even consulted, and before the source is resolved, so a track
+        // measured in an earlier session short-circuits the whole path rather than being re-earned
+        // from evicted audio, even when its catalogue match is offline or missing.
         restoreOnce(trackId)
+        guard let analysisURI = analysisURI(for: trackId, playbackURI: uri) else { return }
 
         let local = AutomixLocalAudioSource.isLocal(analysisURI)
         let videoId = analysisURI.automixQueryParameter("v")
@@ -422,9 +449,16 @@ public final class TrackAnalyzer: @unchecked Sendable {
         }
 
         for candidate in complete {
-            guard let length = await AutomixAudioDecoder.containerDuration(of: candidate.fileURL), length > 0 else { continue }
+            guard let length = await AutomixAudioDecoder.containerDuration(of: candidate.fileURL), length > 0 else {
+                // Complete, so no more bytes are coming to make its header readable.
+                _ = withLock { badRenditions.insert(candidate.key) }
+                continue
+            }
             if abs(length - durationSeconds) > Self.renditionDurationTolerance {
                 Self.logger.debug("Rendition \(candidate.key, privacy: .public) rejected for \(trackId, privacy: .public): \(length)s against \(durationSeconds)s expected")
+                // Written off rather than merely skipped: the length is a property of the file, so
+                // every later tick would read the same header and reach the same answer.
+                _ = withLock { badRenditions.insert(candidate.key) }
                 continue
             }
             if candidate.key != own {
@@ -552,7 +586,9 @@ public final class TrackAnalyzer: @unchecked Sendable {
             pickupTime: entry?.pickupTime,
             introEndTime: entry?.introEndTime ?? 0,
             mixInTime: entry?.mixInTime ?? 0,
-            mixInCandidates: entry?.mixInCandidates ?? []
+            mixInCandidates: entry?.mixInCandidates ?? [],
+            headBeats: grid.map { BeatSide(beats: $0.beats, downbeats: $0.downbeats, bpm: $0.bpm, confidence: $0.beatConfidence) },
+            levelWindows: head.levelWindow.map { [$0] } ?? []
         )
     }
 
@@ -648,40 +684,47 @@ public final class TrackAnalyzer: @unchecked Sendable {
         if structural.decodedShort { return WholeTrack(decodedShort: true) }
         guard let features = structural.features else { return WholeTrack(analysis: empty(trackId, effectiveDuration)) }
 
-        // Pass 2 (models): the beat grid and the vocal mask over the head and tail only. A
+        // Pass 2 (models): the beat grid and the vocals over the opening and the ending only. A
         // transition reads the tail of the outgoing track and the head of the incoming one, and a
         // track is both of those at different moments; the middle is never decoded for this.
-        let window = BeatTracker.windowSeconds
-        let tailStart = max(0, effectiveDuration - window)
-        let head = await region(copy.url, from: 0, to: min(window, effectiveDuration), features: features)
-        if stopped { return WholeTrack() }
-        let tail = tailStart > window / 2
-            ? await region(copy.url, from: tailStart, to: effectiveDuration, features: features)
-            : nil
-        // An abort during the tail leaves `tail` nil, which is indistinguishable from a window the
-        // models found nothing in; a result assembled from a half-finished analysis is worse than none.
+        let span = modelWindowSeconds
+        let overlap = Self.windowOverlapSeconds
+        // Spans the windows tile exactly, overlaps included: one window more is a whole extra pass
+        // of both models.
+        let headEnd = min(effectiveDuration, Self.headModelWindows * span - (Self.headModelWindows - 1) * overlap)
+        let tailStart = max(0, effectiveDuration - (Self.tailModelWindows * span - (Self.tailModelWindows - 1) * overlap))
+        var regions: [Region] = []
+        for window in Self.modelWindows(headEnd: headEnd, tailStart: tailStart, duration: effectiveDuration, span: span) {
+            // An abort leaves a window missing, which is indistinguishable from one the models found
+            // nothing in; a result assembled from a half-finished analysis is worse than none.
+            if stopped { return WholeTrack() }
+            if let region = await region(copy.url, from: window.lowerBound, to: window.upperBound, features: features) {
+                regions.append(region)
+            }
+        }
         if stopped { return WholeTrack() }
 
-        let headGrid = head?.grid
-        let tailGrid = tail?.grid
+        let beats = Self.seamBeats(regions)
+        let headSide = Self.beatSide(beats, from: 0, to: headEnd)
+        let tailSide = Self.beatSide(beats, from: tailStart, to: effectiveDuration)
         // The tail governs where the outgoing track is mixed out, so it takes precedence; the head
         // is what a track uses when it is the *incoming* side of a different transition.
-        let leading = tailGrid ?? headGrid
+        let leading = tailSide ?? headSide
 
-        Self.logger.debug("Analysed \(trackId, privacy: .public): bpm=\(leading?.bpm ?? features.bpm) conf=\(leading?.beatConfidence ?? features.beatConfidence) key=\(features.key, privacy: .public) contentEnd=\(features.contentEndTime) vocalMask=\(head?.vocalMask != nil || tail?.vocalMask != nil ? "model" : "dsp", privacy: .public)")
+        Self.logger.debug("Analysed \(trackId, privacy: .public): bpm=\(leading?.bpm ?? features.bpm) conf=\(leading?.confidence ?? features.beatConfidence) key=\(features.key, privacy: .public) contentEnd=\(features.contentEndTime) windows=\(regions.count) vocalMask=\(regions.contains { $0.vocalMask != nil } ? "model" : "dsp", privacy: .public)")
 
-        var downbeats = (headGrid?.downbeats ?? []) + (tailGrid?.downbeats ?? [])
+        var downbeats = (headSide?.downbeats ?? []) + (tailSide?.downbeats ?? [])
         if downbeats.isEmpty { downbeats = features.downbeats }
         return WholeTrack(analysis: TrackAnalysis(
             status: TrackAnalysis.statusReady,
             trackId: trackId,
             duration: effectiveDuration,
             bpm: leading?.bpm ?? features.bpm,
-            beatInterval: leading?.beatInterval ?? features.beatInterval,
-            beatConfidence: leading?.beatConfidence ?? features.beatConfidence,
+            beatInterval: leading.map { 60 / $0.bpm } ?? features.beatInterval,
+            beatConfidence: leading?.confidence ?? features.beatConfidence,
             downbeats: downbeats.sorted(),
             phraseBoundaries: features.phraseBoundaries,
-            firstBeat: headGrid?.firstBeat ?? features.firstBeat,
+            firstBeat: headSide?.beats.first ?? features.firstBeat,
             key: features.key,
             keyConfidence: features.keyConfidence,
             audibleStartTime: features.audibleStartTime,
@@ -695,22 +738,97 @@ public final class TrackAnalyzer: @unchecked Sendable {
             mixOutCandidates: features.mixOutCandidates,
             energyCurve: features.energyCurve,
             lowEnergyCurve: features.lowEnergyCurve,
-            // The model's mask where it ran, the DSP heuristic's where it didn't: the policy reads
-            // an absent mask and a neutral one identically, so a failed model pass would otherwise
-            // silently discard the estimate the DSP pass already had.
-            vocalActivityMask: Self.mergeMasks(size: features.energyCurve.count, head: head?.vocalMask, tail: tail?.vocalMask)
-                ?? features.vocalActivityMask,
-            vocalProbability: features.vocalProbability
+            // The model's mask where it ran, the DSP heuristic's where it didn't: an absent mask and
+            // a neutral one read identically, so a failed model pass would otherwise silently
+            // discard the estimate the DSP pass already had.
+            vocalActivityMask: Self.mergeMasks(size: features.energyCurve.count, regions.compactMap(\.vocalMask))
+                ?? features.vocalActivityMask.map(TrackAnalysis.heuristicVocalOnModelScale),
+            vocalProbability: features.vocalProbability,
+            headBeats: headSide,
+            tailBeats: tailSide,
+            vocalWindows: regions.compactMap(\.vocalWindow),
+            levelWindows: regions.compactMap(\.levelWindow)
         ))
     }
 
     /// Everything a decoded region contributes, once its audio has been let go of.
-    private struct Region {
+    struct Region {
         var grid: BeatTracker.Grid?
         var vocalMask: [Double]?
         /// What was actually decoded, which for a partially cached file is not what was asked for.
         var seconds: Double
         var features: TrackFeatures.Features?
+        /// Where the decode really began.
+        var start = 0.0
+        /// The vocal model's raw output over this window.
+        var vocalWindow: CurveWindow?
+        var levelWindow: CurveWindow?
+    }
+
+    /// Seconds of audio one model window covers: the vocal model's fixed input, the shorter of the
+    /// two models', so one window is exactly one inference of each.
+    private var modelWindowSeconds: Double { vocals.isConfigured ? Self.vocalWindowSeconds : BeatTracker.windowSeconds }
+
+    /// Two frames of margin absorb the ±1 sample a rate conversion can land on.
+    private static let vocalWindowSeconds =
+        Double(VocalTracker.fixedFrames - 2) * Double(VocalSpectrogram.hop) / VocalSpectrogram.sampleRate
+
+    /// The windows the models run over: the opening up to `headEnd` and the ending from `tailStart`,
+    /// each at most `span` long and overlapping its neighbour. A short track, where the two spans
+    /// meet, is covered once.
+    static func modelWindows(headEnd: Double, tailStart: Double, duration: Double, span: Double) -> [Range<Double>] {
+        let spans: [Range<Double>] = tailStart <= headEnd ? [0 ..< duration] : [0 ..< headEnd, tailStart ..< duration]
+        return spans.flatMap { part -> [Range<Double>] in
+            let (from, to) = (part.lowerBound, part.upperBound)
+            let length = to - from
+            if length < 1 { return [] }
+            if length <= span { return [from ..< to] }
+            // As few windows as cover the span with at least the overlap between neighbours, spread
+            // evenly from its start to its end.
+            let count = Int(((length - windowOverlapSeconds) / (span - windowOverlapSeconds) - 1e-6).rounded(.up))
+            let stride = (length - span) / Double(count - 1)
+            return (0 ..< count).map { index in
+                let start = from + Double(index) * stride
+                return start ..< min(to, start + span)
+            }
+        }
+    }
+
+    /// One beat list across the windows: at each overlap, the earlier window's beats before its
+    /// midpoint and the later one's after it. `bpm` is unset; ``beatSide(_:from:to:)`` measures it.
+    static func seamBeats(_ regions: [Region]) -> BeatSide {
+        let graded = regions.compactMap { region in region.grid.map { (region, $0) } }.sorted { $0.0.start < $1.0.start }
+        var all = BeatSide(beats: [], downbeats: [], bpm: 0, confidence: 0)
+        var weighted = 0.0
+        for (index, (region, grid)) in graded.enumerated() {
+            let end = region.start + region.seconds
+            var from = -Double.infinity, until = Double.infinity
+            if index > 0 {
+                let previous = graded[index - 1].0
+                let seam = (previous.start + previous.seconds + region.start) / 2
+                if seam > region.start { from = seam }
+            }
+            if index + 1 < graded.count {
+                let seam = (end + graded[index + 1].0.start) / 2
+                if seam < end { until = seam }
+            }
+            let kept = grid.beats.filter { $0 >= from && $0 < until }
+            all.beats += kept
+            all.downbeats += grid.downbeats.filter { $0 >= from && $0 < until }
+            weighted += grid.beatConfidence * Double(kept.count)
+        }
+        if !all.beats.isEmpty { all.confidence = weighted / Double(all.beats.count) }
+        all.beats.sort()
+        all.downbeats.sort()
+        return all
+    }
+
+    /// The model's grid over `from...to`, or nil where it found too few beats there.
+    static func beatSide(_ all: BeatSide, from: Double, to: Double) -> BeatSide? {
+        let beats = all.beats.filter { $0 >= from && $0 <= to }
+        let bpm = BeatTracker.tempoFromBeats(beats)
+        guard bpm > 0 else { return nil }
+        return BeatSide(beats: beats, downbeats: all.downbeats.filter { $0 >= from && $0 <= to }, bpm: bpm, confidence: all.confidence)
     }
 
     /// Decodes one stereo region and runs both models over it, returning only their results. The
@@ -746,11 +864,18 @@ public final class TrackAnalyzer: @unchecked Sendable {
                 deriveFeatures: deriveFeatures,
                 modelInput: tracker.isConfigured
             )
+            let start = stereo.startSeconds
+            let vocalWindow = features == nil ? nil : Self.vocalWindow(stereo, vocals: vocals)
             return Region(
-                grid: forModel.flatMap { tracker.track($0, offsetSeconds: stereo.startSeconds) },
-                vocalMask: features.flatMap { Self.vocalMask(stereo, features: $0, actualStart: stereo.startSeconds, vocals: vocals) },
+                grid: forModel.flatMap { tracker.track($0, offsetSeconds: start) },
+                vocalMask: vocalWindow.flatMap { Self.vocalMask($0, over: features?.energyCurve ?? []) },
                 seconds: seconds,
-                features: derived
+                features: derived,
+                start: start,
+                vocalWindow: vocalWindow,
+                // Every region, the head pass's included: it is what says where a song's sound
+                // really starts, and it costs one pass over the samples.
+                levelWindow: Self.levelWindow(left: stereo.left, right: stereo.right, sampleRate: stereo.sampleRate, start: start)
             )
         }
     }
@@ -783,45 +908,51 @@ public final class TrackAnalyzer: @unchecked Sendable {
         return (forModel, derived)
     }
 
-    /// A vocal-presence value for every point on the energy curve, filled only where the model
-    /// actually ran. Everywhere else stays at ``neutralVocal``, below the policy's threshold, so
-    /// unmeasured material can never trip vocal logic in either direction.
-    private static func vocalMask(
-        _ stereo: AutomixAudioDecoder.StereoPCM,
-        features: TrackFeatures.Features,
-        actualStart: Double,
-        vocals: VocalTracker
-    ) -> [Double]? {
-        let curve = features.energyCurve
-        // Android asks whether the native front end loaded; here the equivalent question is
-        // whether there is a model to run, asked before the channels are copied and resampled.
-        if curve.isEmpty || !vocals.isConfigured { return nil }
-
-        // The beat model's window is longer than the vocal model's fixed input, so the region is
-        // trimmed rather than refused. Two frames of margin absorb the ±1 sample a rate conversion
-        // can land on.
-        let maxSeconds = Double(VocalTracker.fixedFrames - 2) * Double(VocalSpectrogram.hop) / VocalSpectrogram.sampleRate
-        let maxSamples = min(Int(maxSeconds * stereo.sampleRate), stereo.left.count)
-        if maxSamples <= 0 { return nil }
-        let left = maxSamples < stereo.left.count ? Array(stereo.left.prefix(maxSamples)) : stereo.left
-        let right = maxSamples < stereo.right.count ? Array(stereo.right.prefix(maxSamples)) : stereo.right
-
-        guard let values = vocals.track(left: left, right: right, sampleRate: stereo.sampleRate) else { return nil }
-
-        var mask = [Double](repeating: neutralVocal, count: curve.count)
-        for index in curve.indices {
-            let frame = Int((curve[index].time - actualStart) * VocalSpectrogram.frameRate)
-            if values.indices.contains(frame) { mask[index] = Double(values[frame]) }
+    /// The level over a region, in frames of 1 / ``CurveWindow/levelFrameRate`` seconds. Every
+    /// fourth sample: plenty for a level, and a quarter of the reads.
+    static func levelWindow(left: [Float], right: [Float], sampleRate: Double, start: Double) -> CurveWindow? {
+        let frame = Int(sampleRate / CurveWindow.levelFrameRate)
+        guard frame > 0, left.count >= frame else { return nil }
+        let values = (0 ..< left.count / frame).map { index -> Float in
+            var sum = 0.0, count = 0.0
+            for sample in stride(from: index * frame, to: (index + 1) * frame, by: 4) {
+                let mixed = Double((left[sample] + right[sample]) * 0.5)
+                sum += mixed * mixed
+                count += 1
+            }
+            return Float(CurveWindow.level(fromRMS: (sum / count).squareRoot()))
         }
-        return mask
+        return CurveWindow(startTime: start, frameRate: CurveWindow.levelFrameRate, values: values)
     }
 
-    /// Overlays the head and tail masks onto one full-length curve, or nil when neither ran —
-    /// which the caller answers by keeping the DSP heuristic.
-    static func mergeMasks(size: Int, head: [Double]?, tail: [Double]?) -> [Double]? {
-        if size <= 0 || (head == nil && tail == nil) { return nil }
+    /// The vocal model's output over a region. The model refuses anything wider than its graph, so
+    /// a region that came back a little long is trimmed.
+    private static func vocalWindow(_ stereo: AutomixAudioDecoder.StereoPCM, vocals: VocalTracker) -> CurveWindow? {
+        // Asked before the channels are copied and resampled.
+        guard vocals.isConfigured else { return nil }
+        let count = min(Int(vocalWindowSeconds * stereo.sampleRate), stereo.left.count, stereo.right.count)
+        guard count > 0,
+              let values = vocals.track(left: Array(stereo.left[..<count]), right: Array(stereo.right[..<count]), sampleRate: stereo.sampleRate)
+        else { return nil }
+        return CurveWindow(startTime: stereo.startSeconds, frameRate: VocalSpectrogram.frameRate, values: values)
+    }
+
+    /// A vocal-presence value for every point on the energy curve, filled only where the model
+    /// actually ran. Everywhere else stays at ``neutralVocal``.
+    static func vocalMask(_ window: CurveWindow, over curve: [EnergySample]) -> [Double]? {
+        if curve.isEmpty { return nil }
+        return curve.map { sample in
+            let frame = Int((sample.time - window.startTime) * window.frameRate)
+            return sample.time >= window.startTime && window.values.indices.contains(frame) ? Double(window.values[frame]) : neutralVocal
+        }
+    }
+
+    /// Overlays every window's mask onto one full-length curve, or nil when none ran, which the
+    /// caller answers by keeping the DSP heuristic.
+    static func mergeMasks(size: Int, _ masks: [[Double]]) -> [Double]? {
+        if size <= 0 || masks.isEmpty { return nil }
         var merged = [Double](repeating: neutralVocal, count: size)
-        for source in [head, tail].compactMap({ $0 }) {
+        for source in masks {
             for index in merged.indices where index < source.count && source[index] != neutralVocal {
                 merged[index] = source[index]
             }
@@ -844,6 +975,48 @@ public final class TrackAnalyzer: @unchecked Sendable {
                 continuation.resume(returning: UncheckedSendable(work.value()).value)
             }
         }
+    }
+
+    // MARK: - The mix view
+
+    /// A three-band waveform of `start..<end` seconds of `trackId`, read off the copy its analysis
+    /// measured, or nil when there is no such copy to read. Decodes that stretch only, and stops when
+    /// its task is cancelled.
+    public func mixWaveform(
+        trackId: String, uri: URL, durationSeconds: Double, from start: Double, to end: Double
+    ) async -> MixWaveform.Bands? {
+        // Not `analysisURI(for:playbackURI:)`: that starts a catalogue search, and this only wants
+        // what analysis already settled on.
+        let isResolved = uri.automixQueryParameter("v") != nil || uri.host != "source"
+        guard !stopped, let uri = isResolved ? uri : withLock({ sourceAnalysisURIs[trackId] }) else { return nil }
+        let cancelled = OSAllocatedUnfairLock(initialState: false)
+        let abort: @Sendable () -> Bool = { [weak self] in self?.stopped ?? true || cancelled.withLock { $0 } }
+        return await withTaskCancellationHandler {
+            let whole = await copyToRead(trackId: trackId, uri: uri, durationSeconds: durationSeconds)
+            guard let copy = whole ?? openingCopy(trackId: trackId, uri: uri, until: end, durationSeconds: durationSeconds), !abort() else { return nil }
+            let read = await AutomixLocalAudioSource.withAccess(to: copy.url) {
+                await MixWaveform.read(copy.url, from: start, to: end, abort: abort)
+            }
+            guard let read else { return nil }
+            // The opening of a song still downloading: a wave that stops partway would read as silence.
+            if whole == nil, read.decodedTo < end - Self.windowOverlapSeconds { return nil }
+            return read.bands
+        } onCancel: {
+            cancelled.withLock { $0 = true }
+        }
+    }
+
+    /// The part-downloaded copy a head pass measured `trackId` from, once it should reach `end`.
+    private func openingCopy(trackId: String, uri: URL, until end: Double, durationSeconds: Double) -> Copy? {
+        let (isHead, bad) = withLock { (provisional.contains(trackId), badRenditions) }
+        guard isHead, let renditions else { return nil }
+        let videoId = uri.automixQueryParameter("v")
+        return renditions.renditions(of: uri)
+            .first {
+                AutomixAnalysisSource.isCanonicalYouTubeRendition(videoId: videoId, cacheKey: $0.key) && !bad.contains($0.key)
+                    && headSeconds(of: $0, durationSeconds: durationSeconds) >= end
+            }
+            .map { Copy(key: $0.key, rendition: $0, url: $0.fileURL) }
     }
 
     /// Stops everything: queued work is dropped, work in flight is abandoned at its next check,

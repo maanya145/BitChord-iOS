@@ -1,6 +1,7 @@
 import Foundation
 import JavaScriptCore
 import BitChordCore
+import os
 
 // Ports data/sources/module/QuickJsExecutor.kt with JavaScriptCore in place of QuickJS (PORTING §4).
 //
@@ -21,6 +22,7 @@ import BitChordCore
 final class ModuleScriptEngine: @unchecked Sendable {
     private let context: JSContext
     private let lastError = LockedBox<String?>(nil)
+    private let nativeTasks = NativeTasks()
 
     /// Evaluates the polyfills and `jsCode`; throws when the module's own initialisation throws.
     init(jsCode: String, fetchBase: String, session: URLSession) throws {
@@ -33,7 +35,7 @@ final class ModuleScriptEngine: @unchecked Sendable {
             lastError.value = exception?.toString()
         }
         Self.bindConsole(context)
-        Self.bindNative(context, fetchBase: fetchBase, session: session)
+        Self.bindNative(context, fetchBase: fetchBase, session: session, tasks: nativeTasks)
         context.evaluateScript(Self.webShims)
         context.evaluateScript(Self.polyfills)
         if let failure = lastError.take() { throw ModuleScriptError.engine("polyfills failed: \(failure)") }
@@ -80,7 +82,8 @@ final class ModuleScriptEngine: @unchecked Sendable {
 
         let gate = ResumeOnce<Result<String, Error>>()
         let timer = Task {
-            try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+            do { try await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000)) }
+            catch { return }
             gate.resume(with: .failure(ModuleScriptError.timedOut(functionName)))
         }
         defer { timer.cancel() }
@@ -107,6 +110,39 @@ final class ModuleScriptEngine: @unchecked Sendable {
 
     // MARK: Bindings
 
+    /// Only the engine owns this registry. JS callbacks retain the context, so the
+    /// bindings must reference the registry weakly for disposal to cancel long timers.
+    private final class NativeTasks: Sendable {
+        private let pending = OSAllocatedUnfairLock(initialState: [UUID: Task<Void, Never>]())
+
+        func start(resolve: JSValue?, reject: JSValue? = nil, work: @escaping @Sendable () async throws -> String) {
+            let id = UUID()
+            // Keep the promise callbacks together for one handoff. Only the
+            // completing task uses them, outside the registry lock.
+            let callbacks = LockedBox<(resolve: JSValue?, reject: JSValue?)?>((resolve, reject))
+            pending.withLock { tasks in
+                tasks[id] = Task { [weak self] in
+                    defer { self?.pending.withLock { $0[id] = nil } }
+                    do {
+                        try Task.checkCancellation()
+                        let answer = try await work()
+                        guard !Task.isCancelled else { return }
+                        callbacks.take()?.resolve?.call(withArguments: [answer])
+                    } catch {
+                        guard !Task.isCancelled, let reject = callbacks.take()?.reject else { return }
+                        let reason = JSValue(newErrorFromMessage: error.localizedDescription, in: reject.context)
+                        reject.call(withArguments: [reason as Any])
+                    }
+                }
+            }
+        }
+
+        deinit {
+            let tasks = pending.withLock { $0.values }
+            for task in tasks { task.cancel() }
+        }
+    }
+
     private static func bindConsole(_ context: JSContext) {
         let console = JSValue(newObjectIn: context)
         func line(_ prefix: String, _ log: @escaping (String) -> Void) -> @convention(block) () -> Void {
@@ -125,9 +161,9 @@ final class ModuleScriptEngine: @unchecked Sendable {
     /// `__spine.fetch(url, method, headersJson, body)` → Promise of `{"status","ok","body"}` JSON,
     /// and `__spine.setTimeout(_, ms)` → Promise resolved after `ms`. The web-shaped `fetch()` and
     /// `setTimeout()` in ``webShims`` sit on top, as on Android.
-    private static func bindNative(_ context: JSContext, fetchBase: String, session: URLSession) {
+    private static func bindNative(_ context: JSContext, fetchBase: String, session: URLSession, tasks: NativeTasks) {
         let native = JSValue(newObjectIn: context)
-        let fetch: @convention(block) (JSValue?, JSValue?, JSValue?, JSValue?) -> JSValue? = { url, method, headers, body in
+        let fetch: @convention(block) (JSValue?, JSValue?, JSValue?, JSValue?) -> JSValue? = { [weak tasks] url, method, headers, body in
             guard let context = JSContext.current() else { return nil }
             let rawURL = url.flatMap { $0.isUndefined || $0.isNull ? nil : $0.toString() } ?? ""
             let methodName = method.flatMap { $0.isUndefined || $0.isNull ? nil : $0.toString() } ?? "GET"
@@ -139,19 +175,14 @@ final class ModuleScriptEngine: @unchecked Sendable {
                     return
                 }
                 let target = resolveURL(rawURL, base: fetchBase)
-                Task {
-                    do {
-                        let (status, text) = try await perform(target, method: methodName, headersJSON: headersJSON, body: bodyText, session: session)
-                        let payload: [String: Any] = ["status": status, "ok": (200...299).contains(status), "body": text]
-                        let json = String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
-                        resolve?.call(withArguments: [json])
-                    } catch {
-                        reject?.call(withArguments: [JSValue(newErrorFromMessage: error.localizedDescription, in: context) as Any])
-                    }
+                tasks?.start(resolve: resolve, reject: reject) {
+                    let (status, text) = try await perform(target, method: methodName, headersJSON: headersJSON, body: bodyText, session: session)
+                    let payload: [String: Any] = ["status": status, "ok": (200...299).contains(status), "body": text]
+                    return String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
                 }
             }
         }
-        let sleep: @convention(block) (JSValue?, JSValue?) -> JSValue? = { _, milliseconds in
+        let sleep: @convention(block) (JSValue?, JSValue?) -> JSValue? = { [weak tasks] _, milliseconds in
             guard let context = JSContext.current() else { return nil }
             let delay = max(0, milliseconds?.toDouble() ?? 0)
             return JSValue(newPromiseIn: context) { resolve, _ in
@@ -159,9 +190,9 @@ final class ModuleScriptEngine: @unchecked Sendable {
                 // is the module's own number: sleeping it out would hold the context for a day, and
                 // one past about 1.8e13 ms overflowed UInt64 nanoseconds, which traps.
                 let nanoseconds = delay.isFinite && delay <= 86_400_000 ? UInt64(delay * 1_000_000) : 0
-                Task {
-                    try? await Task.sleep(nanoseconds: nanoseconds)
-                    resolve?.call(withArguments: ["0"])
+                tasks?.start(resolve: resolve) {
+                    try await Task.sleep(nanoseconds: nanoseconds)
+                    return "0"
                 }
             }
         }
@@ -198,7 +229,7 @@ final class ModuleScriptEngine: @unchecked Sendable {
             request.httpBody = Data((body ?? "").utf8)
             if !hasContentType { request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type") }
         }
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.musicSession().data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 200
         let text = String(decoding: data, as: UTF8.self)
         SourcesLog.d("    HTTP \(status) (\(data.count) bytes)")
@@ -430,12 +461,38 @@ actor ModuleScriptPool {
     static let maxModules = 12
     static let enginesPerModule = 3
 
-    private struct Pool {
+    private enum Slot {
+        case ready(ModuleScriptEngine)
+        case build
+    }
+
+    /// Identity distinguishes a reloaded module from calls still finishing on its old pool.
+    /// Accessed only on the ModuleScriptPool actor.
+    private final class Pool {
         let jsCode: String
         let fetchBase: String
-        var free: [ModuleScriptEngine] = []
-        var started = 0
-        var waiters: [CheckedContinuation<ModuleScriptEngine?, Never>] = []
+        var free: [ModuleScriptEngine]
+        var started = 1
+        var waiters: [CheckedContinuation<Slot?, Never>] = []
+
+        init(jsCode: String, fetchBase: String, first: ModuleScriptEngine) {
+            self.jsCode = jsCode
+            self.fetchBase = fetchBase
+            free = [first]
+        }
+
+        /// Hand the claim directly to the oldest waiter, including when the
+        /// engine failed and the waiter needs to build a replacement.
+        func release(_ slot: Slot) {
+            if !waiters.isEmpty {
+                waiters.removeFirst().resume(returning: slot)
+            } else {
+                switch slot {
+                case .ready(let engine): free.append(engine)
+                case .build: started -= 1
+                }
+            }
+        }
     }
 
     private let session: URLSession
@@ -465,31 +522,40 @@ actor ModuleScriptPool {
             SourcesLog.d("  Evicting LRU module engine: \(oldest)")
             unload(oldest)
         }
-        pools[moduleId] = Pool(jsCode: jsCode, fetchBase: fetchBase, free: [engine], started: 1)
+        pools[moduleId] = Pool(jsCode: jsCode, fetchBase: fetchBase, first: engine)
         touch(moduleId)
     }
 
-    /// Calls an export on one of the module's engines, exclusively, and gives the engine back on
-    /// every path — an engine never returned is a slot the pool can never hand out again.
+    /// A timeout settles the Swift call but the JS promise may still be pending.
+    /// Return the slot in that case, never the interpreter.
     func call(_ moduleId: String, function: String, argumentsJSON: String, timeout: TimeInterval = 45) async -> Result<String, Error> {
-        guard pools[moduleId] != nil else { return .failure(ModuleScriptError.notLoaded(moduleId)) }
+        guard let pool = pools[moduleId] else { return .failure(ModuleScriptError.notLoaded(moduleId)) }
         touch(moduleId)
         let engine: ModuleScriptEngine
         do {
-            guard let acquired = try await acquire(moduleId) else { return .failure(ModuleScriptError.notLoaded(moduleId)) }
+            guard let acquired = try await acquire(pool, for: moduleId), pools[moduleId] === pool else {
+                return .failure(ModuleScriptError.notLoaded(moduleId))
+            }
             engine = acquired
         } catch {
             return .failure(error)
         }
         let result = await engine.call(function, argumentsJSON: argumentsJSON, timeout: timeout)
-        giveBack(engine, to: moduleId)
+        guard pools[moduleId] === pool else { return result }
+        if case .failure(ModuleScriptError.timedOut) = result {
+            pool.release(.build)
+        } else {
+            pool.release(.ready(engine))
+        }
         return result
     }
 
     func unload(_ moduleId: String) {
         guard let pool = pools.removeValue(forKey: moduleId) else { return }
         order.removeAll { $0 == moduleId }
+        pool.free.removeAll()
         pool.waiters.forEach { $0.resume(returning: nil) }
+        pool.waiters.removeAll()
         SourcesLog.d("ModuleScriptPool.unload(\(moduleId))")
     }
 
@@ -497,41 +563,24 @@ actor ModuleScriptPool {
         for id in Array(pools.keys) { unload(id) }
     }
 
-    /// A free engine, a new one while the pool has room (the claim taken before building, released
-    /// if building throws), or a wait for whoever holds one.
-    private func acquire(_ moduleId: String) async throws -> ModuleScriptEngine? {
-        guard var pool = pools[moduleId] else { return nil }
-        if let engine = pool.free.popLast() {
-            pools[moduleId] = pool
-            return engine
-        }
+    private func acquire(_ pool: Pool, for moduleId: String) async throws -> ModuleScriptEngine? {
+        if let engine = pool.free.popLast() { return engine }
         if pool.started < Self.enginesPerModule {
             pool.started += 1
-            pools[moduleId] = pool
-            let (code, base, session) = (pool.jsCode, pool.fetchBase, session)
-            do {
-                return try await Task.detached {
-                    try ModuleScriptEngine(jsCode: code, fetchBase: base, session: session)
-                }.value
-            } catch {
-                pools[moduleId]?.started -= 1
-                throw error
-            }
-        }
-        return await withCheckedContinuation { continuation in
-            pools[moduleId]?.waiters.append(continuation)
-        }
-    }
-
-    private func giveBack(_ engine: ModuleScriptEngine, to moduleId: String) {
-        guard var pool = pools[moduleId] else { return }
-        if !pool.waiters.isEmpty {
-            let waiter = pool.waiters.removeFirst()
-            pools[moduleId] = pool
-            waiter.resume(returning: engine)
         } else {
-            pool.free.append(engine)
-            pools[moduleId] = pool
+            let slot = await withCheckedContinuation { pool.waiters.append($0) }
+            guard let slot, pools[moduleId] === pool else { return nil }
+            if case .ready(let engine) = slot { return engine }
+            // A .build handoff already owns a claim in started.
+        }
+        let (code, base, session) = (pool.jsCode, pool.fetchBase, session)
+        do {
+            return try await Task.detached {
+                try ModuleScriptEngine(jsCode: code, fetchBase: base, session: session)
+            }.value
+        } catch {
+            pool.release(.build)
+            throw error
         }
     }
 

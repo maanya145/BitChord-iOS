@@ -24,7 +24,7 @@ import os
 
 /// Vocal-presence tracking with open-unmix's "vocals" target (Stöter & Liutkus, Inria/SigSep).
 ///
-/// The transition policy uses this to avoid mixing two vocals over each other: a blend where both
+/// The mix planner uses this to avoid mixing two vocals over each other: a blend where both
 /// tracks are singing is the one case that reliably sounds wrong however well the beats line up.
 ///
 /// Chosen because its **weights** are MIT. Meta's htdemucs separates better but releases its

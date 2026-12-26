@@ -57,6 +57,10 @@ public final class ReplayListeningStats: ReplayListeningSink, @unchecked Sendabl
         .applicationSupport("Replay/Listening")
     }
 
+    public static func standardPeerDirectory() -> URL {
+        JSONFileStore.applicationSupport("Replay/Peers").directory
+    }
+
     private final class OpenBucket {
         let key: String
         var tracks: [String: ReplayTrackEntry] = [:]
@@ -67,6 +71,25 @@ public final class ReplayListeningStats: ReplayListeningSink, @unchecked Sendabl
         /// The month's file was there but couldn't be read, so this holds only the plays since.
         /// The file is read again, and these merged into it, before anything is written over it.
         var unread = false
+
+        // A track link can identify an episode after the first ticks were credited as music.
+        // Undo those credits once, without changing the listening clock or day totals.
+        func markPodcast(_ track: inout ReplayTrackEntry) {
+            guard !track.podcast else { return }
+            track.podcast = true
+            func subtract(_ key: String, from rows: inout [String: ReplayNameEntry]) {
+                guard var row = rows[key] else { return }
+                row.ms = max(0, row.ms - track.ms)
+                row.plays = max(0, row.plays - track.plays)
+                rows[key] = row.ms == 0 && row.plays == 0 ? nil : row
+            }
+            if let lead = replayLeadArtist(of: track.artist) {
+                subtract(lead.lowercased(), from: &artists)
+            }
+            if let album = track.album {
+                subtract(replayAlbumKey(name: album, artist: track.artist), from: &albums)
+            }
+        }
 
         init(key: String) { self.key = key }
 
@@ -137,6 +160,7 @@ public final class ReplayListeningStats: ReplayListeningSink, @unchecked Sendabl
     }
 
     private let store: JSONFileStore
+    private let peerDirectory: URL?
     private let facts: (any ReplayArtistFactsReading)?
     private let now: () -> Date
     private let calendar: Calendar
@@ -147,6 +171,7 @@ public final class ReplayListeningStats: ReplayListeningSink, @unchecked Sendabl
     private var cached: Cached?
 
     /// - `store`: where `YYYY-MM.json` buckets live. Tests point this at a temporary directory.
+    /// - `peerDirectory`: optional directory for synced peer-device monthly buckets.
     /// - `facts`: artist pictures/pages/genres. Nil in tests that don't cover them.
     /// - `now`/`calendar`: the clock and time zone. Tests fix both for determinism. Only the time
     ///   zone is taken: months, days and hours are Gregorian like Android's java.time, so a
@@ -154,11 +179,13 @@ public final class ReplayListeningStats: ReplayListeningSink, @unchecked Sendabl
     ///   platform's backups.
     public init(
         store: JSONFileStore,
+        peerDirectory: URL? = nil,
         facts: (any ReplayArtistFactsReading)? = nil,
         now: @escaping () -> Date = { Date() },
         calendar: Calendar = .current
     ) {
         self.store = store
+        self.peerDirectory = peerDirectory
         self.facts = facts
         self.now = now
         var gregorian = Calendar(identifier: .gregorian)
@@ -207,7 +234,12 @@ public final class ReplayListeningStats: ReplayListeningSink, @unchecked Sendabl
         facts: (any ReplayArtistFactsReading)? = nil,
         calendar: Calendar = .current
     ) -> ReplayListeningStats {
-        ReplayListeningStats(store: standardListeningStore(), facts: facts, calendar: calendar)
+        ReplayListeningStats(
+            store: standardListeningStore(),
+            peerDirectory: standardPeerDirectory(),
+            facts: facts,
+            calendar: calendar
+        )
     }
 
     // MARK: Writing
@@ -234,6 +266,7 @@ public final class ReplayListeningStats: ReplayListeningSink, @unchecked Sendabl
                 album: song.albumName, albumId: song.albumId, artistId: song.artistId,
                 art: song.thumbnailUrl
             )
+            if song.isPodcast { bucket.markPodcast(&track) }
             track.ms += playedMs
             track.last = Int64(at.timeIntervalSince1970 * 1000)
             // Filled in as it becomes known: a track queued from search reaches the player with no
@@ -243,13 +276,19 @@ public final class ReplayListeningStats: ReplayListeningSink, @unchecked Sendabl
             if track.artistId == nil { track.artistId = song.artistId }
             if track.art == nil { track.art = song.thumbnailUrl }
             if countsAsPlay { track.plays += 1 }
+            let dayOfMonth = calendar.component(.day, from: at)
+            let dateKey = String(format: "%@-%02d", month.key, dayOfMonth)
+            var dayStats = track.days[dateKey] ?? ReplayDayStats()
+            dayStats.ms += playedMs
+            if countsAsPlay { dayStats.plays += 1 }
+            track.days[dateKey] = dayStats
             bucket.tracks[song.videoId] = track
 
             // The lead artist, not the credit as a string. A track billed "Cheema Y & Gur Sidhu"
             // is not a third artist who happens to share both their names; the *lead* rather than
             // everyone named, which is the reading the rest of the app already makes (a row's
             // artist id points at whoever its page opens).
-            if let lead = replayLeadArtist(of: song.artist) {
+            if !track.podcast, let lead = replayLeadArtist(of: song.artist) {
                 facts?.noteReplayArtist(lead)
                 let key = lead.lowercased()
                 var artist = bucket.artists[key] ?? ReplayNameEntry(name: lead, art: song.thumbnailUrl)
@@ -260,7 +299,7 @@ public final class ReplayListeningStats: ReplayListeningSink, @unchecked Sendabl
             }
 
             let albumName = song.albumName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if !albumName.isEmpty {
+            if !track.podcast, !albumName.isEmpty {
                 // Keyed on album *and* artist: "Greatest Hits" is not one release, and merging
                 // every one of them into a single row is how a compilation nobody owns tops the
                 // album chart.
@@ -294,6 +333,12 @@ public final class ReplayListeningStats: ReplayListeningSink, @unchecked Sendabl
             for key in monthsLocked() {
                 let bucket = bucketFor(key)
                 guard var track = bucket.tracks[song.videoId] else { continue }
+                if song.isPodcast { bucket.markPodcast(&track) }
+                if track.podcast {
+                    bucket.tracks[song.videoId] = track
+                    dirty.insert(bucket.key)
+                    continue
+                }
                 if track.album == nil, let album = song.albumName {
                     track.album = album
                     // The minutes were banked before the album was known; move them onto the
@@ -402,9 +447,101 @@ public final class ReplayListeningStats: ReplayListeningSink, @unchecked Sendabl
         for month in months() where period.covers(monthKey: month.key, today: todayMonth) {
             if let bucket = read(month.key) { merger.add(bucket) }
         }
+        for bucket in peerBuckets(for: period, today: todayMonth) {
+            merger.add(bucket)
+        }
         let summary = merger.toSummary(period: period, label: period.label(today: today, calendar: calendar), facts: facts)
         lock.withLock { cached = Cached(period: period, version: startVersion, facts: factsRevision, day: dayKey, summary: summary) }
         return summary
+    }
+
+    /// Aggregates an entire calendar year for the Replay year story (`ListeningStats.year`).
+    public func yearData(for year: Int) -> ReplayYearData {
+        flush()
+        let yearPrefix = String(format: "%04d-", year)
+        let matchingLocal = months().filter { $0.year == year }
+        var bucketsByMonth: [ReplayMonth: [ReplayStoredBucket]] = [:]
+        for month in matchingLocal {
+            if let bucket = read(month.key) {
+                bucketsByMonth[month, default: []].append(bucket)
+            }
+        }
+        for peer in peerBuckets(matchingYearPrefix: yearPrefix) {
+            if let month = ReplayMonth(key: peer.month), month.year == year {
+                bucketsByMonth[month, default: []].append(peer)
+            }
+        }
+
+        var merged = ReplayBucketMerger()
+        var dayMs: [String: Int64] = [:]
+        var monthTops: [ReplayMonthTop] = []
+        let sortedMonths = bucketsByMonth.keys.sorted()
+
+        for month in sortedMonths {
+            let buckets = bucketsByMonth[month] ?? []
+            var single = ReplayBucketMerger()
+            for bucket in buckets {
+                merged.add(bucket)
+                single.add(bucket)
+                for (day, ms) in bucket.days {
+                    let dateKey = String(format: "%@-%02d", bucket.month, day)
+                    dayMs[dateKey, default: 0] += ms
+                }
+            }
+            let monthSummary = single.toSummary(period: .thisYear, label: month.key, facts: facts)
+            if let topSong = monthSummary.songs.first {
+                monthTops.append(ReplayMonthTop(month: month, song: topSong))
+            }
+        }
+
+        let summary = merged.toSummary(period: .thisYear, label: String(year), facts: facts)
+        var busiestDaySong: Song?
+        if let busiestDay = summary.busiestDay,
+           busiestDay.count >= 7,
+           let targetMonth = ReplayMonth(key: String(busiestDay.prefix(7))) {
+            let monthBuckets = bucketsByMonth[targetMonth] ?? []
+            var perTrackMs: [String: Int64] = [:]
+            for bucket in monthBuckets {
+                for track in bucket.tracks where !track.podcast {
+                    let ms = track.days[busiestDay]?.ms ?? 0
+                    if ms > 0 { perTrackMs[track.id, default: 0] += ms }
+                }
+            }
+            if let topId = perTrackMs.max(by: { $0.value < $1.value })?.key {
+                busiestDaySong = summary.songs.first { $0.song.videoId == topId }?.song
+            }
+        }
+
+        return ReplayYearData(
+            year: year,
+            summary: summary,
+            dayMs: dayMs,
+            monthTops: monthTops,
+            busiestDaySong: busiestDaySong
+        )
+    }
+
+    private func peerBuckets(matchingYearPrefix prefix: String) -> [ReplayStoredBucket] {
+        guard let peerDirectory else { return [] }
+        return lock.withLock {
+            let fm = FileManager.default
+            guard let deviceDirs = try? fm.contentsOfDirectory(
+                at: peerDirectory,
+                includingPropertiesForKeys: nil,
+                options: [.skipsHiddenFiles]
+            ) else { return [] }
+            let decoder = JSONFileStore.makeDecoder()
+            var result: [ReplayStoredBucket] = []
+            for dir in deviceDirs {
+                guard let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { continue }
+                for file in files where file.pathExtension == "json" && file.lastPathComponent.hasPrefix(prefix) {
+                    guard let data = try? Data(contentsOf: file),
+                          let bucket = try? decoder.decode(ReplayStoredBucket.self, from: data) else { continue }
+                    result.append(bucket)
+                }
+            }
+            return result
+        }
     }
 
     /// Every month with a file, oldest first. Unparseable files are ignored, never deleted here.
@@ -514,6 +651,62 @@ public final class ReplayListeningStats: ReplayListeningSink, @unchecked Sendabl
             for name in (try? store.fileNames()) ?? [] where !written.contains(name) {
                 try? store.remove(name)
             }
+        }
+    }
+
+    // MARK: Peer Devices (Cloud Sync)
+
+    /// Replaces cached monthly buckets from synced peer devices without touching local months.
+    public func replacePeerMonths(_ monthsByDevice: [String: [ReplayStoredBucket]]) {
+        guard let peerDirectory else { return }
+        lock.withLock {
+            version += 1
+            cached = nil
+            let fm = FileManager.default
+            try? fm.removeItem(at: peerDirectory)
+            guard !monthsByDevice.isEmpty else { return }
+            let encoder = JSONFileStore.makeEncoder()
+            do {
+                try fm.createDirectory(at: peerDirectory, withIntermediateDirectories: true)
+                for (deviceId, buckets) in monthsByDevice {
+                    let safeId = deviceId.replacingOccurrences(of: "/", with: "_")
+                        .replacingOccurrences(of: "..", with: "_")
+                    guard !safeId.isEmpty else { continue }
+                    let deviceDir = peerDirectory.appending(path: safeId, directoryHint: .isDirectory)
+                    try fm.createDirectory(at: deviceDir, withIntermediateDirectories: true)
+                    for bucket in buckets where ReplayMonth(key: bucket.month) != nil {
+                        let data = try encoder.encode(bucket)
+                        try data.write(to: deviceDir.appending(path: "\(bucket.month).json", directoryHint: .notDirectory), options: .atomic)
+                    }
+                }
+            } catch {
+                // Best-effort peer cache write; retried on next sync.
+            }
+        }
+    }
+
+    private func peerBuckets(for period: ReplayPeriod, today: ReplayMonth) -> [ReplayStoredBucket] {
+        guard let peerDirectory else { return [] }
+        return lock.withLock {
+            let fm = FileManager.default
+            guard let deviceDirs = try? fm.contentsOfDirectory(
+                at: peerDirectory,
+                includingPropertiesForKeys: nil,
+                options: [.skipsHiddenFiles]
+            ) else { return [] }
+            let decoder = JSONFileStore.makeDecoder()
+            var result: [ReplayStoredBucket] = []
+            for dir in deviceDirs {
+                guard let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { continue }
+                for file in files where file.pathExtension == "json" {
+                    guard let month = ReplayMonth(fileName: file.lastPathComponent),
+                          period.covers(monthKey: month.key, today: today),
+                          let data = try? Data(contentsOf: file),
+                          let bucket = try? decoder.decode(ReplayStoredBucket.self, from: data) else { continue }
+                    result.append(bucket)
+                }
+            }
+            return result
         }
     }
 }

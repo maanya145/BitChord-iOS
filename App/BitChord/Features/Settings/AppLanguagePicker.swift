@@ -13,8 +13,7 @@ struct AppLanguage: Hashable, Identifiable {
     static func == (lhs: AppLanguage, rhs: AppLanguage) -> Bool { lhs.code == rhs.code }
     func hash(into hasher: inout Hasher) { hasher.combine(code) }
 
-    /// Android's `SUPPORTED_LANGUAGES`, in its order. Android's "zh" is the Simplified Chinese
-    /// catalog, `zh-Hans` on iOS.
+    /// Android's picker order, with script identifiers for the two Chinese catalogs.
     static let all: [AppLanguage] = [
         AppLanguage(code: "en", name: { L10n.english }),
         AppLanguage(code: "es", name: { L10n.spanish }),
@@ -27,11 +26,15 @@ struct AppLanguage: Hashable, Identifiable {
         AppLanguage(code: "ja", name: { L10n.japanese }),
         AppLanguage(code: "ru", name: { L10n.russian }),
         AppLanguage(code: "zh-Hans", name: { L10n.chinese }),
+        AppLanguage(code: "zh-Hant", name: { L10n.chineseTraditional }),
         AppLanguage(code: "he", name: { L10n.hebrew }),
         AppLanguage(code: "it", name: { L10n.italian }),
         AppLanguage(code: "tr", name: { L10n.turkish }),
         AppLanguage(code: "th", name: { L10n.thai }),
         AppLanguage(code: "vi", name: { L10n.vietnamese }),
+        AppLanguage(code: "ko", name: { L10n.korean }),
+        AppLanguage(code: "sv", name: { L10n.swedish }),
+        AppLanguage(code: "fa", name: { L10n.persian }),
     ]
 
     /// The language the UI is in now: the in-app choice, else the first of the system's preferred
@@ -50,12 +53,12 @@ struct AppLanguage: Hashable, Identifiable {
         let language = Locale.Language(identifier: identifier)
         guard let code = language.languageCode?.identifier else { return nil }
         if code == "zh" {
-            // Only the Simplified catalog ships; Traditional Chinese falls through to English
-            // rather than being shown the wrong script.
+            // Prefer the script. Use the region for tags without one, keeping bare zh Simplified.
             let script = language.script?.identifier
             let region = language.region?.identifier
             let traditional = script == "Hant" || (script == nil && ["TW", "HK", "MO"].contains(region ?? ""))
-            return traditional ? nil : all.first { $0.code == "zh-Hans" }
+            let catalog = traditional ? "zh-Hant" : "zh-Hans"
+            return all.first { $0.code == catalog }
         }
         return all.first { $0.code == code }
     }
@@ -73,35 +76,9 @@ struct AppLanguagePicker: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    ForEach(AppLanguage.all) { language in
-                        Button {
-                            Haptics.shared.play(.select)
-                            dismiss()
-                            onSelect(language)
-                        } label: {
-                            HStack {
-                                Text(language.name())
-                                    .foregroundStyle(.primary)
-                                Spacer()
-                                if language == selected {
-                                    Image(systemName: "checkmark")
-                                        .fontWeight(.semibold)
-                                        .foregroundStyle(Color.accentColor)
-                                        .accessibilityHidden(true)
-                                }
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(SettingsRowButtonStyle())
-                        .accessibilityAddTraits(language == selected ? .isSelected : [])
-                    }
-                } header: {
-                    Text(L10n.appLanguageDescription)
-                        .textCase(nil)
-                        .font(.footnote)
-                }
+            ScrollViewReader { proxy in
+                languageList
+                    .onAppear { proxy.scrollTo(selected.code, anchor: .center) }
             }
             .navigationTitle(L10n.appLanguage)
             .navigationBarTitleDisplayMode(.inline)
@@ -111,6 +88,41 @@ struct AppLanguagePicker: View {
                 }
             }
         }
+        .environment(\.locale, LanguageBundle.locale)
+        .environment(\.layoutDirection, LanguageBundle.layoutDirection)
         .presentationDetents([.medium, .large])
+    }
+
+    private var languageList: some View {
+        List {
+            Section {
+                ForEach(AppLanguage.all) { language in
+                    Button {
+                        Haptics.shared.play(.select)
+                        dismiss()
+                        onSelect(language)
+                    } label: {
+                        HStack {
+                            Text(language.name())
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            if language == selected {
+                                Image(systemName: "checkmark")
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(Color.accentColor)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(SettingsRowButtonStyle())
+                    .accessibilityAddTraits(language == selected ? .isSelected : [])
+                }
+            } header: {
+                Text(L10n.appLanguageDescription)
+                    .textCase(nil)
+                    .font(.footnote)
+            }
+        }
     }
 }

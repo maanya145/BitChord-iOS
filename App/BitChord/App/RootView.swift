@@ -33,6 +33,14 @@ struct AppShell: View {
     @State private var updateNotice = AppUpdateNotice.shared
     @State private var crashReports = CrashReports.shared
     @State private var showsWelcome = false
+    @State private var playlistApproval: OfflineSyncController.Approval?
+
+    private var nextPlaylistApproval: OfflineSyncController.Approval? {
+        guard scenePhase == .active, !showsWelcome, !crashReports.isAsking,
+              model.router.sheet == nil,
+              !model.router.nowPlaying.isPresented else { return nil }
+        return model.offlineSync.approvals.first
+    }
 
     var body: some View {
         RootTabView()
@@ -55,6 +63,31 @@ struct AppShell: View {
             }
             .onChange(of: scenePhase) { _, phase in
                 model.scenePhaseChanged(phase)
+            }
+            .task(id: nextPlaylistApproval?.id) {
+                playlistApproval = nil
+                guard let next = nextPlaylistApproval else { return }
+                do {
+                    // Settings also presents sheets locally, outside the router.
+                    repeat {
+                        try await Task.sleep(for: .milliseconds(400))
+                    } while AppRouter.hasActiveModalPresentation()
+                    if nextPlaylistApproval?.id == next.id { playlistApproval = next }
+                } catch is CancellationError {
+                    return
+                } catch {
+                    DebugLog.d("Downloads", "Playlist confirmation interrupted")
+                }
+            }
+            .alert(item: $playlistApproval) { approval in
+                Alert(title: Text(approval.title),
+                      message: Text(L10n.playlistSyncConfirm(approval.count)),
+                      primaryButton: .default(Text(L10n.download)) {
+                          model.offlineSync.respond(to: approval, download: true)
+                      },
+                      secondaryButton: .cancel(Text(L10n.later)) {
+                          model.offlineSync.respond(to: approval, download: false)
+                      })
             }
             .task { model.start() }
             // There from the first frame, so no way in; on the way out it drops onto the app like any

@@ -102,8 +102,10 @@ public actor ScrobbleTracker {
     private var pendingTask: Task<Void, Never>?
     private var remainingMillis: Int64 = 0
     private var timerStartedAt: Date?
+    private var listenedBeforeDuration: Int64 = 0
     private var trackStartedAt: Int64 = 0
     private var trackStarted = false
+    private var scrobbleArmed = false
     private var pendingEvent: ScrobbleEvent?
 
     public init(
@@ -145,6 +147,47 @@ public actor ScrobbleTracker {
     public func noteStopped() {
         stopTimer()
         trackStarted = false
+        scrobbleArmed = false
+    }
+
+    /// Re-arms scrobbling once a track's decoded duration becomes known (for local files or
+    /// streams that started without catalogue `durationText`).
+    public func updateDurationIfUnknown(
+        song: Song,
+        durationMs: Int64,
+        isPlaying: Bool,
+        positionMs _: Int64 = 0,
+        at date: Date = Date()
+    ) {
+        guard trackStarted, !scrobbleArmed, durationMs > 0, !song.title.isEmpty else { return }
+        let durationSeconds = Int(durationMs / 1000)
+        guard durationSeconds > 0 else { return }
+        pauseTimer(at: date)
+        scrobbleArmed = true
+        if configuration.useNowPlaying {
+            let event = event(for: song, durationSeconds: durationSeconds)
+            Task { await nowPlaying(event) }
+        }
+        guard let delayMs = ScrobbleTiming.delayMilliseconds(
+            durationSeconds: durationSeconds,
+            minDurationSeconds: configuration.minDurationSeconds,
+            delayPercent: configuration.delayPercent,
+            maxDelaySeconds: configuration.maxDelaySeconds
+        ) else {
+            return
+        }
+        remainingMillis = max(Int64(delayMs) - listenedBeforeDuration, 0)
+        pendingEvent = event(for: song, durationSeconds: durationSeconds)
+        if remainingMillis <= 0 {
+            firePending()
+            return
+        }
+        if isPlaying {
+            timerStartedAt = date
+            scheduleSleep(millis: remainingMillis)
+        } else {
+            timerStartedAt = nil
+        }
     }
 
     public func notePlayingChanged(isPlaying: Bool, song: Song, durationMs: Int64? = nil, at date: Date = Date()) {
@@ -152,7 +195,7 @@ public actor ScrobbleTracker {
             if !trackStarted {
                 noteStarted(song: song, durationMs: durationMs, at: date)
             } else {
-                noteResumed(song: song)
+                resumeTimer(song: song, at: date)
             }
         } else {
             notePaused(at: date)
@@ -184,12 +227,17 @@ public actor ScrobbleTracker {
         pendingTask?.cancel()
         pendingTask = nil
         let durationSeconds = resolvedDurationSeconds(song: song, durationMs: durationMs)
-        guard let delayMs = ScrobbleTiming.delayMilliseconds(
+        let delayMs = ScrobbleTiming.delayMilliseconds(
             durationSeconds: durationSeconds,
             minDurationSeconds: configuration.minDurationSeconds,
             delayPercent: configuration.delayPercent,
             maxDelaySeconds: configuration.maxDelaySeconds
-        ) else {
+        )
+        listenedBeforeDuration = 0
+        timerStartedAt = nil
+        scrobbleArmed = delayMs != nil || durationSeconds > 0
+        guard let delayMs else {
+            if !scrobbleArmed { timerStartedAt = date }
             remainingMillis = 0
             pendingEvent = nil
             return
@@ -239,16 +287,21 @@ public actor ScrobbleTracker {
         pendingTask?.cancel()
         pendingTask = nil
         if let started = timerStartedAt {
-            let elapsed = Int64(date.timeIntervalSince(started) * 1000)
+            let elapsed = max(Int64(date.timeIntervalSince(started) * 1000), 0)
+            if !scrobbleArmed { listenedBeforeDuration += elapsed }
             remainingMillis = max(remainingMillis - elapsed, 0)
             timerStartedAt = nil
         }
     }
 
-    private func resumeTimer(song: Song) {
+    private func resumeTimer(song: Song, at date: Date = Date()) {
+        if trackStarted && !scrobbleArmed {
+            if timerStartedAt == nil { timerStartedAt = date }
+            return
+        }
         guard remainingMillis > 0, pendingEvent != nil else { return }
         pendingTask?.cancel()
-        timerStartedAt = Date()
+        timerStartedAt = date
         // Refresh the event's artist choice in case the setting changed mid-track.
         if let pending = pendingEvent {
             pendingEvent = ScrobbleEvent(

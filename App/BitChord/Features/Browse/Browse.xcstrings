@@ -1,21 +1,707 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "find_your_mood" : {
+      "comment" : "Home mood shelf title.",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Find Your Mood" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "حال‌وهوایتان را پیدا کنید" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "내 기분에 맞는 음악" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Hitta din stämning" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "尋找你的心情" } }
+      }
+    },
+    "hide_top_picks" : {
+      "comment" : "Settings toggle to hide the Top Picks shelf on Home.",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Hide Top Picks for You" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "پنهان کردن برگزیده‌های شما" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "나를 위한 추천 숨기기" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Dölj Utvalt för dig" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "隱藏「為你精選」" } }
+      }
+    },
+    "hide_top_picks_subtitle" : {
+      "comment" : "Subtitle for Hide Top Picks toggle.",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Hides the personalized Top Picks portrait shelf at the top of Home" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "ردیف پیشنهادهای شخصی با تصاویر عمودی را در بالای صفحهٔ اصلی پنهان می‌کند" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "홈 상단에 표시되는 개인 맞춤 추천 세로형 카드를 숨깁니다" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Döljer de personliga förslagen med stående bilder högst upp på startsidan" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "隱藏首頁頂端個人化的「為你精選」直式卡片區" } }
+      }
+    },
+    "mood_after_hours" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "After Hours" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "آخر شب" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "늦은 밤" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Sena timmar" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "深夜時光" } }
+      }
+    },
+    "mood_after_hours_line" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Late-night grooves for when the city goes quiet." } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "ریتم‌های شبانه برای وقتی که شهر آرام می‌گیرد." } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "도시가 잠들 때 어울리는 한밤의 리듬." } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Sena rytmer när staden tystnar." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "城市安靜下來後，跟著深夜的節奏搖擺。" } }
+      }
+    },
+    "mood_alone_time" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Alone Time" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "خلوت" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "혼자만의 시간" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Egentid" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "獨處時光" } }
+      }
+    },
+    "mood_alone_time_line" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Mellow songs for time to yourself." } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "آهنگ‌های ملایم برای لحظه‌های تنهایی." } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "혼자만의 시간을 채워 줄 잔잔한 음악." } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Mjuka låtar för en stund för dig själv." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "用柔和的旋律陪伴獨處的時光。" } }
+      }
+    },
+    "mixes_none" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No mixes yet. Keep listening and YouTube Music will make some for you." } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "هنوز میکسی ندارید. به گوش دادن ادامه دهید تا یوتیوب موزیک برایتان میکس بسازد." } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "아직 믹스가 없습니다. 음악을 계속 들으면 YouTube Music에서 나만의 믹스를 만들어 드립니다." } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Inga mixar än. Fortsätt lyssna så skapar YouTube Music mixar åt dig." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "尚無混音歌單。繼續聆聽，YouTube Music 就會為你製作專屬歌單。" } }
+      }
+    },
+    "mixes_yours" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Your Mixes" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "میکس‌های شما" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "나만의 믹스" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Dina mixar" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "你的混音歌單" } }
+      }
+    },
+    "mood_chill" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Chill" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "آرام و راحت" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "느긋하게" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Ta det lugnt" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "悠閒放鬆" } }
+      }
+    },
+    "mood_chill_line" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Laid-back sounds to take it easy." } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "آهنگ‌های آرام برای آسودگی خاطر." } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "느긋하게 쉬고 싶을 때 듣는 음악." } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Avslappnade toner i lugnt tempo." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "用慵懶的旋律放鬆一下。" } }
+      }
+    },
+    "mood_commuting" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Commuting" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "در راه" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "출퇴근길" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "På väg" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "通勤" } }
+      }
+    },
+    "mood_commuting_line" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "The right soundtrack for the road." } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "موسیقی مناسب مسیر." } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "오가는 길에 어울리는 음악." } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Musik som passar resan." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "為每天的路程配上合適的音樂。" } }
+      }
+    },
+    "mood_eating_cooking" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Eating & Cooking" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "غذا و آشپزی" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "요리와 식사" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Mat och matlagning" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "料理與用餐" } }
+      }
+    },
+    "mood_eating_cooking_line" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Warm, easy music for the kitchen and the table." } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "موسیقی گرم و دلنشین برای آشپزی و غذا خوردن." } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "주방과 식탁에 온기를 더하는 편안한 음악." } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Varm och lättsam musik i köket och vid bordet." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "為廚房與餐桌增添暖意的輕鬆旋律。" } }
+      }
+    },
+    "mood_energy" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Energy" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "انرژی" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "에너지 충전" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Energi" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "活力滿滿" } }
+      }
+    },
+    "mood_energy_line" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "High-voltage tracks to keep you moving." } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "آهنگ‌های پرشور برای جنب‌وجوش بیشتر." } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "몸을 움직이게 하는 강렬한 비트." } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Energiska låtar som håller dig i rörelse." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "強勁的節拍讓你動個不停。" } }
+      }
+    },
+    "mood_evening" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Evening" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "عصر" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "저녁" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Kväll" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "傍晚" } }
+      }
+    },
+    "mood_evening_line" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Gentle songs to wind the day down." } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "آهنگ‌های ملایم برای پایان روز." } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "하루를 정리하는 부드러운 노래." } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Mjuka låtar för att varva ner på kvällen." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "用輕柔的歌曲為一天收尾。" } }
+      }
+    },
+    "mood_feel_good" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Feel Good" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "حال خوب" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "기분 전환" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Gott humör" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "好心情" } }
+      }
+    },
+    "mood_feel_good_line" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Bright, upbeat songs to lift the day." } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "آهنگ‌های شاد برای روزی بهتر." } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "하루를 밝혀 줄 경쾌한 노래." } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Glada låtar som lyfter dagen." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "用輕快的歌曲點亮今天。" } }
+      }
+    },
+    "mood_feeling_blue" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Feeling Blue" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "دلتنگی" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "울적할 때" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Nedstämd" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "心情低落" } }
+      }
+    },
+    "mood_feeling_blue_line" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Sad songs for when you need them." } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "آهنگ‌های غمگین برای وقت‌هایی که به آن‌ها نیاز دارید." } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "슬픈 노래가 필요한 순간을 위해." } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Sorgsna låtar när du behöver dem." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "想聽悲傷的歌時，讓音樂陪你。" } }
+      }
+    },
+    "mood_fitness" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Fitness" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "تمرین" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "운동" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Träning" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "健身" } }
+      }
+    },
+    "mood_fitness_line" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Hard-hitting tracks to push you further." } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "ضرب‌آهنگ‌های قوی برای ادامهٔ تمرین." } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "한계를 넘어설 힘을 주는 강렬한 음악." } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Tunga rytmer som får dig att orka lite till." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "強而有力的節奏，陪你突破極限。" } }
+      }
+    },
+    "mood_focus" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Focus" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "تمرکز" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "집중" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Fokus" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "專注" } }
+      }
+    },
+    "mood_focus_line" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Steady music to keep you in the zone." } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "ریتم‌های یکنواخت برای حفظ تمرکز." } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "집중력을 유지해 주는 일정한 리듬." } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Jämna rytmer som hjälper dig att hålla fokus." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "穩定的旋律讓你保持專注。" } }
+      }
+    },
+    "mood_gaming" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Gaming" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "بازی" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "게임" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Spel" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "遊戲" } }
+      }
+    },
+    "mood_gaming_line" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Soundtracks to level up to." } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "موسیقی برای رفتن به مرحلهٔ بعد." } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "레벨 업을 위한 사운드트랙." } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Musik för nästa nivå." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "陪你一路升級的遊戲配樂。" } }
+      }
+    },
+    "mood_heartbreak" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Heartbreak" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "دل‌شکستگی" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "이별" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Hjärtesorg" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "心碎" } }
+      }
+    },
+    "mood_heartbreak_line" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Breakup anthems, one tear at a time." } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "ترانه‌های جدایی، اشک به اشک." } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "눈물로 마음을 달래는 이별 노래." } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Låtar om uppbrott, en tår i taget." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "讓分手情歌陪你流淚。" } }
+      }
+    },
+    "mood_holiday" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Holiday" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "جشن‌ها" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "연말연시" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Högtider" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "佳節" } }
+      }
+    },
+    "mood_holiday_line" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Festive favourites for the season." } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "آهنگ‌های محبوب برای روزهای جشن." } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "축제 분위기를 더하는 인기곡." } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Festliga favoriter för högtiden." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "充滿節慶氣氛的經典好歌。" } }
+      }
+    },
+    "mood_home" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Home" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "خانه" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "집에서" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Hemma" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "在家" } }
+      }
+    },
+    "mood_home_line" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Easy listening for a slow day in." } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "موسیقی دلنشین برای یک روز آرام در خانه." } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "집에서 느긋하게 보내는 날을 위한 음악." } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Lättlyssnat för en lugn dag hemma." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "在家慢慢過一天，聽點輕鬆的音樂。" } }
+      }
+    },
+    "mood_love" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Love" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "عشق" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "사랑" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Kärlek" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "戀愛" } }
+      }
+    },
+    "mood_love_line" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Romantic songs for the moment." } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "ترانه‌های عاشقانه برای این لحظه." } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "지금 이 순간을 위한 로맨틱한 노래." } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Romantiska låtar för stunden." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "獻給此刻的浪漫情歌。" } }
+      }
+    },
+    "mood_morning" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Morning" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "صبح" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "아침" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Morgon" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "早晨" } }
+      }
+    },
+    "mood_morning_line" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Bright songs to start the day right." } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "آهنگ‌های سرزنده برای شروع خوب روز." } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "하루를 상쾌하게 여는 밝은 노래." } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Pigga låtar som ger dagen en bra start." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "用明亮的旋律迎接新的一天。" } }
+      }
+    },
+    "mood_motivation" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Motivation" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "انگیزه" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "동기 부여" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Motivation" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "動力" } }
+      }
+    },
+    "mood_motivation_line" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Anthems to get you up and going." } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "آهنگ‌هایی برای بلند شدن و شروع کردن." } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "힘차게 시작할 용기를 주는 노래." } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Låtar som får dig att komma igång." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "讓你打起精神、動身出發的歌曲。" } }
+      }
+    },
+    "mood_outdoors" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Outdoors" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "فضای باز" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "야외 활동" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Utomhus" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "戶外" } }
+      }
+    },
+    "mood_outdoors_line" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Music for fresh air and open roads." } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "موسیقی برای هوای تازه و جاده‌های آزاد." } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "신선한 공기와 탁 트인 길에 어울리는 음악." } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Musik för frisk luft och öppna vägar." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "迎著微風，在開闊的路上聽音樂。" } }
+      }
+    },
+    "mood_party" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Party" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "مهمانی" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "파티" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Fest" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "派對" } }
+      }
+    },
+    "mood_party_line" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Crowd-pleasers to keep the night going." } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "آهنگ‌های محبوب جمع برای ادامهٔ مهمانی." } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "밤새 흥을 이어 갈 인기곡." } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Allas favoriter som håller festen igång." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "讓全場嗨到深夜的熱門歌曲。" } }
+      }
+    },
+    "mood_relax" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Relax" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "آرامش" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "휴식" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Avkoppling" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "舒壓" } }
+      }
+    },
+    "mood_relax_line" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Easy, soothing sounds to slow things down." } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "نواهای ملایم برای آرام گرفتن." } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "잠시 쉬어 가는 편안한 선율." } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Mjuka toner när du vill sänka tempot." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "放慢腳步，聽些輕柔舒緩的音樂。" } }
+      }
+    },
+    "mood_sleep" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Sleep" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "خواب" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "수면" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Sömn" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "睡眠" } }
+      }
+    },
+    "mood_sleep_line" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Soft, calming sounds to drift off to." } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "نواهای آرام برای به خواب رفتن." } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "포근하게 잠들 수 있는 잔잔한 음악." } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Lugna toner att somna till." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "伴你入眠的柔和旋律。" } }
+      }
+    },
+    "mood_social" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Social" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "دورهمی" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "모임" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Umgås" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "聚會" } }
+      }
+    },
+    "mood_social_line" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Songs everyone in the room will know." } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "آهنگ‌هایی که همه می‌شناسند." } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "누구나 따라 부를 수 있는 노래." } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Låtar som alla i rummet känner igen." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "在場每個人都能跟著唱的歌。" } }
+      }
+    },
+    "mood_sports" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Sports" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "ورزش" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "스포츠" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Sport" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "運動" } }
+      }
+    },
+    "mood_sports_line" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Game-day energy, start to finish." } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "هیجان مسابقه از آغاز تا پایان." } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "경기 시작부터 끝까지 열기를 더하는 음악." } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Matchenergi från start till mål." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "從開賽到終場，讓熱血沸騰。" } }
+      }
+    },
+    "mood_summertime" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Summertime Sounds" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "صدای تابستان" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "여름의 소리" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Sommarljud" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "夏日之聲" } }
+      }
+    },
+    "mood_summertime_line" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Sunny songs for long, warm days." } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "آهنگ‌های آفتابی برای روزهای گرم و بلند." } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "길고 따뜻한 여름날을 위한 햇살 같은 노래." } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Soliga låtar för långa, varma dagar." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "陽光般的歌曲，陪你度過漫長溫暖的夏日。" } }
+      }
+    },
+    "mood_weekend" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Weekend" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "آخر هفته" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "주말" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Helg" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "週末" } }
+      }
+    },
+    "mood_weekend_line" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Feel-good music for your days off." } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "موسیقی شاد برای روزهای تعطیل." } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "쉬는 날 기분을 띄워 줄 음악." } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Glad musik för lediga dagar." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "為假日帶來好心情的音樂。" } }
+      }
+    },
+    "mood_wellbeing" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Wellbeing" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "تندرستی" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "웰빙" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Välbefinnande" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "身心平衡" } }
+      }
+    },
+    "mood_wellbeing_line" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Calm music for mindfulness and yoga." } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "موسیقی آرام برای ذهن‌آگاهی و یوگا." } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "명상과 요가에 어울리는 평온한 음악." } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Lugn musik för medveten närvaro och yoga." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "適合正念冥想和瑜伽的平靜旋律。" } }
+      }
+    },
+    "mood_work" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Work" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "کار" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "업무" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Arbete" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "工作" } }
+      }
+    },
+    "mood_work_line" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Steady instrumentals to get things done." } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "موسیقی بی‌کلام با ریتم یکنواخت برای کار." } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "일에 집중할 수 있는 차분한 연주곡." } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Instrumental musik i jämnt tempo för arbetsro." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "節奏穩定的演奏曲，陪你專心工作。" } }
+      }
+    },
+    "radio" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Radio" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "رادیو" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "라디오" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Radio" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "電台" } }
+      }
+    },
+    "replay_year_open" : {
+      "comment" : "Accessibility description for the REPLAY'26 pill on Home.",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Open your %@ Replay" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "باز کردن مرور سال %@ شما" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "%@ Replay 열기" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Öppna din Replay för %@" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "開啟你的 %@ Replay" } }
+      }
+    },
     "search_filter_all" : {
       "comment" : "Search filter pill: every kind of result (SearchFilter.ALL's label on Android).",
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "All" } } }
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "All" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "همه" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "전체" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Alla" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "全部" } }
+      }
+    },
+    "search_filter_library" : {
+      "comment" : "Search filter pill: matches from downloads, local files, and saved library.",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "In Your Library" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "در کتابخانهٔ شما" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "내 보관함" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "I ditt bibliotek" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "你的音樂庫" } }
+      }
     },
     "search_filter_videos" : {
       "comment" : "Search filter pill: music videos (SearchFilter.VIDEOS's label on Android).",
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Videos" } } }
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Videos" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "ویدیوها" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "동영상" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Videor" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "影片" } }
+      }
     },
     "search_section_more" : {
       "comment" : "Heading over search results that are neither songs, artists, albums nor playlists.",
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "More" } } }
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "More" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "بیشتر" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "더 보기" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Mer" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "更多" } }
+      }
     },
     "search_top_result" : {
       "comment" : "Label above the promoted first search hit.",
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Top result" } } }
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Top result" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "بهترین نتیجه" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "상위 결과" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Bästa träff" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "最佳結果" } }
+      }
+    },
+    "top_pick_and_similar" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%@ & Similar Artists" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "%@ و هنرمندان مشابه" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "%@ 및 비슷한 아티스트" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "%@ och liknande artister" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "%@ 和相似藝人" } }
+      }
+    },
+    "top_pick_discovery_station" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Discovery Station" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "ایستگاه کشف موسیقی" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "새로운 음악 발견 스테이션" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Upptäck ny musik" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "探索電台" } }
+      }
+    },
+    "top_pick_featuring" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Featuring %@" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "با حضور %@" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "%@ 참여" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Med %@" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "%@ 參與演出" } }
+      }
+    },
+    "top_pick_made_for_you" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Made for You" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "ساخته‌شده برای شما" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "맞춤 추천" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Skapat för dig" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "為你製作" } }
+      }
+    },
+    "top_pick_mood_for_you" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Mood for You" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "حال‌وهوای شما" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "나를 위한 분위기" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Stämning för dig" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "適合你的心情" } }
+      }
+    },
+    "top_pick_named_station" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%@’s Station" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "ایستگاه %@" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "%@ 스테이션" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Station med %@" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "%@ 的電台" } }
+      }
+    },
+    "top_pick_new_from" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "New from %@" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "تازه از %@" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "%@의 신곡" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Nytt från %@" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "%@ 的新作" } }
+      }
+    },
+    "top_pick_your_station" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Your Station" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "ایستگاه شما" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "나만의 스테이션" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Din station" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "你的專屬電台" } }
+      }
+    },
+    "top_picks_for_you" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Top Picks for You" } },
+        "fa" : { "stringUnit" : { "state" : "translated", "value" : "برگزیده‌های شما" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "나를 위한 추천" } },
+        "sv" : { "stringUnit" : { "state" : "translated", "value" : "Utvalt för dig" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "為你精選" } }
+      }
     }
   },
   "version" : "1.0"

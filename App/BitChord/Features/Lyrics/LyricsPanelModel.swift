@@ -182,11 +182,17 @@ enum LyricMotion {
         reduceMotion ? reduced : easing(milliseconds: milliseconds)
     }
 
+    /// Scroll animations run in real time while the lead is measured in song time.
+    static func durationMs(songMs: Int, rate: Double) -> Int {
+        Int((Double(songMs) / max(rate, 0.1)).rounded())
+    }
+
     /// A line followed late, after a move that was still running when it landed: the
     /// move takes the time left to the line's stamp, so the page catches up rather than trailing a
     /// whole run-up behind. Never shorter than the Reduce Motion ease, never longer than the run-up.
-    static func catchUpMs(lineStartMs: Int, positionMs: Int, runUpMs: Int) -> Int {
-        min(max(lineStartMs - positionMs, LyricFollow.shortEase.durationMs), runUpMs)
+    static func catchUpMs(lineStartMs: Int, positionMs: Int, runUpMs: Int, rate: Double = 1) -> Int {
+        let remaining = durationMs(songMs: lineStartMs - positionMs, rate: rate)
+        return min(max(remaining, LyricFollow.shortEase.durationMs), durationMs(songMs: runUpMs, rate: rate))
     }
 
     /// How the page gets to the playing line.
@@ -247,10 +253,7 @@ extension LyricLine {
         }
         var copy = self
         copy.text = strip(text)
-        copy.words = words.compactMap { word in
-            let text = strip(word.text)
-            return text.isEmpty ? nil : LyricWord(startMs: word.startMs, endMs: word.endMs, text: text)
-        }
+        copy.words = words.compactMap { $0.withoutBracketPunctuation() }
         return copy
     }
 }

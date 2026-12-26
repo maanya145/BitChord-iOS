@@ -10,6 +10,7 @@ extension SourceQuality {
     /// against a Core without `SourceQuality.dolby` (requested); there it is nil, immersive rows go
     /// untagged and the resolver simply doesn't prefer them.
     static let immersive = SourceQuality(rawValue: "DOLBY")
+    static let hiResTag = SourceQuality(rawValue: "HI_RES")
 }
 
 extension ModuleSource {
@@ -30,18 +31,45 @@ extension ModuleSource {
     public static func qualityTier(_ label: String) -> String? {
         let text = label.uppercased()
         if text.nonBlank == nil { return nil }
-        if losslessHints.contains(where: text.contains) { return lossless }
+        if hiResRank(label) > 0 || losslessHints.contains(where: text.contains) { return lossless }
         if lowHints.contains(where: text.contains) { return low }
         if highHints.contains(where: text.contains) { return high }
         return nil
     }
 
-    /// ``qualityTier(_:)`` as Core's row tag.
+    /// ``qualityTier(_:)`` as Core's row tag, distinguishing Hi-Res rows from standard lossless so
+    /// search-row ranking opens Hi-Res candidates first without dropping `"LOSSLESS"` compatibility.
     static func sourceQuality(_ label: String) -> SourceQuality? {
-        qualityTier(label).flatMap(SourceQuality.init(rawValue:))
+        if hiResRank(label) > 0, let hiRes = SourceQuality.hiResTag { return hiRes }
+        return qualityTier(label).flatMap(SourceQuality.init(rawValue:))
     }
 
-    private static let losslessHints = ["LOSSLESS", "FLAC", "ALAC", "HI-RES", "HI_RES", "HIRES", "24-BIT", "16-BIT", "WAV"]
+    /// Positive preference score when a quality label advertises Hi-Res lossless (`192 kHz` >
+    /// `96 kHz` > generic Hi-Res / `24-bit`), or `0` otherwise. Never mistakes `"96kbps"`/`"192kbps"`
+    /// lossy bitrates for sample rates.
+    public static func hiResRank(_ label: String) -> Int {
+        let lower = label.lowercased()
+        guard lower.nonBlank != nil else { return 0 }
+        if topHiResRatePattern.contains(in: lower) { return 102 }
+        if highHiResRatePattern.contains(in: lower) { return 101 }
+        if genericHiResPattern.contains(in: lower) || hiResHints.contains(where: lower.contains) { return 100 }
+        return 0
+    }
+
+    private static let losslessHints = ["LOSSLESS", "FLAC", "ALAC", "HI-RES", "HI_RES", "HIRES", "HI RES", "24-BIT", "24BIT", "16-BIT", "WAV"]
+    private static let hiResHints = ["hi-res", "hi_res", "hires", "hi res"]
+    private static let topHiResRatePattern = Pattern(
+        #"(?:\b|[^0-9])(192|176\.4|352\.8|384)\s*(?:khz|k(?![a-z]))|24\s*[/\-_]\s*(?:192|176\.4|352\.8|384)\b"#,
+        caseInsensitive: true
+    )
+    private static let highHiResRatePattern = Pattern(
+        #"(?:\b|[^0-9])(96|88\.2)\s*(?:khz|k(?![a-z]))|24\s*[/\-_]\s*(?:96|88\.2)\b"#,
+        caseInsensitive: true
+    )
+    private static let genericHiResPattern = Pattern(
+        #"24\s*[-_]?\s*bit|24\s*[/\-_]\s*(?:44\.1|48)\b|(?:flac|alac)\s*[-_/]?\s*24\b"#,
+        caseInsensitive: true
+    )
     private static let lowHints = ["LOW", "128", "96KBPS", "64"]
     private static let highHints = ["HIGH", "320", "MP3", "AAC", "M4A", "OPUS", "OGG"]
 

@@ -15,10 +15,10 @@ import os
 // atomics, and never block.
 
 /// A 64-bit word shared between a control thread and the audio thread.
-final class AtomicWord: @unchecked Sendable {
+public final class AtomicWord: @unchecked Sendable {
     private let cell: UnsafeMutablePointer<Int64>
 
-    init(_ value: Int64 = 0) {
+    public init(_ value: Int64 = 0) {
         cell = .allocate(capacity: 1)
         cell.initialize(to: value)
     }
@@ -29,12 +29,12 @@ final class AtomicWord: @unchecked Sendable {
 
     /// Full-barrier load. Adding zero is the cheapest barrier read OSAtomic offers.
     @inline(__always)
-    func load() -> Int64 {
+    public func load() -> Int64 {
         OSAtomicAdd64Barrier(0, cell)
     }
 
     @inline(__always)
-    func store(_ value: Int64) {
+    public func store(_ value: Int64) {
         exchange(value)
     }
 
@@ -50,14 +50,14 @@ final class AtomicWord: @unchecked Sendable {
 }
 
 /// Two `Float`s published together, so a reader can never see one half of an update.
-enum FloatPair {
+public enum FloatPair {
     @inline(__always)
-    static func pack(_ first: Float, _ second: Float) -> Int64 {
+    public static func pack(_ first: Float, _ second: Float) -> Int64 {
         Int64(bitPattern: UInt64(first.bitPattern) << 32 | UInt64(second.bitPattern))
     }
 
     @inline(__always)
-    static func unpack(_ word: Int64) -> (Float, Float) {
+    public static func unpack(_ word: Int64) -> (Float, Float) {
         let bits = UInt64(bitPattern: word)
         return (Float(bitPattern: UInt32(truncatingIfNeeded: bits >> 32)),
                 Float(bitPattern: UInt32(truncatingIfNeeded: bits)))

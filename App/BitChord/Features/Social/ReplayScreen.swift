@@ -5,8 +5,8 @@ import SwiftUI
 
 // Ports ui/replay/ReplayScreen.kt and the part of MainActivity.kt that mounts it: the page washed
 // in the top song's colours under a transparent top bar titled "Replay" once scrolled; the period
-// line and picker; the headline cards; "Play your Replay" (which opens the stories at their
-// first card); the four charts (a song starts playing on its own, an artist or album opens its
+// line and picker; the headline cards that open stories; "Play your Replay" queues the top songs;
+// the four charts (a song starts playing on its own, an artist or album opens its
 // page, found by name when the row has no id); the genres-pending note; the listening shape; and
 // "Share my Replay". The stories and the share sheet are presented over it, the share sheet over
 // the stories too.
@@ -176,10 +176,14 @@ struct ReplayPage: View {
         .scrollClipDisabled()
         .accessibilityIdentifier("replay.cards")
 
-        ReplayActionRow(symbol: AppSymbol.play, title: L10n.playYourReplay, ink: ink) {
-            if let page = model.playYourReplay() { story = ReplayStoryLaunch(page: page) }
+        if !summary.songs.isEmpty {
+            ReplayActionRow(symbol: AppSymbol.play, title: L10n.playYourReplay, ink: ink) {
+                player.play(replayQueueSongs(for: summary), source: QueueSource(title: L10n.replay, type: .replay))
+            }
+            // The previous chart stays visible while the newly selected period loads.
+            .disabled(summary.period != model.period)
+            .accessibilityIdentifier("replay.play")
         }
-        .accessibilityIdentifier("replay.play")
 
         chart(id: "songs", title: L10n.topSongs, rows: replaySongRows(for: summary, limit: replayChartLength)) { index in
             guard summary.songs.indices.contains(index) else { return }
@@ -199,7 +203,7 @@ struct ReplayPage: View {
         }
         if !summary.genres.isEmpty {
             chart(id: "genres", title: L10n.topGenres, rows: replayGenreRows(for: summary, limit: replayChartLength)) { _ in }
-        } else if genresAvailable {
+        } else if genresAvailable && !summary.artists.isEmpty {
             Text(L10n.genresPending)
                 .font(.subheadline)
                 .foregroundStyle(ink.opacity(0.6))

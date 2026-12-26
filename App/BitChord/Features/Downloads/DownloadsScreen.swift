@@ -2,6 +2,7 @@ import BitChordCore
 import Downloads
 import NetworkLibrary
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 /// The Downloads folder (and the Local Music folder): ports ui/screens/LocalMusicScreen.kt as
@@ -22,8 +23,8 @@ struct DownloadsScreen: View {
     @State private var songs: [Song] = []
     @State private var collections: [DownloadedCollection] = []
     @State private var loaded = false
-    @State private var importing = false
-    @State private var askedToImport = false
+    @State private var picker: LocalMusicPickerMode?
+    @State private var mediaPermissionDenied = false
 
     var body: some View {
         let context = DownloadsContext.shared(for: model)
@@ -31,6 +32,7 @@ struct DownloadsScreen: View {
         let isDownloads = folder == .downloads
         LocalMusicView(
             title: folder.title,
+            subtitle: isDownloads ? L10n.downloadedSongs : L10n.audioFilesOnDevice,
             browseId: folder.browseId,
             songs: songs,
             collections: collections,
@@ -39,10 +41,28 @@ struct DownloadsScreen: View {
             isLoading: !loaded,
             onDelete: isDownloads ? { chosen in service.delete(chosen.map(\.videoId)) } : nil,
             onUpload: isDownloads && service.canUploadToWebDAV ? { chosen in Task { await context.upload(chosen) } } : nil,
-            isDownloaded: { service.isDownloaded($0) }
+            onImport: isDownloads ? nil : { picker = .importAudio },
+            onLinkFolder: isDownloads ? nil : { picker = .linkFolder },
+            onSyncLinkedFolder: isDownloads ? nil : {
+                Task { await context.syncLocalMusic(force: true, notifyWhenEmpty: true) }
+            },
+            onUnlinkFolder: isDownloads ? nil : { context.unlinkLocalFolder() },
+            onToggleMediaLibrary: isDownloads ? nil : {
+                Task {
+                    let next = !model.settings.localMusicMediaLibraryEnabled
+                    let status = await context.setMediaLibrarySync(enabled: next)
+                    if next, status == .denied {
+                        mediaPermissionDenied = true
+                    }
+                }
+            },
+            isDownloaded: { _ in false }
         )
-        .navigationTitle(folder.title)
         .navigationBarTitleDisplayMode(.inline)
+        .task(id: folder) {
+            guard folder == .localMusic else { return }
+            await context.syncLocalMusic(force: false, notifyWhenEmpty: false)
+        }
         .task(id: service.libraryVersion) {
             let listed = await service.songs(in: folder)
             // A newer change has started its own listing; this one's rows are already stale.
@@ -52,18 +72,19 @@ struct DownloadsScreen: View {
             // asked for, so there is nothing on record about how they were grouped.
             collections = isDownloads ? service.collections(among: listed) : []
             loaded = true
-            // Android asked for the storage permission when Local Music was opened without it. The
-            // iOS equivalent of "let the app see your music" is picking it in Files, so an empty
-            // Local Music folder opens the picker once per visit.
-            if folder == .localMusic, listed.isEmpty, !askedToImport {
-                askedToImport = true
-                importing = true
-            }
             #if DEBUG
             openDebugTargets()
             #endif
+            // Show the list immediately. Publish measured lengths together if this listing is still current.
+            if isDownloads, let resolved = await DownloadedAudioInspector.shared.resolvingDurations(in: listed),
+               !Task.isCancelled {
+                songs = resolved
+            }
         }
-        .localMusicFileImporter(isPresented: $importing)
+        .sheet(item: $picker) { mode in
+            LocalMusicPicker(mode: mode, downloads: context)
+        }
+        .mediaLibraryPermissionAlert(isPresented: $mediaPermissionDenied)
         .webDavConflictPrompt(context)
         // A container: without this the screen identifier lands on every child and hides theirs.
         .accessibilityElement(children: .contain)
@@ -75,7 +96,7 @@ struct DownloadsScreen: View {
     private func openDebugTargets() {
         guard folder == .downloads else { return }
         let router = model.router
-        if DownloadsDemoService.take("manager") { router.present(.downloadManager) }
+        if DownloadsDemoService.take("manager") { router.open(.downloadQueue) }
         if DownloadsDemoService.take("smb") { router.open(.networkLibrary(.smb)) }
         if DownloadsDemoService.take("webdav") { router.open(.networkLibrary(.webDAV)) }
         if DownloadsDemoService.take("local") { router.open(AppRoute.browse(LocalBrowseID.all)) }
@@ -84,10 +105,18 @@ struct DownloadsScreen: View {
 }
 
 extension View {
-    /// The Files picker that feeds Local Music (PORTING Q8's MediaStore replacement): audio files or
-    /// whole folders, copied into the library. Also for Settings' "Local music folder" row.
-    func localMusicFileImporter(isPresented: Binding<Bool>) -> some View {
-        modifier(LocalMusicFileImporter(isPresented: isPresented))
+    /// Prompts the user to grant Media & Apple Music access in iOS Settings when previously denied.
+    func mediaLibraryPermissionAlert(isPresented: Binding<Bool>) -> some View {
+        alert(DownloadsText.appleMusicLibrary, isPresented: isPresented) {
+            Button(DownloadsText.openIosSettings) {
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    UIApplication.shared.open(url)
+                }
+            }
+            Button(L10n.cancel, role: .cancel) {}
+        } message: {
+            Text(DownloadsText.mediaLibraryDenied)
+        }
     }
 
     /// Asks what to do when a WebDAV upload finds the name already taken (WebDavConflictAlert).
@@ -96,19 +125,152 @@ extension View {
     }
 }
 
-private struct LocalMusicFileImporter: ViewModifier {
-    @Binding var isPresented: Bool
-    @Environment(AppModel.self) private var model
+extension DownloadStore {
+    /// Resolve only finished tracks inside Downloads, never a cache fragment or a linked file.
+    func exportAudio(_ record: SavedTrackRecord) throws -> (url: URL, type: UTType) {
+        let url = url(forRelativePath: record.path)
+        guard record.origin == .download,
+              url.resolvingSymlinksInPath().deletingLastPathComponent().standardizedFileURL
+                == tracksDirectory.resolvingSymlinksInPath().standardizedFileURL else {
+            throw CocoaError(.fileReadNoSuchFile)
+        }
+        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        guard values.isRegularFile == true, values.isSymbolicLink != true, (values.fileSize ?? 0) > 0,
+              let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .audio) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return (url, type)
+    }
+}
 
-    func body(content: Content) -> some View {
-        content.fileImporter(isPresented: $isPresented, allowedContentTypes: [.audio, .folder], allowsMultipleSelection: true) { result in
-            guard case .success(let urls) = result, !urls.isEmpty else { return }
-            let context = DownloadsContext.shared(for: model)
+struct DownloadExportBatch: Identifiable, Sendable {
+    let id = UUID()
+    let urls: [URL]
+
+    /// Check the whole selection off the main actor before presenting Files.
+    nonisolated init(records: [SavedTrackRecord], store: DownloadStore) throws {
+        var seen = Set<String>()
+        urls = try records.compactMap { record in
+            try Task.checkCancellation()
+            guard seen.insert(record.path).inserted else { return nil }
+            return try store.exportAudio(record).url
+        }
+    }
+}
+
+/// Files copies the originals directly, including mixed formats, without staging a second library.
+struct DownloadExportPicker: UIViewControllerRepresentable {
+    let urls: [URL]
+    let onSaved: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    init(urls: [URL], onSaved: @escaping () -> Void) {
+        self.urls = urls
+        self.onSaved = onSaved
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forExporting: urls, asCopy: true)
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let parent: DownloadExportPicker
+
+        init(parent: DownloadExportPicker) { self.parent = parent }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            if !urls.isEmpty { parent.onSaved() }
+            parent.dismiss()
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            parent.dismiss()
+        }
+    }
+}
+
+enum LocalMusicPickerMode: Identifiable {
+    case importAudio, linkFolder
+    var id: Self { self }
+}
+
+/// Files can start on Recents, where Open stays disabled until the user browses to a directory.
+struct LocalMusicPicker: View {
+    let mode: LocalMusicPickerMode
+    let downloads: DownloadsContext
+
+    var body: some View {
+        LocalMusicDocumentPicker(mode: mode, downloads: downloads)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if mode == .linkFolder {
+                    Text(DownloadsText.folderPickerHint)
+                        .font(.footnote)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity)
+                        .background(.bar)
+                }
+            }
+    }
+}
+
+/// A single presenter keeps the selected Files action stable through menu dismissal and cancellation.
+private struct LocalMusicDocumentPicker: UIViewControllerRepresentable {
+    let mode: LocalMusicPickerMode
+    let downloads: DownloadsContext
+    @Environment(\.dismiss) private var dismiss
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        // Open in place so a folder bookmark points to the original provider, never an Inbox copy.
+        let types: [UTType] = mode == .linkFolder ? [.folder] : [.audio, .folder]
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: false)
+        picker.allowsMultipleSelection = mode == .importAudio
+        picker.shouldShowFileExtensions = true
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
+
+    @MainActor
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let parent: LocalMusicDocumentPicker
+
+        init(parent: LocalMusicDocumentPicker) { self.parent = parent }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            parent.dismiss()
+        }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            parent.dismiss()
+            let context = parent.downloads
+            guard let firstURL = urls.first else {
+                context.notify(L10n.noLocalAudioFound, AppSymbol.error)
+                return
+            }
+            let mode = parent.mode
             Task {
+                if mode == .linkFolder {
+                    await context.linkLocalFolder(at: firstURL)
+                    return
+                }
                 let outcome = await context.service.importFiles(at: urls)
-                // Nothing came in: say why (the first file's reason), since the list alone can't.
-                if outcome.imported.isEmpty, let first = outcome.skipped.first {
+                if !outcome.imported.isEmpty {
+                    context.notify(DownloadsText.localSyncAdded(outcome.imported.count), "music.note.list")
+                } else if let first = outcome.skipped.first {
                     context.notify("\(first.name): \(first.reason)", AppSymbol.error)
+                } else {
+                    context.notify(L10n.noLocalAudioFound, AppSymbol.error)
                 }
             }
         }
@@ -168,6 +330,7 @@ struct WebDavConflictPrompt: View {
             if showApplyToAll {
                 Divider()
                 Toggle(L10n.webdavApplyToAll, isOn: $applyToAll)
+                    .tint(AppTheme.switchTint)
                     .padding(.horizontal, 20)
                     .padding(.vertical, 10)
                     .accessibilityIdentifier("webdav.applyToAll")

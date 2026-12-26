@@ -180,7 +180,7 @@ public actor PartyClient {
         var request = URLRequest(url: URL(string: "\(server)/api/parties/\(code)/leave")!)
         request.httpMethod = "POST"
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        _ = try? await session.data(for: request)
+        _ = try? await session.musicSession().data(for: request)
     }
 
     // MARK: - Server health
@@ -224,7 +224,7 @@ public actor PartyClient {
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = "GET"
         do {
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await session.musicSession().data(for: request)
             guard let http = response as? HTTPURLResponse, (200 ... 299).contains(http.statusCode) else {
                 return PartyProbeResult(isOnline: false)
             }
@@ -612,7 +612,15 @@ public actor PartyClient {
                 string: "\(PartyServerConfig.wsBase(httpBase: base))/ws/parties/\(code)")!)
             request.setValue("Bearer \(held)", forHTTPHeaderField: "Authorization")
             // Tokens ride the handshake header, never the URL, so they stay out of logs.
-            let socket = session.webSocketTask(with: request)
+            let socket: URLSessionWebSocketTask
+            do {
+                socket = try session.musicSession().webSocketTask(with: request)
+            } catch {
+                DebugLog.w(Self.logCategory, "Party proxy unavailable")
+                try? await Task.sleep(nanoseconds: backoffNs)
+                backoffNs = min(backoffNs * 2, 20_000_000_000)
+                continue
+            }
             webSocket = socket
             socket.resume()
             let pingTask = Task { await self.pingLoop(socket) }
@@ -825,7 +833,7 @@ public actor PartyClient {
     private func perform<Value: Decodable>(_ request: URLRequest) async throws -> Value {
         // A transport failure keeps its `URLError` so `createParty` can tell an outage from
         // an answer; the `Result` entry points wrap it as `PartyClientError.transport`.
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.musicSession().data(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw PartyClientError(code: "__transport__", message: "No response from the party server.")
         }

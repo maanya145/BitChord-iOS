@@ -74,6 +74,10 @@ final class ProfileSwitchingTests: XCTestCase {
         XCTAssertTrue(TopBarPlacement(tab: .library, route: album, path: [album]).showsItems)
         XCTAssertFalse(TopBarPlacement(tab: .library, route: album, path: [album]).showsHistory)
         XCTAssertFalse(TopBarPlacement(tab: .home, route: .settings, path: [.settings]).showsItems)
+        // These pages add the account photo themselves: a second one from the shared bar would double it.
+        for route in [AppRoute.downloads, .localMusic, .offlineBackup] {
+            XCTAssertTrue(TopBarPlacement(tab: .library, route: route, path: [route]).hasLocalFolderToolbar)
+        }
         XCTAssertFalse(TopBarPlacement(tab: .home, route: .discord, path: [.settings, .account, .discord]).showsItems)
     }
 
@@ -106,29 +110,14 @@ final class ProfileSwitchingTests: XCTestCase {
 
     /// Android's selector "Settings" row sets `showSettings = true`, which is a no-op when Settings is
     /// already open under the account page (the page stays), so it must not push a second Settings.
-    func testTheSelectorsSettingsRowDoesNotStackSettingsOnSettings() {
+    func testTheMenusSettingsRowDoesNotStackSettingsOnSettings() {
         let router = AppRouter()
-        router.present(.profileSwitcher)
         router.setPath([.settings, .account], for: router.selectedTab)
-        ProfileSwitcher.openSettings(router)
-        XCTAssertNil(router.sheet)
+        router.openSettings()
         XCTAssertEqual(router.path(for: router.selectedTab), [.settings, .account])
 
         router.setPath([], for: router.selectedTab)
-        ProfileSwitcher.openSettings(router)
+        router.openSettings()
         XCTAssertEqual(router.path(for: router.selectedTab), [.settings], "from anywhere else it opens Settings")
-    }
-
-    func testTheSelectorRendersInBothModes() {
-        let sessions = makeAccountTestSessions()
-        let selector = AccountProfileSelector(accounts: sessions, activeAccountId: "acct-a", activeProfileId: "p-personal",
-                                              onSelect: { _, _ in }, onAddAccount: {}, onRemoveAccount: { _ in },
-                                              onOpenSettings: {})
-        accountHostAndLayOut(selector)
-        let app = makeAccountTestApp()
-        accountHostAndLayOut(ProfileSwitcher().accountTestEnvironment(app))
-        accountHostAndLayOut(NavigationStack {
-            Text("Library").appTopBar(TopBarPlacement(tab: .library, route: nil, path: []))
-        }.accountTestEnvironment(app))
     }
 }

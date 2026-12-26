@@ -35,6 +35,22 @@ final class OfflineBackupTests: XCTestCase {
                        "whole copies of any rendition, newest first; a partial track and one nobody named are left out")
     }
 
+    func testCompleteRowExcludesALargerPartialCopy() async throws {
+        let cache = try makeTestCache(in: makeTemporaryDirectory(self))
+        let backup = OfflineBackup(cache: cache, file: nil)
+        let id = "mixedCopy01"
+        backup.note([song(id)])
+        let whole = AudioCacheKey.youtube(videoId: id)
+        await fill(cache, whole, bytes: 50_000)
+        let source = InMemoryAudioSource(data: Data(repeating: 7, count: 4_000_000), mimeType: "audio/mp4")
+        await cache.warmRange(.substitute(videoId: id, atmosAllowed: true), source: source, range: 0..<300_000)
+        let rows = await backup.cachedSongs()
+        let row = try XCTUnwrap(rows.first)
+        XCTAssertTrue(row.isComplete)
+        XCTAssertEqual(row.source.key, whole)
+        XCTAssertEqual(row.bytes, 50_000)
+    }
+
     func testDownloadsAreLeftToTheDownloadsPage() async throws {
         let cache = try makeTestCache(in: makeTemporaryDirectory(self))
         let backup = OfflineBackup(cache: cache, file: nil)

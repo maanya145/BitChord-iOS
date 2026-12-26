@@ -255,6 +255,26 @@ final class PlaybackQueueControllerTests: XCTestCase {
         XCTAssertEqual(controller.clearUserQueue(), .ignored)
     }
 
+    func testUndoPutsBackARemovedRowAndIsRefusedOnceAnythingElseChanged() {
+        controller.setItems([testSong("a", entryId: "ea"), testSong("b", entryId: "eb"), testSong("c", entryId: "ec")], startIndex: 0)
+        recorder.reset()
+        controller.removeFromQueue(at: 1)
+        XCTAssertNotNil(controller.undoRecord?.removedTitle)
+        XCTAssertEqual(controller.undoLastRemoval(), .done)
+        XCTAssertEqual(controller.state.ids, ["a", "b", "c"])
+        XCTAssertTrue(recorder.changes.isEmpty, "the playing song is not restarted")
+
+        controller.removeFromQueue(at: 0)
+        XCTAssertEqual(controller.undoLastRemoval(), .done)
+        XCTAssertEqual(controller.state.ids, ["a", "b", "c"])
+        XCTAssertEqual(controller.state.currentSong?.videoId, "a", "the removed playing row plays again")
+
+        controller.removeFromQueue(at: 2)
+        controller.addToQueue(testSong("z"))
+        XCTAssertEqual(controller.undoLastRemoval(), .ignored)
+        XCTAssertFalse(controller.state.ids.contains("c"), "a refused undo brings nothing back")
+    }
+
     // MARK: Skipping and repeat
 
     func testNextAndPreviousRespectRepeatMode() {

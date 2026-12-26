@@ -94,8 +94,11 @@ struct SuggestionRow: View {
 /// context menu; the More accessibility action opens the song sheet.
 struct TypeaheadSongRow: View {
     let song: Song
+    var isCurrent = false
     let onTap: () -> Void
     let onMenu: () -> Void
+
+    @Environment(AppSettings.self) private var settings
 
     var body: some View {
         Button(action: onTap) { row.contentShape(Rectangle()) }
@@ -108,7 +111,9 @@ struct TypeaheadSongRow: View {
 
     private var row: some View {
         HStack(spacing: 12) {
-            CroppedArtwork(raw: song.thumbnailUrl, pixels: ArtworkSize.row, width: 48)
+            CroppedArtwork(raw: song.thumbnailUrl, pixels: ArtworkSize.row,
+                           width: 48 * settings.thumbnailAspect(isVideo: song.isVideo), height: 48)
+                .playingOverlay(isCurrent)
             VStack(alignment: .leading, spacing: 2) {
                 ExplicitSongTitle(song: song, font: BrowseFont.title)
                 Text(song.artist)
@@ -192,6 +197,7 @@ struct RecentSearchRow: View {
 
     @Environment(PlayerController.self) private var player
     @Environment(AppRouter.self) private var router
+    @Environment(AppSettings.self) private var settings
     @State private var swiping = false
 
     var body: some View {
@@ -230,7 +236,8 @@ struct RecentSearchRow: View {
 
     private func row(isCurrent: Bool) -> some View {
         HStack(spacing: 12) {
-            CroppedArtwork(raw: entity.artworkUrl, pixels: ArtworkSize.row, width: 48,
+            CroppedArtwork(raw: entity.artworkUrl, pixels: ArtworkSize.row,
+                           width: 48 * settings.thumbnailAspect(isVideo: entity.isVideo), height: 48,
                            cornerRadius: entity.entityType == .artist ? 24 : AppTheme.artCorner,
                            placeholderSymbol: entity.entityType == .artist ? AppSymbol.artist : AppSymbol.musicNote)
                 .overlay {
@@ -288,7 +295,51 @@ extension SearchHistoryEntity {
     /// from a backup has no video behind it.
     var song: Song? {
         guard entityType == .track, !id.hasPrefix("q:") else { return nil }
-        return Song(videoId: id, title: title, artist: subtitle, thumbnailUrl: artworkUrl)
+        return Song(videoId: id, title: title, artist: subtitle, thumbnailUrl: artworkUrl, isVideo: isVideo)
+    }
+}
+
+/// Recent Addons query row: tap to re-run the search, or remove it from history.
+struct RecentAddonQueryRow: View {
+    let term: String
+    let onTap: () -> Void
+    let onRemove: () -> Void
+
+    var body: some View {
+        HStack(spacing: 16) {
+            Button(action: onTap) {
+                HStack(spacing: 16) {
+                    Image(systemName: AppSymbol.history)
+                        .font(.system(size: 18))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22)
+                        .accessibilityHidden(true)
+                    Text(term)
+                        .font(BrowseFont.title)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(minHeight: 40)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Button(action: onRemove) {
+                Image(systemName: AppSymbol.close)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 40, height: 40)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L10n.recentSearchRemove(term))
+            .accessibilityIdentifier("search.addonRecent.remove")
+        }
+        .padding(.leading, BrowseMetrics.gutter)
+        .padding(.trailing, 8)
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("search.addonRecent")
     }
 }
 
@@ -296,9 +347,12 @@ extension SearchHistoryEntity {
 /// the song's system context menu; its More button opens the song sheet.
 struct TopResultCard: View {
     let song: Song
+    var isCurrent = false
     let onPlay: () -> Void
     let onPlaylist: () -> Void
     let onMenu: () -> Void
+
+    @Environment(AppSettings.self) private var settings
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -308,7 +362,8 @@ struct TopResultCard: View {
                 .accessibilityAddTraits(.isHeader)
                 .allowsHitTesting(false)
             HStack(spacing: 14) {
-                CroppedArtwork(raw: song.thumbnailUrl, pixels: ArtworkSize.row, width: 72, cornerRadius: 10)
+                CroppedArtwork(raw: song.thumbnailUrl, pixels: ArtworkSize.row, width: 72 * settings.thumbnailAspect(isVideo: song.isVideo), height: 72, cornerRadius: 10)
+                    .playingOverlay(isCurrent)
                     .allowsHitTesting(false)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(song.title)
@@ -323,7 +378,7 @@ struct TopResultCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)
                 .allowsHitTesting(false)
-                Button(action: onMenu) {
+                MenuAnchorButton(showsPreviewCard: false, action: onMenu) {
                     Image(systemName: AppSymbol.more)
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(.primary)

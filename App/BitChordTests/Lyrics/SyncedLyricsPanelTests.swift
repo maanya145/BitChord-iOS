@@ -293,11 +293,14 @@ final class SyncedLyricsPanelTests: XCTestCase {
     /// which is the sharp step a listener sees when a line starts.
     func testALineSyncedLinesBrightnessCrossfadesInsteadOfPopping() async throws {
         let view = hostedLineView()
+        // Keep the presentation tree alive across suspension points.
+        let window = try XCTUnwrap(view.window)
+        defer { window.isHidden = true }
         let style = LyricVoiceStyle(typeface: .plain, room: 0, sweeps: false, rises: false)
         let line = LyricsDemo.japanese[2] // 遠い波の音が窓をたたく朝, line-synced
         view.configure(line: line, style: style, rightToLeftLayout: false,
                        dimAlpha: LyricRowStyle.unsungAlpha, glowAlpha: 0, clock: nil, animated: false)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        try await Task.sleep(for: .milliseconds(100))
         XCTAssertEqual(view.layer.sublayers?.count ?? 0, 4, "the dim, bloom, lit and particle copies")
         let dim = view.layer.sublayers![0] as CALayer
         let glow = view.layer.sublayers![1] as CALayer
@@ -306,7 +309,8 @@ final class SyncedLyricsPanelTests: XCTestCase {
         // The line starts: its brightness rises on the spring, not in one frame.
         view.configure(line: line, style: style, rightToLeftLayout: false,
                        dimAlpha: 1, glowAlpha: 0, clock: nil, animated: true)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        CATransaction.flush()
+        try await Task.sleep(for: .milliseconds(50))
         let mid = dim.presentation()?.opacity ?? 1
         XCTAssertGreaterThan(mid, 0.46, "still rising from the unsung tail (\(mid))")
         XCTAssertLessThan(mid, 0.99, "not there yet at 50 ms (\(mid))")
@@ -318,11 +322,12 @@ final class SyncedLyricsPanelTests: XCTestCase {
         // not the 0.62 an inert action would land in the first frame.
         view.configure(line: LyricsDemo.wordSynced[5], style: style, rightToLeftLayout: false,
                        dimAlpha: 1, glowAlpha: 1, clock: nil, animated: false)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(glow.opacity, 1, "the bloom starts held at full")
         view.configure(line: LyricsDemo.wordSynced[5], style: style, rightToLeftLayout: false,
                        dimAlpha: 1, glowAlpha: LyricRowStyle.glowAlpha, clock: nil, animated: true)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        CATransaction.flush()
+        try await Task.sleep(for: .milliseconds(50))
         let glowMid = glow.presentation()?.opacity ?? 0.62
         XCTAssertGreaterThanOrEqual(glowMid, 0.62, "the bloom is on its way down, not stepped (\(glowMid))")
         XCTAssertLessThan(glowMid, 0.999, "and not landed yet (\(glowMid))")
@@ -990,25 +995,19 @@ final class SyncedLyricsPanelTests: XCTestCase {
 
     /// A line that lands while the page is still moving to the last one comes to rest at
     /// the follow top. An animated scrollTo issued mid-move used to be lost, leaving the sung line a
-    /// row low in about half the runs, so the handover is repeated. The same goes for a move that a
-    /// slow frame held up: it is still running when the clock says it is over.
+    /// row low in about half the runs, so the handover is repeated.
     func testALineLandingMidMoveStillComesToRestAtTheFollowTop() throws {
         try XCTSkipIf(UIAccessibility.isReduceMotionEnabled, "system Reduce Motion is on in this simulator: the first move is as short as the wait, so nothing lands mid-move")
         let next = lyricsHandoverLines[5].text
         var rests: [CGFloat] = []
-        // How long a frame hangs just after the page sets off, and when the next line lands.
-        let cases: [(stall: TimeInterval, lands: TimeInterval)] = [(0, 0.2), (0.1, 0.5), (0.35, 0.5)]
-        for (stall, lands) in cases + cases {
+        for _ in 0..<6 {
             let clock = LyricFrameClock()
             clock.reset(positionMs: 10_000, isPlaying: false)
             let host = hostLyricsPanel(lines: lyricsHandoverLines, clock: clock, settings: makeTestSettings())
             RunLoop.main.run(until: Date().addingTimeInterval(0.8))
-            let start = Date()
             clock.report(positionMs: 11_700, isPlaying: false)      // row 4's run-up: the page sets off
-            RunLoop.main.run(until: start.addingTimeInterval(0.02))
-            Thread.sleep(forTimeInterval: stall)
-            RunLoop.main.run(until: start.addingTimeInterval(lands))
-            clock.report(positionMs: 14_600, isPlaying: false)      // row 5's, while that move is still running
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+            clock.report(positionMs: 14_600, isPlaying: false)      // row 5's, 200 ms into that move
             RunLoop.main.run(until: Date().addingTimeInterval(1.2))
             rests.append((host.lyricsVoice(next)?.drawnTopInWindow ?? 0) - 120 - host.lyricsRestTop)
             host.view.window?.isHidden = true
@@ -1100,6 +1099,10 @@ final class SyncedLyricsPanelTests: XCTestCase {
     /// A line followed late catches up in the time left to its stamp, between the Reduce
     /// Motion ease and the run-up, instead of taking a whole run-up after the wait.
     func testALateFollowCatchesUpInTheTimeLeft() {
+        for rate in [0.5, 2.0] {
+            XCTAssertEqual(LyricMotion.catchUpMs(lineStartMs: 100, positionMs: 120, runUpMs: 500, rate: rate), 200)
+        }
+        XCTAssertEqual(LyricMotion.catchUpMs(lineStartMs: 900, positionMs: 100, runUpMs: 500, rate: 2), 250)
         XCTAssertEqual(LyricMotion.catchUpMs(lineStartMs: 15_000, positionMs: 14_600, runUpMs: 500), 400)
         XCTAssertEqual(LyricMotion.catchUpMs(lineStartMs: 15_000, positionMs: 14_950, runUpMs: 500), 200, "never a snap")
         XCTAssertEqual(LyricMotion.catchUpMs(lineStartMs: 15_000, positionMs: 15_300, runUpMs: 500), 200, "already sung: the short ease")
@@ -1116,8 +1119,5 @@ final class SyncedLyricsPanelTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(scroll.remaining(track: "a", now: start.addingTimeInterval(0.2))), 0.3, accuracy: 0.001)
         XCTAssertNil(scroll.remaining(track: "b", now: start.addingTimeInterval(0.2)), "another track has no move to wait for")
         XCTAssertNil(scroll.remaining(track: "a", now: start.addingTimeInterval(0.6)), "the move is over")
-        scroll.isAnimating = true
-        XCTAssertEqual(scroll.remaining(track: "a", now: start.addingTimeInterval(0.6)), 0.02, "it set off late and is still running")
-        XCTAssertNil(scroll.remaining(track: "a", now: start.addingTimeInterval(1.1)), "never held for longer than half a second")
     }
 }

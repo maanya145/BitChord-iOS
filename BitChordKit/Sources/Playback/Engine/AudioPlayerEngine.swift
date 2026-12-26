@@ -95,6 +95,18 @@ public final class AudioPlayerEngine {
     public var liveRate: Float { active.player.rate }
     /// Length of ``currentItem``: the decoder's once known, else the catalogue's; 0 when unknown.
     public internal(set) var duration: TimeInterval = 0
+    /// Length of ``currentItem`` reported by the decoder (or known segmented playlist length), nil
+    /// while the item has only the catalogue estimate.
+    public var decodedDuration: TimeInterval? { active.current?.decodedDuration }
+
+    /// Source timeline boundary for processors that need to drain before a trimmed outro.
+    public var currentSourceEnd: TimeInterval? { active.current?.effectiveEnd }
+
+    /// Identity of the actual open asset, including cache rendition and recovery replacements.
+    public var currentAssetURL: URL? {
+        guard let entry = active.current, entry.item.id == currentItem?.id else { return nil }
+        return entry.asset.url
+    }
     public internal(set) var lastError: PlaybackError?
     public internal(set) var stats: PlaybackStats?
     /// How ``currentItem``'s audio reaches the output: through the DSP tap, bit-transparent
@@ -134,12 +146,23 @@ public final class AudioPlayerEngine {
         set {
             storedCrossfade = min(max(newValue, Self.crossfadeRange.lowerBound), Self.crossfadeRange.upperBound)
             crossfade.onSettingsChanged()
+            syncBackgroundLoops()
         }
     }
 
     /// Let ``transitionPlanner`` time each transition. Independent of ``crossfadeDuration``, which it
     /// only uses as the fallback length.
-    public var automixEnabled = false { didSet { crossfade.onSettingsChanged() } }
+    public var automixEnabled = false {
+        didSet {
+            crossfade.onSettingsChanged()
+            guard automixEnabled != oldValue else { return }
+            if !automixEnabled {
+                transitionWindow = nil
+            }
+            updateAdvancePolicy()
+            syncBackgroundLoops()
+        }
+    }
 
     /// Skip silent intros, outros and gaps of a second or more.
     public var skipSilence: Bool {
@@ -154,13 +177,25 @@ public final class AudioPlayerEngine {
     /// A ``replaceCurrent(with:dropIfStillOpening:)`` is still working on its copy. Once it isn't,
     /// the copy either became the current item or was dropped.
     public var isSwapping: Bool { swapTask != nil }
+    @ObservationIgnored private(set) var bypassProcessing = false
+
+    /// Reserve a pass-through tap for an opted-in stereo effect that can start mid-track.
+    /// The signal path still reports a tap, and bypass and spatial passthrough take priority.
+    @ObservationIgnored public var standbyStereoTap = false {
+        didSet {
+            if oldValue != standbyStereoTap { audioProcessingDidChange() }
+        }
+    }
 
     /// No transitions while true: a Listen Together party (every member would start the next song
     /// at a different moment), or a version swap that owns the standby deck. Also true, whatever it
     /// was set to, while ``replaceCurrent(with:dropIfStillOpening:)`` holds the standby deck.
     public var transitionsSuspended: Bool {
         get { storedTransitionsSuspended || swapTask != nil }
-        set { storedTransitionsSuspended = newValue }
+        set {
+            storedTransitionsSuspended = newValue
+            updateAdvancePolicy()
+        }
     }
 
     /// Replaces the artist line on the lock screen, e.g. with the current synced lyric ("♪ …"), as
@@ -196,11 +231,21 @@ public final class AudioPlayerEngine {
     /// Told of every audio-session event after the engine has acted on it, so a host that follows
     /// something else (Listen Together) can tell a pause the user asked for from one the system did.
     @ObservationIgnored public var onAudioSessionEvent: ((AudioSessionEvent) -> Void)?
+    /// Ask the host for the current preference and party state at connection time.
+    @ObservationIgnored public var shouldResumeOnBluetooth: (@MainActor () -> Bool)?
 
     // MARK: - Internals
 
     @ObservationIgnored let configuration: Configuration
     @ObservationIgnored let clock: PlaybackClock
+    /// Session-only mute, independent of system volume and the crossfade/sleep gains.
+    public var isMuted = false {
+        didSet {
+            deckA.player.isMuted = isMuted
+            deckB.player.isMuted = isMuted
+        }
+    }
+
     @ObservationIgnored var deckA: PlaybackDeck
     @ObservationIgnored var deckB: PlaybackDeck
     @ObservationIgnored var active: PlaybackDeck
@@ -210,14 +255,17 @@ public final class AudioPlayerEngine {
     @ObservationIgnored let processors: [PlaybackDeckID: PlaybackAudioProcessor]
     @ObservationIgnored var nowPlaying: NowPlayingPublishing?
     @ObservationIgnored var remoteCommands: RemoteCommandRegistering?
+    @ObservationIgnored private var remoteCommandsActive = false
     @ObservationIgnored let artwork: NowPlayingArtworkLoader
     @ObservationIgnored var feedbackStatus: LikeStatus = .indifferent
     #if os(iOS)
     @ObservationIgnored var audioSession: AudioSessionControlling?
     #endif
     @ObservationIgnored var resumeAfterInterruption = false
+    /// Only queue restoration and losing an active output allow a Bluetooth resume.
+    @ObservationIgnored var canResumeOnBluetooth = false
 
-    @ObservationIgnored var isLoadingItem = false
+    @ObservationIgnored public internal(set) var isLoadingItem = false
     /// The item opened last and when it was asked for, until its first audio is logged: the one
     /// figure a slow start or a swap's silence is measured by.
     @ObservationIgnored var awaitingFirstAudio: (itemID: String, since: ContinuousClock.Instant)?
@@ -225,6 +273,9 @@ public final class AudioPlayerEngine {
     @ObservationIgnored var clockWatch: (entry: DeckEntry, from: TimeInterval, since: ContinuousClock.Instant, after: String)?
     @ObservationIgnored var loadGeneration = 0
     @ObservationIgnored var loadTask: Task<Void, Never>?
+    /// A failure on an incoming gaplessly-advanced item captured while `itemEnded(_:)`'s async
+    /// cache check is still deciding whether the previous item ended genuinely.
+    @ObservationIgnored var pendingAdvancedFailure: (itemID: String, generation: Int, error: Error)?
     /// The ``loadTask`` waiting to reopen after a media-services reset an item reported, which the
     /// other items reporting the same reset don't start again.
     @ObservationIgnored var resetWait: Task<Void, Never>?
@@ -280,16 +331,13 @@ public final class AudioPlayerEngine {
         crossfade.startLatency = CrossfadeController.initialStartLatency
         wire(deckA)
         wire(deckB)
-        remoteCommands?.activate { [weak self] command in
-            self?.dispatchRemoteCommand(command) ?? .noActionableNowPlayingItem
-        }
+        ensureRemoteCommandsActive()
         #if os(iOS)
         if configuration.integratesWithSystem {
             audioSession = AudioSessionController { [weak self] event in self?.handleAudioSessionEvent(event) }
         }
         #endif
-        startTicker()
-        startSampler()
+        syncBackgroundLoops()
     }
 
     /// Stops playback and releases the players, the system registrations and every background task.
@@ -299,20 +347,57 @@ public final class AudioPlayerEngine {
         cancelSwap()
         crossfade.release()
         [loadTask, preloadTask, armTask, statsTask, sleepTask, tickerTask, samplerTask].forEach { $0?.cancel() }
+        tickerTask = nil
+        samplerTask = nil
+        pendingAdvancedFailure = nil
         silenceScans.values.forEach { $0.cancel() }
         silenceScans.removeAll()
         deckA.invalidate()
         deckB.invalidate()
         remoteCommands?.deactivate()
+        remoteCommandsActive = false
         nowPlaying?.publish(nil)
         nowPlaying?.publishPlaybackState(isPlaying: false, hasItem: false)
         artwork.cancel()
     }
 
     func wire(_ deck: PlaybackDeck) {
+        deck.player.isMuted = isMuted
         deck.onEvent = { [weak self] deck, event in self?.handle(event, from: deck) }
         deck.observePeriodically(every: configuration.positionUpdateInterval) { [weak self] deck in
             self?.positionTick(deck)
+        }
+    }
+
+    private var shouldRunTicker: Bool {
+        playWhenReady || isPlaying || crossfade.isTransitioning
+            || automixEnabled && currentItem != nil && crossfade.marksWhilePaused
+    }
+
+    /// The Automix blend being heard, or nil outside one. Not observable: read it per frame, while
+    /// ``isSmartMixInProgress``.
+    public var blend: BlendReadout? { crossfade.blend }
+
+    /// Whether the next item is loaded and waiting behind the one playing.
+    public var isUpcomingLoaded: Bool {
+        guard let upcomingItem else { return false }
+        return active.queued?.item.id == upcomingItem.id
+    }
+
+    /// Starts or cancels background polling tasks to match active playback / transition work so
+    /// paused and idle states do not wake every 0.25 s or 5 s.
+    func syncBackgroundLoops() {
+        if shouldRunTicker {
+            if tickerTask == nil { startTicker() }
+        } else {
+            tickerTask?.cancel()
+            tickerTask = nil
+        }
+        if isPlaying {
+            if samplerTask == nil { startSampler() }
+        } else {
+            samplerTask?.cancel()
+            samplerTask = nil
         }
     }
 
@@ -323,6 +408,10 @@ public final class AudioPlayerEngine {
                 let step: TimeInterval
                 do {
                     guard let engine = self else { return }
+                    guard engine.shouldRunTicker else {
+                        engine.tickerTask = nil
+                        return
+                    }
                     step = engine.crossfade.tick()
                 }
                 try? await Task.sleep(for: .seconds(step))
@@ -337,7 +426,7 @@ public final class AudioPlayerEngine {
         samplerTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(interval))
-                guard let engine = self else { return }
+                guard !Task.isCancelled, let engine = self else { return }
                 guard engine.isPlaying else { continue }
                 engine.checkpoint()
                 engine.sampleStats()
@@ -348,14 +437,31 @@ public final class AudioPlayerEngine {
 
     // MARK: - Transport
 
-    /// Makes `item` current, at `start` seconds. `playWhenReady` nil keeps the current intent; pass
-    /// false to restore a queue on launch without starting it. If `item` is the preloaded next
-    /// item, it starts at once from the preloaded copy.
+    private func ensureRemoteCommandsActive() {
+        guard !remoteCommandsActive, let remoteCommands else { return }
+        remoteCommandsActive = true
+        remoteCommands.activate { [weak self] command in
+            self?.dispatchRemoteCommand(command) ?? .noActionableNowPlayingItem
+        }
+    }
+
+    /// Restore the saved position without starting playback, even with headphones already connected.
+    public func restore(_ item: PlayableItem, startingAt start: TimeInterval) {
+        load(item, startingAt: start, playWhenReady: false)
+        canResumeOnBluetooth = true
+    }
+
+    /// Makes `item` current at `start` seconds. A nil play intent keeps the current transport
+    /// state. If the item is already preloaded, it starts from that copy.
     public func load(_ item: PlayableItem, startingAt start: TimeInterval = 0, playWhenReady play: Bool? = nil) {
+        if play == true || playWhenReady {
+            ensureRemoteCommandsActive()
+        }
         cancelSwap()
         crossfade.onSkipRequested()
         if let play { setPlayWhenReady(play) }
         hasEnded = false
+        pendingAdvancedFailure = nil
         if start <= 0, active.current?.item.id == currentItem?.id, let queued = active.queued, queued.item.id == item.id,
            let entry = active.advanceToQueued() {
             if playWhenReady {
@@ -383,6 +489,7 @@ public final class AudioPlayerEngine {
 
     public func play() {
         guard let item = currentItem else { return }
+        ensureRemoteCommandsActive()
         setPlayWhenReady(true)
         hasEnded = false
         // Parked after its retries ran out (offline, say): the last attempt emptied the deck, so
@@ -410,7 +517,8 @@ public final class AudioPlayerEngine {
     /// Moves the playhead. Drops any crossfade in flight.
     public func seek(to time: TimeInterval) {
         guard currentItem != nil else { return }
-        crossfade.onSeek()
+        crossfade.onSeek(to: time)
+        syncBackgroundLoops()
         endLiveSkip()
         shortEnd = nil
         let upper = duration > 0 ? duration : max(time, 0)
@@ -428,8 +536,13 @@ public final class AudioPlayerEngine {
             return
         }
         let seeking = ContinuousClock.now
+        let soughtEntry = active.current
+        let itemID = currentItem?.id
         active.seek(to: target) { [weak self] _ in
-            guard let self else { return }
+            guard let self, let soughtEntry,
+                  self.active.current === soughtEntry,
+                  self.currentItem?.id == itemID,
+                  self.active.player.currentItem === soughtEntry.playerItem else { return }
             self.position = self.active.position
             self.publishNowPlaying()
             self.logClock("a seek to \(String(format: "%.3f", target))s, \(TrackLog.ms(since: seeking))ms after it was asked for", on: self.active)
@@ -460,23 +573,33 @@ public final class AudioPlayerEngine {
         crossfade.onSkipRequested()
         crossfade.release()
         loadGeneration += 1
-        [loadTask, preloadTask, armTask, statsTask].forEach { $0?.cancel() }
+        pendingAdvancedFailure = nil
+        [loadTask, preloadTask, armTask, statsTask, samplerTask].forEach { $0?.cancel() }
+        samplerTask = nil
+        silenceScans.values.forEach { $0.cancel() }
+        silenceScans.removeAll()
         active.pause()
         active.clear()
         standby.retire(rate: rate)
-        setPlayWhenReady(false)
         currentItem = nil
         upcomingItem = nil
         isPlaying = false
         isBuffering = false
         isLoadingItem = false
+        setPlayWhenReady(false)
         position = 0
         duration = 0
         stats = nil
         signalPath = nil
+        storedAnimatedArtworks.removeAll()
         lastError = nil
         if sleepTimer != nil { cancelSleepTimer() }
+        remoteCommands?.deactivate()
+        remoteCommandsActive = false
         publishNowPlaying()
+        #if os(iOS)
+        audioSession?.deactivate(force: true)
+        #endif
     }
 
     /// Ask the delegate again what follows the current item — call after any queue edit (reorder,
@@ -488,12 +611,17 @@ public final class AudioPlayerEngine {
     /// Call when a DSP setting changes (EQ, widening, normalization, Automix): each loaded item is
     /// asked again whether it needs its tap, so a lossless track gains one the moment the EQ goes
     /// on and loses it again when the EQ goes off.
-    public func audioProcessingDidChange() {
+    public func audioProcessingDidChange(bypass: Bool? = nil) {
+        if let bypass { bypassProcessing = bypass }
         for (entry, deck) in [(active.current, active), (active.queued, active), (standby.current, standby)] {
             guard let entry else { continue }
             applySignalPath(to: entry, on: deck)
         }
-        if let entry = active.current, entry.item.id == currentItem?.id { signalPath = entry.signalPath }
+        if let entry = active.current, entry.item.id == currentItem?.id {
+            signalPath = entry.signalPath
+            // Gain can change even when the track keeps the same processing tap.
+            publishPipelineFacts(for: entry)
+        }
     }
 
     /// Lights the lock screen's like/dislike for the current item.
@@ -504,9 +632,18 @@ public final class AudioPlayerEngine {
 
     // MARK: - Sleep timer
 
+    /// Affects only timed requests. The crossfade controller handles end-of-track separately.
+    public var sleepTimerFadeOut = true {
+        didSet {
+            guard oldValue != sleepTimerFadeOut, let deadline = sleepTimer?.deadline else { return }
+            clearSleepSchedule()
+            scheduleSleep(at: deadline)
+        }
+    }
+
     public func startSleepTimer(_ request: SleepTimerRequest) {
-        sleepTask?.cancel()
-        sleepTask = nil
+        clearSleepSchedule()
+        if sleepTimer?.afterTrack == true { crossfade.onSleepTimerCleared() }
         switch request {
         case .minutes(let minutes):
             sleepTimer = SleepTimerState(presetMinutes: minutes, deadline: clock.now + TimeInterval(minutes) * 60)
@@ -520,11 +657,12 @@ public final class AudioPlayerEngine {
     }
 
     public func cancelSleepTimer() {
-        sleepTask?.cancel()
-        sleepTask = nil
+        let hadTimer = sleepTimer != nil
+        clearSleepSchedule()
         sleepTimer = nil
         updateAdvancePolicy()
         crossfade.onSleepTimerCleared()
+        if hadTimer { delegate?.audioPlayerEngineDidCancelSleepTimer(self) }
     }
 
     /// How long until the sleep timer pauses playback; nil when none is set or it waits for the
@@ -533,15 +671,45 @@ public final class AudioPlayerEngine {
         sleepTimer?.remaining(at: clock.now)
     }
 
+    private func clearSleepSchedule() {
+        sleepTask?.cancel()
+        sleepTask = nil
+        setSleepTimerGain(1)
+    }
+
+    private func setSleepTimerGain(_ gain: Float) {
+        deckA.sleepTimerGain = gain
+        deckB.sleepTimerGain = gain
+    }
+
     private func scheduleSleep(at deadline: TimeInterval) {
         let clock = self.clock
+        let fadeDuration = sleepTimerFadeOut ? min(10, max(0, deadline - clock.now)) : 0
         sleepTask = Task { [weak self] in
-            let wait = deadline - clock.now
-            if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
-            guard !Task.isCancelled, let self, self.sleepTimer?.deadline == deadline else { return }
-            PlaybackLog.info("sleep timer ran out; pausing", about: self.currentItem?.trackID)
-            self.pause()
-            self.cancelSleepTimer()
+            do {
+                // Sleep through the countdown. Derive each gain from the original deadline so
+                // delayed wake-ups and track changes cannot extend the timer.
+                let wait = deadline - clock.now - fadeDuration
+                if wait > 0 { try await Task.sleep(for: .seconds(wait)) }
+                while !Task.isCancelled, let self, self.sleepTimer?.deadline == deadline {
+                    let remaining = max(0, deadline - clock.now)
+                    if fadeDuration > 0 {
+                        self.setSleepTimerGain(Float(min(1, remaining / fadeDuration)))
+                    }
+                    if remaining == 0 {
+                        PlaybackLog.info("sleep timer ran out; pausing", about: self.currentItem?.trackID)
+                        self.pause()
+                        self.cancelSleepTimer()
+                        return
+                    }
+                    try await Task.sleep(for: .seconds(min(0.05, remaining)))
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                PlaybackLog.warning("Sleep timer interrupted", error: error)
+                if !Task.isCancelled, self?.sleepTimer?.deadline == deadline { self?.cancelSleepTimer() }
+            }
         }
     }
 
@@ -568,10 +736,12 @@ public final class AudioPlayerEngine {
     }
 
     func setPlayWhenReady(_ value: Bool) {
+        canResumeOnBluetooth = false
         playWhenReady = value
         #if os(iOS)
         if value { audioSession?.activate() }
         #endif
+        syncBackgroundLoops()
     }
 
     func pausePlayback() {
@@ -585,12 +755,13 @@ public final class AudioPlayerEngine {
     }
 
     func updatePlayingState() {
-        let playing = active.isPlaying && active.current?.item.id == currentItem?.id
+        let status = active.current?.playerItem.status
+        let itemReady = status == .readyToPlay
+        let playing = active.isPlaying && active.current?.item.id == currentItem?.id && itemReady
         // Not only on a change: a skip onto a preloaded item can go from playing to playing. And
         // only on a ready item: just after the skip the player still says it is playing, about an
         // item with nothing to play yet.
-        if playing, let item = currentItem, let opened = awaitingFirstAudio, opened.itemID == item.id,
-           active.current?.playerItem.status == .readyToPlay {
+        if playing, let item = currentItem, let opened = awaitingFirstAudio, opened.itemID == item.id {
             PlaybackLog.info("first audio for \(item.id) \(TrackLog.ms(since: opened.since))ms after it was asked for", about: item.trackID)
             awaitingFirstAudio = nil
             logClock("first audio", on: active)
@@ -606,7 +777,9 @@ public final class AudioPlayerEngine {
             publishNowPlaying()
             checkpoint()
         }
-        isBuffering = currentItem != nil && (isLoadingItem || (playWhenReady && !hasEnded && active.isWaiting))
+        let waitingOnItem = active.isWaiting || status == .unknown
+        isBuffering = currentItem != nil && (isLoadingItem || (playWhenReady && !hasEnded && waitingOnItem))
+        syncBackgroundLoops()
     }
 
     func checkpoint() {

@@ -1,3 +1,4 @@
+import AudioDSP
 import AVFoundation
 import XCTest
 @testable import Playback
@@ -257,17 +258,9 @@ final class CrossfadePlaybackTests: EngineTestCase {
             startTime: 2.5,
             overlap: 1.5,
             incomingCueTime: 1.0,
-            incomingRate: 1.25,
-            filters: .keyframes(
-                incoming: [
-                    TransitionFilterKeyframe(progress: 0, cutoffs: .init(lowPassHz: 20_000, highPassHz: 800)),
-                    TransitionFilterKeyframe(progress: 1, cutoffs: .open),
-                ],
-                outgoing: [
-                    TransitionFilterKeyframe(progress: 0, cutoffs: .open),
-                    TransitionFilterKeyframe(progress: 1, cutoffs: .init(lowPassHz: 400, highPassHz: 20)),
-                ]
-            ),
+            incomingRate: 1.02,
+            outgoing: [.gain: [MixKey(0, 1), MixKey(1, 0, .cos)], .lowPass: [MixKey(0, 20_000), MixKey(1, 400)]],
+            incoming: [.gain: [MixKey(0, 0), MixKey(1, 1, .sin)], .highPass: [MixKey(0, 800), MixKey(1, 20)]],
             markerVisible: true
         ))
         h.engine.transitionPlanner = planner
@@ -286,9 +279,7 @@ final class CrossfadePlaybackTests: EngineTestCase {
         // The beatmatch stretch stacks on the listener's speed while the tracks overlap…
         let incomingRates = fading.map { incoming == .a ? $0.rateA : $0.rateB }.filter { $0 > 0 }
         XCTAssertFalse(incomingRates.isEmpty)
-        for rate in incomingRates { XCTAssertEqual(rate, 1.25, accuracy: 0.01) }
-        // …and is undone when the transition finishes.
-        XCTAssertEqual(h.engine.deck(incoming).player.defaultRate, 1, accuracy: 0.001)
+        for rate in incomingRates { XCTAssertEqual(rate, 1.02, accuracy: 0.001) }
         XCTAssertEqual(h.delegate.changes.last?.reason, .crossfade)
         XCTAssertNil(h.engine.transitionWindow, "the marker goes as the queue moves on")
 
@@ -300,20 +291,131 @@ final class CrossfadePlaybackTests: EngineTestCase {
         XCTAssertGreaterThan(firstFrame, 0.65)
         XCTAssertLessThan(firstFrame, 1.1)
         // Filter automation reached both decks' processors, and both were opened at the end.
-        XCTAssertTrue(incomingProcessor.filters.contains { $0.highPassHz > 100 })
-        XCTAssertTrue(h.processors[outgoing]?.filters.contains { $0.lowPassHz < 5_000 } == true)
-        XCTAssertEqual(incomingProcessor.filters.last, .open)
-        XCTAssertEqual(h.processors[outgoing]?.filters.last, .open)
+        XCTAssertTrue(incomingProcessor.effects.contains { $0.highPassHz > 100 })
+        XCTAssertTrue(h.processors[outgoing]?.effects.contains { $0.lowPassHz < 5_000 } == true)
+        XCTAssertEqual(incomingProcessor.effects.last, .open)
+        XCTAssertEqual(h.processors[outgoing]?.effects.last, .open)
         XCTAssertFalse(planner.contexts.isEmpty)
         XCTAssertEqual(planner.contexts.first?.outgoing.id, first.id)
         XCTAssertEqual(planner.contexts.first?.incoming.id, second.id)
+        // ...and goes once the outgoing track is gone.
+        await waitUntil("back to the listener's speed", timeout: 6) { h.engine.active.player.rate == 1 }
+    }
+
+    /// A song stretched to its neighbour's tempo, played from two seconds before the blend ends.
+    private func stretchedBlend(_ name: String) async throws -> (h: EngineHarness, second: PlayableItem, third: PlayableItem, planner: FixedPlanner) {
+        let first = try tone(5, name: "\(name)-1")
+        let second = try tone(40, frequency: 550, name: "\(name)-2")
+        let third = try tone(20, frequency: 660, name: "\(name)-3")
+        let h = harness(queue: [first, second, third])
+        let planner = FixedPlanner(spec: TransitionSpec(startTime: 2.5, overlap: 1.5, incomingCueTime: 1, incomingRate: 1.05, isRealMix: true))
+        h.engine.transitionPlanner = planner
+        h.engine.automixEnabled = true
+        h.engine.load(first, playWhenReady: true)
+        await waitUntil("blending", timeout: 10) { h.engine.currentItem?.id == second.id && h.engine.isTransitioning }
+        planner.spec = nil
+        return (h, second, third, planner)
+    }
+
+    /// Changing a playing player's rate stops its sound for a moment, so the stretched copy is
+    /// never touched: a second one, at the right speed, takes over from it in step.
+    func testTheStretchComesOffByCrossingOverToACopyAtTheRightSpeed() async throws {
+        let (h, second, third, planner) = try await stretchedBlend("settle")
+        let stretched = h.engine.active
+        await waitUntil("the blend over", timeout: 6) { !h.engine.isTransitioning }
+
+        var rates: Set<Float> = []
+        while h.engine.active === stretched, h.engine.isSwapping {
+            rates.insert(stretched.player.rate)
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(rates, [1.05], "the copy being heard keeps its speed until it is gone")
+        XCTAssertFalse(h.engine.active === stretched)
+        XCTAssertEqual(h.engine.active.player.rate, 1)
+        XCTAssertEqual(h.engine.active.volume, 1)
+        let landed = try XCTUnwrap(h.engine.lastSwap)
+        XCTAssertTrue(landed.inStep)
+        XCTAssertEqual(landed.skew, 0, accuracy: 0.04)
+        XCTAssertEqual(h.engine.currentItem?.id, second.id)
+        XCTAssertEqual(h.delegate.changes.map(\.reason), [.requested, .crossfade], "the same song: nobody is told it changed")
+        await waitUntil("the old copy gone") { stretched.current == nil && !h.engine.isSwapping }
+        await waitUntil("the next song queued behind the new copy", timeout: 6) { h.engine.active.queued?.item.id == third.id }
+        withExtendedLifetime(planner) {}
+    }
+
+    func testPausedOrInterruptedTheStretchIsStillGone() async throws {
+        let (h, second, _, planner) = try await stretchedBlend("settle-paused")
+        await waitUntil("settling", timeout: 6) { !h.engine.isTransitioning && h.engine.isSwapping }
+        h.engine.pause()
+        await waitUntil("given up on") { !h.engine.isSwapping }
+        XCTAssertEqual(h.engine.active.player.defaultRate, 1)
+        XCTAssertEqual(h.engine.currentItem?.id, second.id)
+        XCTAssertFalse(h.engine.isPlaying)
+        h.engine.play()
+        await waitUntil("playing on") { h.engine.active.player.rate == 1 && h.engine.isPlaying }
+        withExtendedLifetime(planner) {}
+    }
+
+    /// A long blend moves the session partway through it, with both songs playing on either side.
+    func testAMixHandsOverPartwayAndReadsOutWhereItIs() async throws {
+        let first = try tone(7, name: "automix-handoff-1")
+        let second = try tone(12, frequency: 550, name: "automix-handoff-2")
+        let h = harness(queue: [first, second])
+        let planner = FixedPlanner(spec: TransitionSpec(startTime: 2.5, overlap: 3, incomingCueTime: 1, handoff: 0.5, isRealMix: true))
+        h.engine.transitionPlanner = planner
+        h.engine.automixEnabled = true
+        h.engine.load(first, playWhenReady: true)
+        XCTAssertNil(h.engine.blend)
+
+        var readouts: [(current: String?, blend: BlendReadout, bothPlaying: Bool)] = []
+        _ = await sample(h, timeout: 15) {
+            if let blend = h.engine.blend {
+                readouts.append((h.engine.currentItem?.id, blend, h.engine.deck(.a).isPlaying && h.engine.deck(.b).isPlaying))
+            }
+            return h.engine.currentItem?.id == second.id && !h.engine.isTransitioning
+        }
+        let before = readouts.filter { !$0.blend.handedOff }, after = readouts.filter { $0.blend.handedOff }
+        XCTAssertTrue(before.contains { $0.bothPlaying }, "the incoming track is heard under the one still current")
+        XCTAssertTrue(after.contains { $0.bothPlaying }, "and the outgoing one after the queue has moved on")
+        XCTAssertTrue(before.allSatisfy { $0.current == first.id })
+        XCTAssertTrue(after.allSatisfy { $0.current == second.id })
+        for (_, blend, _) in readouts {
+            XCTAssertEqual(blend.outgoingPosition - blend.incomingPosition, 1.5, accuracy: 0.6,
+                           "each deck reads its own song's time, whichever is current")
+        }
+        XCTAssertNil(h.engine.blend)
+        XCTAssertEqual(h.delegate.changes.map(\.reason), [.requested, .crossfade], "one change of song, not two")
+        withExtendedLifetime(planner) {}
+    }
+
+    /// Next pressed while the session is still on the outgoing deck and the next song already sounds.
+    func testASkipBeforeTheHandoffStillLandsOnTheNextTrack() async throws {
+        let first = try tone(12, name: "automix-early-skip-1")
+        let second = try tone(12, frequency: 550, name: "automix-early-skip-2")
+        let h = harness(queue: [first, second])
+        let planner = FixedPlanner(spec: TransitionSpec(startTime: 2, overlap: 8, incomingCueTime: 3, handoff: 0.9, isRealMix: true))
+        h.engine.transitionPlanner = planner
+        h.engine.automixEnabled = true
+        h.engine.load(first, playWhenReady: true)
+        await waitUntil("both heard") { h.engine.crossfade.phase == .fading && h.engine.deck(.a).isPlaying && h.engine.deck(.b).isPlaying }
+        XCTAssertEqual(h.engine.currentItem?.id, first.id)
+
+        XCTAssertTrue(h.engine.skipToNext())
+        XCTAssertEqual(h.engine.currentItem?.id, second.id)
+        await waitUntil("the blend is gone") { !h.engine.isTransitioning }
+        await waitUntil("second playing") { h.engine.isPlaying && h.engine.position > 0.2 }
+        XCTAssertEqual(h.delegate.changes.map(\.reason), [.requested, .requested])
+        let session = h.engine.activeDeckID
+        XCTAssertEqual(h.engine.deck(session).volume, 1)
+        XCTAssertFalse(h.engine.deck(session == .a ? .b : .a).isPlaying, "only one copy of it plays")
+        withExtendedLifetime(planner) {}
     }
 
     func testAPlanMarkedAsARealMixLightsTheScrubber() async throws {
         let first = try tone(4, name: "automix-real-1")
         let second = try tone(6, frequency: 550, name: "automix-real-2")
         let h = harness(queue: [first, second])
-        let planner = FixedPlanner(spec: TransitionSpec(startTime: 2.5, overlap: 1.2, incomingCueTime: 0.5))
+        let planner = FixedPlanner(spec: TransitionSpec(startTime: 2.5, overlap: 1.2, incomingCueTime: 0.5, isRealMix: true))
         h.engine.transitionPlanner = planner
         h.engine.automixEnabled = true
         h.engine.load(first, playWhenReady: true)

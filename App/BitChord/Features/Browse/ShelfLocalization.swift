@@ -12,6 +12,24 @@ enum ShelfLocalization {
         candidates.contains { text.caseInsensitiveCompare($0) == .orderedSame }
     }
 
+    // YouTube may return another supported language. Listen again is the source of
+    // the Speed dial grid, including the alternative Indonesian title.
+    private static let speedDialTitles: Set<String> = {
+        var titles: Set<String> = ["speed dial", "listen again", "putar ulang"]
+        for code in LanguageBundle.supported {
+            guard let path = Bundle.main.path(forResource: code, ofType: "lproj"),
+                  let bundle = Bundle(path: path) else { continue }
+            for key in ["speed_dial", "shelf_listen_again"] {
+                titles.insert(bundle.localizedString(forKey: key, value: nil, table: "Localizable").lowercased())
+            }
+        }
+        return titles
+    }()
+
+    static func isSpeedDialSource(_ title: String) -> Bool {
+        speedDialTitles.contains(title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+    }
+
     /// A shelf heading in the app's language.
     static func title(_ title: String) -> String {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)

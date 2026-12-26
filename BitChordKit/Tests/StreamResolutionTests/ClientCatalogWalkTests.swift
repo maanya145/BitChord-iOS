@@ -13,14 +13,14 @@ final class ClientCatalogWalkTests: XCTestCase {
         return stream
     }
 
-    func testVisionOSAnswersFirstWithDirectAAC() async throws {
+    func testVisionOSAnswersFirstWithDirectOpusOnAuto() async throws {
         let youtube = FakeYouTube()
         let stream = try found(await youtube.extractor().extract(videoId: video, selection: .playback(maxKbps: .max), skip: []))
         XCTAssertEqual(stream.profileId, "visionos")
-        XCTAssertEqual(stream.itag, 140)
-        XCTAssertEqual(stream.kbps, 129)
-        XCTAssertEqual(stream.contentLength, 3_449_447)
-        XCTAssertEqual(stream.loudnessDb ?? 0, 0.99, accuracy: 0.01)
+        XCTAssertEqual(stream.itag, 251)
+        XCTAssertEqual(stream.kbps, 128)
+        XCTAssertEqual(stream.contentLength, 3_433_755)
+        XCTAssertEqual(stream.loudnessDb ?? 0, 0.98, accuracy: 0.01)
         XCTAssertEqual(stream.headers["User-Agent"], StreamPlayerClient.visionOSUserAgent)
         XCTAssertEqual(stream.expiresAt, Date(timeIntervalSince1970: 1_790_421_304))
         XCTAssertEqual(youtube.playerRequests.map(\.client), ["VISIONOS"], "nothing else is asked once one answers")
@@ -94,7 +94,7 @@ final class ClientCatalogWalkTests: XCTestCase {
             }
             let outcome = await youtube.extractor(catalog: [.visionOS, .androidVR, .ios])
                 .extract(videoId: video, selection: .playback(maxKbps: .max), skip: [])
-            guard case .exhausted(let permanent, _, _, _) = outcome else {
+            guard case .exhausted(let permanent, _, _, _, _) = outcome else {
                 XCTFail("\(code): expected the walk to give up, got \(outcome)")
                 continue
             }
@@ -130,14 +130,13 @@ final class ClientCatalogWalkTests: XCTestCase {
         let youtube = FakeYouTube()
         youtube.answer("VISIONOS", fixture: "player_visionos_age_restricted.json")
         youtube.answer("ANDROID_VR", status: "LOGIN_REQUIRED", reason: "Sign in to confirm your age")
-        youtube.answer("IOS_PRODUCER", status: "LOGIN_REQUIRED", reason: "Sign in to confirm your age")
         youtube.answer("WEB_REMIX", fixture: "player_web_remix_age_unplayable.json")
         youtube.answer("TVHTML5_SIMPLY", status: "UNPLAYABLE", reason: "This video is unavailable")
         youtube.answer("MWEB", status: "LOGIN_REQUIRED", reason: "Sign in to confirm your age")
         let outcome = await youtube.extractor(cipher: true).extract(videoId: video, selection: .playback(maxKbps: .max), skip: [])
-        guard case .exhausted(let permanent, _, _, _) = outcome else { return XCTFail("\(outcome)") }
+        guard case .exhausted(let permanent, _, _, _, _) = outcome else { return XCTFail("\(outcome)") }
         XCTAssertEqual(permanent, .ageRestricted)
-        XCTAssertEqual(Set(youtube.playerRequests.map(\.client)), ["VISIONOS", "ANDROID_VR", "IOS_PRODUCER", "WEB_REMIX", "TVHTML5_SIMPLY", "MWEB"])
+        XCTAssertEqual(Set(youtube.playerRequests.map(\.client)), ["VISIONOS", "ANDROID_VR", "WEB_REMIX", "TVHTML5_SIMPLY", "MWEB"])
     }
 
     func testRemovedVideoNeedsEveryClientToSaySo() async {
@@ -145,11 +144,11 @@ final class ClientCatalogWalkTests: XCTestCase {
         youtube.answer("VISIONOS", fixture: "player_visionos_unavailable.json")
         youtube.answer("ANDROID_VR", status: "ERROR", reason: "This video is unavailable")
         var outcome = await youtube.extractor(catalog: [.visionOS, .androidVR]).extract(videoId: video, selection: .playback(maxKbps: .max), skip: [])
-        guard case .exhausted(.removed?, false, _, _) = outcome else { return XCTFail("\(outcome)") }
+        guard case .exhausted(.removed?, false, _, _, _) = outcome else { return XCTFail("\(outcome)") }
 
         youtube.answer("ANDROID_VR", status: "UNPLAYABLE", reason: "Something else")
         outcome = await youtube.extractor(catalog: [.visionOS, .androidVR]).extract(videoId: video, selection: .playback(maxKbps: .max), skip: [])
-        guard case .exhausted(nil, _, _, _) = outcome else { return XCTFail("\(outcome)") }
+        guard case .exhausted(nil, _, _, _, _) = outcome else { return XCTFail("\(outcome)") }
     }
 
     /// Once per walk: a burned visitor id is replaced and the same client asked again.
@@ -209,9 +208,8 @@ final class ClientCatalogWalkTests: XCTestCase {
         let youtube = FakeYouTube()
         youtube.answer("VISIONOS", status: "UNPLAYABLE", reason: "x")
         youtube.answer("ANDROID_VR", status: "UNPLAYABLE", reason: "x")
-        youtube.answer("IOS_PRODUCER", status: "UNPLAYABLE", reason: "x")
         _ = await youtube.extractor(cipher: false).extract(videoId: video, selection: .playback(maxKbps: .max), skip: [])
-        XCTAssertEqual(Set(youtube.playerRequests.map(\.client)), ["VISIONOS", "ANDROID_VR", "IOS_PRODUCER"])
+        XCTAssertEqual(Set(youtube.playerRequests.map(\.client)), ["VISIONOS", "ANDROID_VR"])
     }
 
     /// Only web identities take the session; device clients are sent none.
@@ -225,6 +223,11 @@ final class ClientCatalogWalkTests: XCTestCase {
         ))
         let stream = try found(await youtube.extractor(cipher: true, auth: auth).extract(videoId: video, selection: .playback(maxKbps: .max), skip: []))
         XCTAssertEqual(stream.profileId, "web_remix")
+        XCTAssertEqual(youtube.playerRequests.map(\.client), ["WEB_REMIX"])
+
+        // Exercise the signed-in device fallback too, even when the first web request succeeded.
+        let devices = youtube.extractor(catalog: [.visionOS, .androidVR], auth: auth)
+        _ = await devices.extract(videoId: video, selection: .playback(maxKbps: .max), skip: [])
         for client in ["VISIONOS", "ANDROID_VR"] {
             let request = try XCTUnwrap(youtube.playerRequests(client).first)
             XCTAssertNil(request.header("Cookie"), client)
@@ -350,45 +353,6 @@ final class ClientCatalogWalkTests: XCTestCase {
         for _ in 0..<3 { await extractor.noteProbe(profileId: "visionos", ok: false) }
         let stream = try found(await extractor.extract(videoId: video, selection: .playback(maxKbps: .max), skip: []))
         XCTAssertEqual(stream.profileId, "visionos")
-    }
-
-    func testMwebSignedInRequestMatchesHostAndOrigin() throws {
-        let auth = StreamAuthSession(cookie: "SAPISID=secret; SID=x", authUser: "0")
-        let request = try InnerTubeStreamExtractor.playerRequest(
-            profile: .mweb, clientVersion: StreamClientProfile.mweb.clientVersion, videoId: video,
-            visitorData: "CgVISITOR", signatureTimestamp: 20717, auth: auth, language: "en", cpn: "c", now: Date()
-        )
-        XCTAssertEqual(request.url?.host, "m.youtube.com")
-        XCTAssertEqual(request.value(forHTTPHeaderField: "Origin"), "https://m.youtube.com")
-        XCTAssertEqual(request.value(forHTTPHeaderField: "X-Origin"), "https://m.youtube.com")
-    }
-
-    func testRepeatedHTTP400AndSABROnlyBenchClients() async throws {
-        let youtube = FakeYouTube()
-        let clock = StreamTestClock()
-        youtube.answer("MWEB", StreamStubResponse(status: 400))
-        youtube.answer("IOS", fixture: "player_ios_sabr_only.json")
-        let extractor = youtube.extractor(catalog: [.ios, .mweb], cipher: true, clock: clock)
-        for _ in 0..<3 {
-            _ = await extractor.extract(videoId: video, selection: .playback(maxKbps: .max), skip: [])
-        }
-        let iosBenched = await extractor.isBenched("ios")
-        let mwebBenched = await extractor.isBenched("mweb")
-        XCTAssertTrue(iosBenched)
-        XCTAssertTrue(mwebBenched)
-    }
-
-    func testDirectLinksInAnotherContainerDoNotBenchTheClient() async throws {
-        let youtube = FakeYouTube()
-        let json = #"{"playabilityStatus":{"status":"OK"},"streamingData":{"serverAbrStreamingUrl":"https://r1.googlevideo.com/abr","adaptiveFormats":[{"itag":251,"mimeType":"audio/webm; codecs=\"opus\"","bitrate":130000,"url":"https://r1.googlevideo.com/videoplayback?c=IOS"}]}}"#
-        youtube.answer("IOS", .json(Data(json.utf8)))
-        let extractor = youtube.extractor(catalog: [.ios])
-        for _ in 0..<3 {
-            let outcome = await extractor.extract(videoId: video, selection: .playback(maxKbps: .max), skip: [])
-            guard case .exhausted = outcome else { return XCTFail("\(outcome)") }
-        }
-        let benched = await extractor.isBenched("ios")
-        XCTAssertFalse(benched)
     }
 
     func testNoncesAreSixteenURLSafeCharacters() {

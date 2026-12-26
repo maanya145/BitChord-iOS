@@ -10,9 +10,7 @@ import Foundation
 ///     predicts, so nothing is handed to the player, or cached, until bytes have been fetched
 ///     from it. See `StreamURLProbe`.
 ///
-/// iOS differences from Android, all forced by AVPlayer: playback only ever picks AAC-in-MP4
-/// (itag 140, 139 under a low ceiling), never Opus/WebM; and the stream comes back with its
-/// media headers attached, because `AVURLAsset` takes them at creation.
+/// Playback can use Opus or AAC. Saved YouTube files must match the requested container.
 public actor StreamResolver {
     public struct Configuration: Sendable {
         /// The walk, in order.
@@ -20,6 +18,13 @@ public actor StreamResolver {
         /// The playback ceiling in force right now, read at the start of each resolve
         /// (Android: `AppSettings.effectiveAudioQuality.maxKbps`).
         public var playbackCeilingKbps: @Sendable () -> Int = { Int.max }
+        /// Whether signed-in authenticated clients (`webRemix`, `mweb`) should be walked ahead of
+        /// anonymous clients for YouTube Premium streams.
+        public var preferAuthenticatedClients: @Sendable () -> Bool = { false }
+        /// The host app can supply localized guidance for the current account.
+        public var ageRestrictionMessage: (@Sendable (_ signedIn: Bool) -> String)?
+        /// Preferred codec when picking a YouTube playback format (`auto`, `opus`, or `aac`).
+        public var preferredAudioCodec: @Sendable () -> YouTubeAudioCodec = { .auto }
         /// `hl` for requests (Android: `Innertube.currentLanguage`).
         public var language: @Sendable () -> String = { "en" }
         /// How long a probed URL is reused. Google issues them with hours of validity, but a URL
@@ -43,7 +48,6 @@ public actor StreamResolver {
     private let cipher: StreamCipherSolver?
     private let poTokens: StreamPoTokenProvider?
     private let visitorData: StreamVisitorDataStore
-    private let auth: StreamAuthProvider?
     private let now: @Sendable () -> Date
 
     private struct Remembered {
@@ -63,6 +67,13 @@ public actor StreamResolver {
     /// track stuck in BUFFERING while every retry layer re-walks the catalog back into a failure
     /// that happens once.
     private var unplayable: [String: Verdict] = [:]
+    private struct Routing: Equatable {
+        let codec: YouTubeAudioCodec
+        let premium: Bool
+    }
+
+    private var routing: Routing?
+    private var sessionRevision: UInt64 = 0
     /// One walk per videoId at a time.
     private var inFlight: [String: SharedWalk<ResolvedYouTubeStream>] = [:]
 
@@ -91,10 +102,10 @@ public actor StreamResolver {
         self.cipher = cipher
         self.poTokens = poTokens
         self.visitorData = visitorStore
-        self.auth = auth
         self.now = now
         probe = StreamURLProbe(session: session, timeout: configuration.probeTimeout)
         extractor = InnerTubeStreamExtractor(
+            preferAuthenticated: configuration.preferAuthenticatedClients,
             session: session, catalog: configuration.catalog, visitorData: visitorStore, cipher: cipher,
             poTokens: poTokens, auth: auth, language: configuration.language, now: now, networkBlock: networkBlock
         )
@@ -134,6 +145,7 @@ public actor StreamResolver {
     public func resolve(_ videoId: String) async throws -> ResolvedYouTubeStream {
         guard YouTubeVideoId.isValid(videoId) else { throw StreamResolutionError.invalidVideoId(videoId) }
         await networkBlock.setRecoveryVideoId(videoId)
+        synchronizeRouting()
         if let cached = freshRemembered(videoId) { return cached }
 
         // A verdict, not a failure: asking again cannot change the answer, so every caller after
@@ -187,9 +199,36 @@ public actor StreamResolver {
     /// anonymous get a fresh hearing. The visitor id goes too, as Android's did with the cookie:
     /// it belonged to the session that just left.
     public func onSessionChanged() async {
+        sessionRevision &+= 1
+        // Release old waiters with a retryable failure. A new request must use the new account.
+        for walk in inFlight.values {
+            walk.fulfil(.failure(StreamResolutionError.noPlayableStream(detail: "YouTube account changed")))
+        }
+        inFlight.removeAll()
+        unplayable.removeAll()
+        recent.removeAll()
         await extractor.onSessionChanged()
         await visitorData.invalidate()
-        unplayable.removeAll()
+    }
+
+    // The app publishes routing changes before its invalidation task reaches this actor.
+    private func synchronizeRouting() {
+        let current = Routing(codec: configuration.preferredAudioCodec(), premium: configuration.preferAuthenticatedClients())
+        guard current != routing else { return }
+        // The first reading changes nothing: a recovery probe can finish before any resolve took one.
+        if routing != nil { forgetResolved() }
+        routing = current
+    }
+
+    /// Drops remembered resolved stream URLs so the next resolve asks fresh under updated routing.
+    /// A walk still running under the routing that changed is released with a retryable failure
+    /// rather than left to serve — and remember — its old-routing result.
+    public func forgetResolved() {
+        for walk in inFlight.values {
+            walk.fulfil(.failure(StreamResolutionError.noPlayableStream(detail: "playback routing changed")))
+        }
+        inFlight.removeAll()
+        recent.removeAll()
     }
 
     /// Pays the cold costs before a track needs them: the visitor id, the player script and its
@@ -213,47 +252,120 @@ public actor StreamResolver {
     /// As `resolve`, but for a file being kept rather than a stream being heard: the best
     /// format the *download* setting allows, and no connection has a say.
     ///
-    /// `requireM4a` defaults to true on iOS (Android defaulted to false and kept Opus-in-WebM
-    /// for app-private downloads): AVPlayer cannot play a WebM file, so a WebM download is only
-    /// worth asking for when the caller has its own Opus decoder.
-    ///
-    /// There is no "best available" fallback to the other container: a walk that takes another
-    /// container can no longer fulfil the destination already chosen. Nothing here touches the
-    /// playback cache — its entries are picked under the *playback* ceiling.
+    /// Callers with a fixed destination (such as Replay) keep their original container.
     ///
     /// - Parameter maxKbps: the ceiling from the download quality setting, passed in so one
     ///   download resolves at one bitrate even if the setting changes mid-fetch.
     public func resolveForDownload(
         _ videoId: String, maxKbps: Int, requireM4a: Bool = true
     ) async throws -> ResolvedYouTubeStream {
+        do {
+            let stream = try await resolveDownload(videoId, selection: .download(maxKbps: maxKbps, requireM4a: requireM4a))
+            guard stream.downloadExtension == (requireM4a ? "m4a" : "webm") else {
+                throw StreamResolutionError.downloadUnavailable(message: "Can't save \(stream.mimeType) — try again")
+            }
+            return stream
+        } catch {
+            if !Task.isCancelled { streamLog.debug("Fixed-format download unavailable for \(videoId, privacy: .public)") }
+            throw error
+        }
+    }
+
+    /// Choose from both formats before the first byte. The download manager remuxes WebM locally.
+    public func resolveForDownload(
+        _ videoId: String, maxKbps: Int, codec: YouTubeAudioCodec
+    ) async throws -> ResolvedYouTubeStream {
+        do {
+            return try await resolveDownload(videoId, selection: .preferredDownload(maxKbps: maxKbps, codec: codec))
+        } catch {
+            if !Task.isCancelled { streamLog.debug("Download resolution failed for \(videoId, privacy: .public)") }
+            throw error
+        }
+    }
+
+    private func resolveDownload(_ videoId: String, selection: StreamSelection) async throws -> ResolvedYouTubeStream {
         guard YouTubeVideoId.isValid(videoId) else { throw StreamResolutionError.invalidVideoId(videoId) }
         await networkBlock.setRecoveryVideoId(videoId)
-        let selection = StreamSelection.download(maxKbps: maxKbps, requireM4a: requireM4a)
+        if let reason = unplayableReason(videoId) { throw StreamResolutionError.permanentlyUnplayable(reason: reason) }
+        let revision = sessionRevision
+        let started = now()
+        var checks = MediaChecks()
+        var pending = InnerTubeStreamExtractor.Pending()
         var skip: Set<String> = []
         // Whether any client offered the container at all, as distinct from whether one could be
         // turned into a working URL. Only the second is worth "try again".
         var offered = false
-        for _ in 0..<max(1, configuration.catalog.count) {
-            switch await extractor.extract(videoId: videoId, selection: selection, skip: skip) {
+        var warmingUp: ExtractedStream?
+        clients: for _ in 0..<max(1, configuration.catalog.count) {
+            try Task.checkCancellation()
+            switch await extractor.extract(
+                videoId: videoId,
+                selection: selection,
+                skip: skip,
+                preferAuthenticated: configuration.preferAuthenticatedClients(),
+                probe: probe, pending: &pending
+            ) {
             case .networkBlocked(let error): throw error
             case .found(let found):
                 offered = true
-                let verdict = await probe.probe(found.url, headers: found.headers, videoId: videoId)
+                let verdict = try await verify(found, recording: &checks)
+                if verdict == .refused, found.profileId == StreamClientProfile.webEmbedded.id, warmingUp == nil {
+                    TrackLog.d(Self.logCategory, "\(found.profileId)'s download URL refused at first; asking other clients while it warms up",
+                               about: videoId)
+                    warmingUp = found
+                    skip.insert(found.profileId)
+                    continue
+                }
                 if verdict == .ok {
                     await extractor.noteProbe(profileId: found.profileId, ok: true)
-                    let stream = found.resolved
-                    let allowed: Set<String> = requireM4a ? ["m4a"] : ["m4a", "webm"]
-                    guard allowed.contains(stream.downloadExtension) else {
-                        throw StreamResolutionError.downloadUnavailable(message: "Can't save \(stream.mimeType) — try again")
-                    }
-                    return stream
+                    let ms = Int(now().timeIntervalSince(started) * 1000)
+                    TrackLog.d(Self.logCategory, "YouTube download: \(found.profileId) itag \(found.itag) @ \(found.kbps) kbps, probed, in \(ms)ms",
+                               about: videoId)
+                    return found.resolved
                 }
+                TrackLog.w(Self.logCategory, "YouTube download: \(found.profileId)'s URL failed its probe (\(verdict)); next client",
+                           about: videoId)
                 if verdict == .refused { await extractor.noteProbe(profileId: found.profileId, ok: false) }
                 skip.insert(found.profileId)
-            case .exhausted(_, let anyOffered, let detail, _):
+            case .exhausted(let permanent, let anyOffered, let detail, _, _):
                 if anyOffered { offered = true }
+                try Task.checkCancellation()
+                if let permanent, !offered {
+                    let reason = try restrictionMessage(permanent, accountAgeGate: pending.accountAgeGate)
+                    try Task.checkCancellation()
+                    guard revision == sessionRevision else { return try downloadFailure(offered: offered) }
+                    if permanent == .ageRestricted, freshRemembered(videoId) == nil {
+                        rememberUnplayable(videoId, reason: reason)
+                    }
+                    TrackLog.w(Self.logCategory, "YouTube download: \(reason)", about: videoId)
+                    throw StreamResolutionError.permanentlyUnplayable(reason: reason)
+                }
                 streamLog.warning("no downloadable copy of \(videoId, privacy: .public): \(detail, privacy: .public)")
+                break clients
+            }
+        }
+        try Task.checkCancellation()
+        if let warmingUp, let stream = await waitOut(warmingUp, videoId: videoId, started: started) {
+            return stream
+        }
+        try Task.checkCancellation()
+        // A playable response can carry a temporarily unusable media URL. Give one
+        // affected client a fresh lookup, without repeating the full catalog or
+        // counting a second refusal against its cross-track cooldown.
+        if let profile = checks.retryProfile, revision == sessionRevision {
+            TrackLog.d(Self.logCategory, "YouTube download: refreshing \(profile) once after media HTTP 403", about: videoId)
+            try await Task.sleep(for: .seconds(2))
+            guard revision == sessionRevision, unplayableReason(videoId) == nil else {
                 return try downloadFailure(offered: offered)
+            }
+            let others = Set(configuration.catalog.map(\.id)).subtracting([profile])
+            let retry = await extractor.extract(videoId: videoId, selection: selection, skip: others, probe: probe)
+            try Task.checkCancellation()
+            if case .found(let fresh) = retry, revision == sessionRevision,
+               try await verify(fresh, recording: &checks) == .ok, revision == sessionRevision {
+                await extractor.noteProbe(profileId: profile, ok: true)
+                TrackLog.d(Self.logCategory, "YouTube download: refreshed \(profile) itag \(fresh.itag) passed", about: videoId)
+                return fresh.resolved
             }
         }
         return try downloadFailure(offered: offered)
@@ -265,6 +377,45 @@ public actor StreamResolver {
     }
 
     // MARK: - Walk
+
+    /// A media refusal says nothing about the account's eligibility.
+    private struct MediaChecks {
+        var retryProfile: String?
+
+        mutating func record(_ check: StreamURLProbe.Check, for stream: ExtractedStream) {
+            if retryProfile == nil, check.statusCode == 403, stream.url.isGoogleVideo,
+               stream.profileId != StreamClientProfile.webEmbedded.id {
+                retryProfile = stream.profileId
+            }
+        }
+    }
+
+    private func verify(_ stream: ExtractedStream, recording checks: inout MediaChecks) async throws -> StreamURLProbe.Verdict {
+        do {
+            try Task.checkCancellation()
+            let check: StreamURLProbe.Check
+            if let prior = stream.probeCheck {
+                check = prior
+            } else {
+                check = await probe.check(stream.url, headers: stream.headers, videoId: stream.videoId)
+            }
+            try Task.checkCancellation()
+            checks.record(check, for: stream)
+            return check.verdict
+        } catch {
+            TrackLog.d(Self.logCategory, "Cancelled audio verification", about: stream.videoId)
+            throw error
+        }
+    }
+
+    private func restrictionMessage(_ reason: PermanentReason, accountAgeGate signedIn: Bool) throws -> String {
+        if reason == .ageRestricted {
+            let message = configuration.ageRestrictionMessage?(signedIn) ?? reason.message(signedIn: signedIn)
+            guard signedIn else { throw StreamResolutionError.signInRequired(message: message) }
+            return message
+        }
+        return reason.message(signedIn: signedIn)
+    }
 
     private func coalescedResolve(_ videoId: String) async throws -> ResolvedYouTubeStream {
         if let running = inFlight[videoId] { return try await running.value() }
@@ -280,10 +431,18 @@ public actor StreamResolver {
                 // Remembered by the walk itself, before it stops being in flight, so no caller
                 // can slip between the two and start a second walk — and a result nobody is
                 // waiting for any more (read-ahead the queue moved past) still warms the cache.
-                self.remember(stream)
+                guard self.inFlight[videoId] === walk else { return }
                 await self.networkBlock.recordServed()
+                self.synchronizeRouting()
+                guard self.inFlight[videoId] === walk else { return }
+                self.remember(stream)
                 result = .success(stream)
             } catch {
+                self.synchronizeRouting()
+                guard self.inFlight[videoId] === walk else { return }
+                if case StreamResolutionError.permanentlyUnplayable(let reason) = error {
+                    self.rememberUnplayable(videoId, reason: reason)
+                }
                 result = .failure(error)
             }
             self.finishWalk(videoId, walk: walk)
@@ -304,20 +463,30 @@ public actor StreamResolver {
 
     private func resolveUncached(_ videoId: String) async throws -> ResolvedYouTubeStream {
         let started = now()
-        let selection = StreamSelection.playback(maxKbps: configuration.playbackCeilingKbps())
+        let selection = StreamSelection.playback(
+            maxKbps: configuration.playbackCeilingKbps(),
+            codec: configuration.preferredAudioCodec()
+        )
         var skip: Set<String> = []
-        // A stream was offered at some point in this walk; a later "permanent" answer from
-        // another client then describes that client, not the track.
+        var checks = MediaChecks()
+        var pending = InnerTubeStreamExtractor.Pending()
         var sawStream = false
         // The embedded player's URL, refused at first: waited out only if no other client can play
         // the track (see `waitOut`).
         var warmingUp: ExtractedStream?
         for _ in 0..<max(1, configuration.catalog.count) {
-            switch await extractor.extract(videoId: videoId, selection: selection, skip: skip) {
+            try Task.checkCancellation()
+            switch await extractor.extract(
+                videoId: videoId,
+                selection: selection,
+                skip: skip,
+                preferAuthenticated: configuration.preferAuthenticatedClients(),
+                probe: probe, pending: &pending
+            ) {
             case .networkBlocked(let error): throw error
             case .found(let found):
                 sawStream = true
-                let verdict = await probe.probe(found.url, headers: found.headers, videoId: videoId)
+                let verdict = try await verify(found, recording: &checks)
                 // The embedded player's URLs answer 403 for the first few seconds after they are
                 // minted, then serve the whole file (measured 2026-09-26: 403 at +2 s and +4 s, 206
                 // from +6 s). Rather than sleep through that on the play path, the walk asks the
@@ -345,22 +514,25 @@ public actor StreamResolver {
                 // An unreachable probe (timeout, dropped connection) says nothing about the client.
                 if verdict == .refused { await extractor.noteProbe(profileId: found.profileId, ok: false) }
                 skip.insert(found.profileId)
-            case .exhausted(let permanent, _, let detail, let unavailable):
+            case .exhausted(let permanent, let offered, let detail, let unavailable, let allRefused):
                 if let warmingUp, let stream = await waitOut(warmingUp, videoId: videoId, started: started) { return stream }
                 // A track's own reason (an age gate, a private video) says nothing about the network.
                 if unavailable, permanent == nil || permanent == .geoBlocked || permanent == .removed {
                     await networkBlock.recordRefusal(videoId: videoId)
                 }
-                if let permanent, !sawStream {
-                    let signedIn = await auth?.streamAuthSession() != nil
-                    let reason = permanent.message(signedIn: signedIn)
-                    rememberUnplayable(videoId, reason: reason)
+                try Task.checkCancellation()
+                if let permanent, !sawStream, !offered {
+                    let reason = try restrictionMessage(permanent, accountAgeGate: pending.accountAgeGate)
+                    TrackLog.w(Self.logCategory, "YouTube: \(reason)", about: videoId)
                     streamLog.warning("\(videoId, privacy: .public) is not playable: \(reason, privacy: .public); not asking again for \(Int(self.configuration.unplayableTTL / 60)) minutes")
                     throw StreamResolutionError.permanentlyUnplayable(reason: reason)
                 }
                 streamLog.warning("resolve failed for \(videoId, privacy: .public): \(detail, privacy: .public)")
                 TrackLog.w(Self.logCategory, "YouTube: no client could play it (\(Int(now().timeIntervalSince(started) * 1000))ms): \(detail)",
                            about: videoId)
+                if allRefused && !sawStream {
+                    throw StreamResolutionError.allClientsRefused(detail: detail)
+                }
                 throw StreamResolutionError.noPlayableStream(detail: detail)
             }
         }
@@ -404,6 +576,7 @@ public actor StreamResolver {
     }
 
     private func remember(_ stream: ResolvedYouTubeStream) {
+        unplayable[stream.videoId] = nil
         if recent.count >= Self.maxRemembered {
             let cutoff = now().addingTimeInterval(-configuration.urlTTL)
             recent = recent.filter { $0.value.at >= cutoff }
