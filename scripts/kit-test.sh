@@ -3,6 +3,6 @@
 #   scripts/kit-test.sh                      # every module
 #   scripts/kit-test.sh --filter LyricsTests # one module's tests
 set -euo pipefail
-export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
+export DEVELOPER_DIR="${DEVELOPER_DIR:-$(/usr/bin/xcode-select -p)}"
 cd "$(dirname "$0")/../BitChordKit"
 swift test -j "${JOBS:-3}" "$@"

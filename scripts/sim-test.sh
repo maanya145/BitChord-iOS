@@ -7,7 +7,7 @@
 # serialised through a lock file so concurrent checkouts don't fight over the device.
 set -euo pipefail
 # Parallel compile jobs are capped at 3 so the machine stays usable during a build (JOBS=n overrides).
-export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
+export DEVELOPER_DIR="${DEVELOPER_DIR:-$(/usr/bin/xcode-select -p)}"
 cd "$(dirname "$0")/.."
 DEST="platform=iOS Simulator,name=${BITCHORD_SIM_NAME:-iPhone 16}"
 LOCK="${BITCHORD_SIM_LOCK:-${TMPDIR:-/tmp}/bitchord-sim.lock}"

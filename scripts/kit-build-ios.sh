@@ -3,7 +3,7 @@
 # that the Mac-host `swift test` cannot). No simulator is booted.
 set -euo pipefail
 # Parallel compile jobs are capped at 3 so the machine stays usable during a build (JOBS=n overrides).
-export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
+export DEVELOPER_DIR="${DEVELOPER_DIR:-$(/usr/bin/xcode-select -p)}"
 cd "$(dirname "$0")/.."
 xcodebuild build -workspace BitChord.xcworkspace -scheme BitChordKit \
   -destination 'generic/platform=iOS Simulator' -derivedDataPath .derived -jobs "${JOBS:-3}" -quiet "$@"

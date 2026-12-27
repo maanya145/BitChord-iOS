@@ -5,7 +5,7 @@
 #   scripts/make-ipa.sh            → build/BitChord-<version>-<build>.ipa
 # JOBS=n caps parallel compile jobs (default 3), as in the other scripts.
 set -euo pipefail
-export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
+export DEVELOPER_DIR="${DEVELOPER_DIR:-$(/usr/bin/xcode-select -p)}"
 cd "$(dirname "$0")/.."
 
 DERIVED=.derived-release
