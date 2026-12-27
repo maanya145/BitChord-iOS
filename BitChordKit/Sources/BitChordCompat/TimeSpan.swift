@@ -115,6 +115,10 @@ public enum MonotonicClock {
             Instant(nanoseconds: UInt64(bitPattern: Int64(bitPattern: nanoseconds) &+ span.totalNanoseconds))
         }
 
+        public func duration(to other: Instant) -> TimeSpan {
+            other - self
+        }
+
         public static func + (lhs: Instant, rhs: TimeSpan) -> Instant { lhs.advanced(by: rhs) }
     }
 

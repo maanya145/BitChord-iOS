@@ -40,6 +40,13 @@ final class MonotonicClockTests: XCTestCase {
         XCTAssertEqual(later - earlier, TimeSpan.seconds(1))
     }
 
+    func testDurationToMeasuresForwardFromTheReceiver() {
+        let start = MonotonicClock.now
+        let end = start.advanced(by: .milliseconds(250))
+        XCTAssertEqual(start.duration(to: end), .milliseconds(250))
+        XCTAssertEqual(end.duration(to: start), .milliseconds(-250))
+    }
+
     func testOrderingAgreesWithWhichInstantIsLater() {
         let earlier = MonotonicClock.now
         let later = earlier.advanced(by: .milliseconds(1))
