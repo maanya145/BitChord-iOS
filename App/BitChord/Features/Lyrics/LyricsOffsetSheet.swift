@@ -1,5 +1,6 @@
 import BitChordCore
 import Lyrics
+import Perception
 import SwiftUI
 
 /// The lyrics offset's controls, apart from the view so the rules are testable (Android:
@@ -59,7 +60,7 @@ struct LyricsOffsetSheet: View {
 
                 VStack(spacing: 8) {
                     Text(control.readout)
-                        .font(.system(.title, design: .default, weight: .semibold).monospacedDigit())
+                        .font(.system(.title).weight(.semibold).monospacedDigit())
                         .foregroundStyle(.white)
                         .compatNumericTextTransition(value: Double(control.offsetMs))
                         .animation(.compatSnappy, value: control.offsetMs)

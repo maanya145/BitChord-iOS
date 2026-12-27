@@ -34,7 +34,7 @@ final class JSONFileStoreTests: XCTestCase {
         try store.save([1, 2, 3], to: "numbers.json")
         try store.save([4], to: "numbers.json")
         XCTAssertEqual(try store.load([Int].self, from: "numbers.json"), [4])
-        let leftovers = try FileManager.default.contentsOfDirectory(atPath: store.directory.path(percentEncoded: false))
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: store.directory.compatPath(percentEncoded: false))
         XCTAssertEqual(leftovers, ["numbers.json"], "no temporary files left behind")
         try store.remove("numbers.json")
         try store.remove("numbers.json")
@@ -43,7 +43,7 @@ final class JSONFileStoreTests: XCTestCase {
 
     func testTheDefaultLocationIsApplicationSupport() {
         let store = JSONFileStore.applicationSupport("Queue")
-        XCTAssertTrue(store.directory.path(percentEncoded: false).contains("Application Support/BitChord/Queue"))
+        XCTAssertTrue(store.directory.compatPath(percentEncoded: false).contains("Application Support/BitChord/Queue"))
     }
 }
 
@@ -92,7 +92,7 @@ final class URLProtocolStubTests: XCTestCase {
         let stub = URLProtocolStub()
         stub.register(host: "example.com", response: .status(500))
         stub.register(host: "example.com") { request in
-            .text("echo \(request.url?.query() ?? "")", status: 201)
+            .text("echo \(request.url?.query ?? "")", status: 201)
         }
         let (data, response) = try await stub.makeSession().data(from: URL(string: "https://example.com/x?q=1")!)
         XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 201)

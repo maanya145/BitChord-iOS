@@ -57,7 +57,7 @@ enum DeepLink: Hashable {
     /// `bitchord://` links the app writes itself: the widget, the Share Extension handing a link
     /// over (`bitchord://open?url=…`), shortcuts to screens.
     private static func parseAppScheme(_ url: URL) -> DeepLink? {
-        let host = url.host(percentEncoded: false)?.lowercased() ?? ""
+        let host = url.host?.lowercased() ?? ""
         let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
         func query(_ name: String) -> String? {
             components?.queryItems?.first(where: { $0.name == name })?.value?.trimmingCharacters(in: .whitespacesAndNewlines)

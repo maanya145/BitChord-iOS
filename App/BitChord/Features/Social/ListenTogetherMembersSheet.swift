@@ -1,5 +1,6 @@
 import BitChordCore
 import ListenTogether
+import Perception
 import SwiftUI
 
 // Ports ui/player/ListenTogetherMembersSheet.kt: who is in the party right now, from the player's

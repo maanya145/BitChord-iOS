@@ -195,7 +195,11 @@ final class LyricLineUIView: UIView, LyricClockListener {
     }
 
     func fittingSize(forWidth width: CGFloat) -> CGSize {
-        let measured = textLayout(forWidth: width)
+        Self.fittingSize(of: textLayout(forWidth: width), style: style, width: width)
+    }
+
+    /// The size `measured` needs in a voice drawn with `style` at `width`.
+    static func fittingSize(of measured: LyricTextLayout, style: LyricVoiceStyle, width: CGFloat) -> CGSize {
         guard style.hugs else { return CGSize(width: width, height: measured.size.height + style.room * 2) }
         // The inked width, rounded up so laying out again at exactly that width wraps (or cuts)
         // at the same place.
@@ -516,7 +520,7 @@ extension Array {
 // MARK: - SwiftUI
 
 /// One voice of a lyric row, drawn by ``LyricLineUIView`` off the panel's frame clock.
-struct LyricVoice: UIViewRepresentable {
+struct LyricVoice: View {
     let line: LyricLine
     let style: LyricVoiceStyle
     /// The dim copy's brightness: the unsung tail, or the whole line when it doesn't sweep.
@@ -527,6 +531,28 @@ struct LyricVoice: UIViewRepresentable {
     var particleTrigger = 0
     /// Whether the line's own crossfades are disabled. The strip passes its Reduce settings; the
     /// panel does not, as Android's fades keep running under either.
+    var reduceMotion = false
+
+    var body: some View {
+        if #available(iOS 16.0, *) {
+            LyricVoiceRepresentable(line: line, style: style, dimAlpha: dimAlpha, glowAlpha: glowAlpha,
+                                    clock: clock, particleTrigger: particleTrigger, reduceMotion: reduceMotion)
+        } else {
+            LegacyLyricVoice(line: line, style: style, dimAlpha: dimAlpha, glowAlpha: glowAlpha,
+                             clock: clock, particleTrigger: particleTrigger, reduceMotion: reduceMotion)
+        }
+    }
+}
+
+/// The UIKit-backed voice. iOS 16's `sizeThatFits(_:uiView:context:)` asks the view for the size
+/// at the proposed width.
+private struct LyricVoiceRepresentable: UIViewRepresentable {
+    let line: LyricLine
+    let style: LyricVoiceStyle
+    let dimAlpha: Double
+    let glowAlpha: CGFloat
+    let clock: LyricFrameClock?
+    var particleTrigger = 0
     var reduceMotion = false
 
     @Environment(\.layoutDirection) private var layoutDirection
@@ -564,6 +590,7 @@ struct LyricVoice: UIViewRepresentable {
         )
     }
 
+    @available(iOS 16.0, *)
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: LyricLineUIView, context: Context) -> CGSize? {
         let width = proposal.width ?? 320
         guard width.isFinite, width > 0 else { return nil }
@@ -573,5 +600,107 @@ struct LyricVoice: UIViewRepresentable {
 
     static func dismantleUIView(_ view: LyricLineUIView, coordinator: Coordinator) {
         view.detach()
+    }
+}
+
+/// Before iOS 16 a `UIViewRepresentable` has no width-aware sizing hook. The voice reserves its
+/// own size in SwiftUI and gives the drawing view an explicit frame: the strip's hugging voice
+/// borrows a hidden `Text`'s width, while a full-width row measures its laid-out width and takes
+/// its height from the text layout.
+private struct LegacyLyricVoice: View {
+    let line: LyricLine
+    let style: LyricVoiceStyle
+    let dimAlpha: Double
+    let glowAlpha: CGFloat
+    let clock: LyricFrameClock?
+    let particleTrigger: Int
+    let reduceMotion: Bool
+
+    @Environment(\.layoutDirection) private var layoutDirection
+    @State private var measuredWidth: CGFloat = 0
+
+    var body: some View {
+        if style.hugs {
+            huggingVoice
+        } else {
+            filledVoice
+        }
+    }
+
+    private var voice: LyricVoiceRepresentable {
+        LyricVoiceRepresentable(line: line, style: style, dimAlpha: dimAlpha, glowAlpha: glowAlpha,
+                                clock: clock, particleTrigger: particleTrigger, reduceMotion: reduceMotion)
+    }
+
+    /// The strip's hugging line: an invisible `Text` takes the words' width (and truncates a
+    /// long line at the space offered), and the drawing view fills that frame.
+    private var huggingVoice: some View {
+        let height = style.typeface.lineHeight + style.room * 2
+        return Text(line.text)
+            .font(swiftUIFont)
+            .lineLimit(style.maxLines > 0 ? style.maxLines : nil)
+            .frame(height: height)
+            .hidden()
+            .overlay(alignment: .topLeading) {
+                GeometryReader { proxy in
+                    voice.frame(width: proxy.size.width, height: height)
+                }
+            }
+    }
+
+    /// A full-width line: GeometryReader takes the width the row offers (measured through a
+    /// preference so the state update stays out of layout), and the height comes from the same
+    /// TextKit layout the view draws with.
+    private var filledVoice: some View {
+        let width = measuredWidth > 0 ? measuredWidth : Self.estimatedWidth
+        let measured = LyricTextLayout(
+            text: line.text,
+            typeface: style.typeface,
+            width: max(width - style.room * 2, 1),
+            alignEnd: style.alignEnd,
+            rightToLeftLayout: layoutDirection == .rightToLeft,
+            maxLines: style.maxLines
+        )
+        let fit = LyricLineUIView.fittingSize(of: measured, style: style, width: width)
+        return GeometryReader { proxy in
+            voice
+                .frame(width: proxy.size.width, height: proxy.size.height)
+                .preference(key: LyricVoiceWidthKey.self, value: proxy.size.width)
+        }
+        .frame(height: fit.height)
+        .onPreferenceChange(LyricVoiceWidthKey.self) { width in
+            if abs(width - measuredWidth) > 0.5 { measuredWidth = width }
+        }
+    }
+
+    /// The first layout pass's width, before the row reports its own; the panel's rows are within
+    /// a gutter of the screen, and the preference corrects it on the next pass.
+    private static var estimatedWidth: CGFloat {
+        max(UIScreen.main.bounds.width - 2 * (LyricsPanelMetrics.gutter - LyricsPanelMetrics.glowRoom), 1)
+    }
+
+    private var swiftUIFont: Font {
+        .system(size: style.typeface.size).weight(swiftUIWeight(style.typeface.weight))
+    }
+
+    private func swiftUIWeight(_ weight: UIFont.Weight) -> Font.Weight {
+        switch weight {
+        case .ultraLight: return .ultraLight
+        case .thin: return .thin
+        case .light: return .light
+        case .medium: return .medium
+        case .semibold: return .semibold
+        case .bold: return .bold
+        case .heavy: return .heavy
+        case .black: return .black
+        default: return .regular
+        }
+    }
+}
+
+private struct LyricVoiceWidthKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
     }
 }

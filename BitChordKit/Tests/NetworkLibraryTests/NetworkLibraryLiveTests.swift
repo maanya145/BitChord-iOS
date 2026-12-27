@@ -189,7 +189,7 @@ private final class LiveServers {
             host: 127.0.0.1
             port: \(davPort)
             provider_mapping:
-              "/": "\(directory.path(percentEncoded: false))"
+              "/": "\(directory.compatPath(percentEncoded: false))"
             simple_dc:
               user_mapping:
                 "*":
@@ -203,11 +203,11 @@ private final class LiveServers {
             venvURL.appendingPathComponent("bin/smbserver.py").path,
             "-username", "testuser", "-password", "testpass",
             "-smb2support", "-port", "\(smbPort)", "MUSIC",
-            directory.path(percentEncoded: false),
+            directory.compatPath(percentEncoded: false),
         ]
         let dav = Process()
         dav.executableURL = venvURL.appendingPathComponent("bin/wsgidav")
-        dav.arguments = ["--config", config.path(percentEncoded: false)]
+        dav.arguments = ["--config", config.compatPath(percentEncoded: false)]
         for process in [smb, dav] {
             process.standardOutput = FileHandle.nullDevice
             process.standardError = FileHandle.nullDevice

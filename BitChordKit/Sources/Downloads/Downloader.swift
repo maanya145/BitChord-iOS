@@ -212,7 +212,7 @@ struct Downloader: Sendable {
     }
 
     static func isGoogleVideo(_ url: URL) -> Bool {
-        url.host()?.lowercased().hasSuffix("googlevideo.com") == true
+        url.host?.lowercased().hasSuffix("googlevideo.com") == true
     }
 
     // MARK: Progressive, one GET (sources)

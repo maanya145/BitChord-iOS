@@ -49,7 +49,7 @@ final class CacheStorageControlTests: XCTestCase {
         XCTAssertEqual(after.cachedBytes, 0)
         XCTAssertEqual(after.entryCount, 0)
         XCTAssertEqual(AudioCacheStore.allocatedSize(of: directory), 0)
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false)), [])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.compatPath(percentEncoded: false)), [])
     }
 
     func testClearWhileATrackStreamsKeepsItPlaying() async throws {

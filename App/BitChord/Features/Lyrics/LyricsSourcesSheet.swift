@@ -1,5 +1,6 @@
 import BitChordCore
 import Lyrics
+import Perception
 import SwiftUI
 
 /// The rules behind the sources list (LyricsSourcesDialog.kt's `onToggle` / `toggleable`).

@@ -2,6 +2,7 @@ import Foundation
 import Lyrics
 import Perception
 import SwiftUI
+import Theming
 
 /// The panel's line-level state: which rows are being sung, which one the page is heading for,
 /// and whether the reader has taken over the scroll (Android: the state half of `LyricsPanel` in
@@ -188,7 +189,6 @@ enum LyricFollow: Equatable {
 enum LyricHandover {
     static let steps = 3
     static let fraction = 0.06
-    private static let curve = UnitCurve.bezier(startControlPoint: UnitPoint(x: 0.41, y: 0), endControlPoint: UnitPoint(x: 0.12, y: 0.99))
 
     /// The last row to arrive does so this long after the page sets off.
     static func spanMs(durationMs: Int) -> Double { Double(durationMs) * (1 + fraction * Double(steps)) }
@@ -208,7 +208,10 @@ enum LyricHandover {
     /// is held back, `elapsedMs` into a move of `delta` points over `durationMs`.
     static func shift(delta: CGFloat, elapsedMs: Double, durationMs: Int, delayMs: Double) -> CGFloat {
         guard delayMs > 0, durationMs > 0 else { return 0 }
-        func eased(_ ms: Double) -> Double { curve.value(at: min(max(ms / Double(durationMs), 0), 1)) }
+        func eased(_ ms: Double) -> Double {
+            // Same curve as LyricMotion.easing; ThemingMotion evaluates it without UnitCurve (iOS 17).
+            ThemingMotion.cubicBezier(x1: 0.41, y1: 0, x2: 0.12, y2: 0.99, at: min(max(ms / Double(durationMs), 0), 1))
+        }
         return delta * CGFloat(eased(elapsedMs) - eased(elapsedMs - delayMs))
     }
 }

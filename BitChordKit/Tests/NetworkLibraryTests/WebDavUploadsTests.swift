@@ -98,7 +98,7 @@ final class WebDavUploadsTests: XCTestCase {
         }
         XCTAssertEqual(summary.uploaded, 1)
         let put = try XCTUnwrap(stub.requests.first { $0.httpMethod == "PUT" })
-        XCTAssertTrue(put.url?.path(percentEncoded: false).contains("Title (2).mp3") ?? false)
+        XCTAssertTrue(put.url?.compatPath(percentEncoded: false).contains("Title (2).mp3") ?? false)
     }
 
     func testLostRaceReadsAsSkipped() async throws {

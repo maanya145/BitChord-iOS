@@ -1,5 +1,6 @@
 import BitChordCore
 import Canvas
+import Perception
 import SwiftUI
 import Theming
 

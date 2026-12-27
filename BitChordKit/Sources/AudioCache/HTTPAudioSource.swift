@@ -59,7 +59,7 @@ public final class HTTPAudioSource: AudioRangeDataSource, @unchecked Sendable {
     /// Largest single range googlevideo reliably serves for `url`'s client (the `c` query
     /// parameter); unlimited for other hosts. Mirrors InnerTubeX's `mediaRangeChunkSize`.
     public static func rangeBytes(for url: URL) -> Int64 {
-        guard let host = url.host()?.lowercased(), host.hasSuffix("googlevideo.com") else { return .max }
+        guard let host = url.host?.lowercased(), host.hasSuffix("googlevideo.com") else { return .max }
         let client = queryValue("c", in: url)?.uppercased()
         if client == "ANDROID_VR" || client?.hasPrefix("TVHTML5_SIMPLY") == true {
             return narrowRangeBytes
@@ -196,7 +196,7 @@ public final class HTTPAudioSource: AudioRangeDataSource, @unchecked Sendable {
         while let piece = try await reader.next() { data.append(piece) }
         lock.withLock { primed = (0, data) }
         guard let total = lock.withLock({ knownLength }) else {
-            throw AudioCacheError.badResponse("no length for \(stream.url.host() ?? "stream")")
+            throw AudioCacheError.badResponse("no length for \(stream.url.host ?? "stream")")
         }
         let mime = stream.mimeType ?? reader.responseMimeType
         let active = try await currentStream()
@@ -300,7 +300,7 @@ public final class HTTPAudioSource: AudioRangeDataSource, @unchecked Sendable {
                         piece = opening
                         opening = Data()
                         if HTTPAudioSource.isWebPage(opening: piece) {
-                            let host = chunk?.url.host() ?? "stream"
+                            let host = chunk?.url.host ?? "stream"
                             source.forgetRefusedLength()
                             closeChunk()
                             throw AudioCacheError.badResponse("a web page, not audio (a captive portal?) from \(host)")
@@ -345,7 +345,7 @@ public final class HTTPAudioSource: AudioRangeDataSource, @unchecked Sendable {
             // the page became the whole track on disk, served without asking again.
             if (200..<300).contains(response.statusCode), HTTPAudioSource.isWebPage(response) {
                 closeChunk()
-                throw AudioCacheError.badResponse("a web page, not audio (a captive portal?) from \(current.url.host() ?? "stream")")
+                throw AudioCacheError.badResponse("a web page, not audio (a captive portal?) from \(current.url.host ?? "stream")")
             }
             switch response.statusCode {
             case 206:
@@ -375,7 +375,7 @@ public final class HTTPAudioSource: AudioRangeDataSource, @unchecked Sendable {
                 // refused, and it isn't recoverable from anywhere else by the time this surfaces
                 // as a playback error.
                 let url = current.url
-                let client = HTTPAudioSource.queryValue("c", in: url) ?? url.host() ?? String(url.absoluteString.prefix(120))
+                let client = HTTPAudioSource.queryValue("c", in: url) ?? url.host ?? String(url.absoluteString.prefix(120))
                 TrackLog.w(HTTPAudioSource.category, "range \(current.start)-\(current.end == .max ? "" : String(current.end - 1)) refused (\(code)) for \(client)")
                 // This is the only place a refusal of the real fetch is seen. Handed back, it is
                 // the one piece of evidence that retiring the client rests on.
@@ -390,7 +390,7 @@ public final class HTTPAudioSource: AudioRangeDataSource, @unchecked Sendable {
                 // Logged as Android's ChunkedDataSource logs every refused open (a 429, a 5xx), or the
                 // track's log shows a failure with no word of who refused it.
                 let url = current.url
-                let client = HTTPAudioSource.queryValue("c", in: url) ?? url.host() ?? String(url.absoluteString.prefix(120))
+                let client = HTTPAudioSource.queryValue("c", in: url) ?? url.host ?? String(url.absoluteString.prefix(120))
                 TrackLog.w(HTTPAudioSource.category, "range \(current.start)-\(current.end == .max ? "" : String(current.end - 1)) refused (\(response.statusCode)) for \(client)")
                 // Handed back as Android's ChunkedDataSource did with every refused status: the
                 // resolver is what decides whether a status says anything about the client.

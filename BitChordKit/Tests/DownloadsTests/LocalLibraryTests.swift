@@ -128,7 +128,7 @@ final class DownloadLibraryStorageTests: XCTestCase {
         XCTAssertEqual(after.totalBytes, 0)
         XCTAssertTrue(harness.library.songs().isEmpty)
         XCTAssertFalse(harness.library.isDownloaded("a"))
-        let files = try FileManager.default.contentsOfDirectory(atPath: harness.library.store.tracksDirectory.path(percentEncoded: false))
+        let files = try FileManager.default.contentsOfDirectory(atPath: harness.library.store.tracksDirectory.compatPath(percentEncoded: false))
         XCTAssertTrue(files.isEmpty)
         XCTAssertEqual(DownloadStorageUsage.formatted(8_000), ByteCountFormatter.string(fromByteCount: 8_000, countStyle: .file))
     }
@@ -138,7 +138,7 @@ final class DownloadLibraryStorageTests: XCTestCase {
     func testAFileThatCannotBeRemovedKeepsItsRecord() async throws {
         let harness = DownloadHarness(root: try makeTemporaryDirectory())
         await saveTwo(harness)
-        let tracks = harness.library.store.tracksDirectory.path(percentEncoded: false)
+        let tracks = harness.library.store.tracksDirectory.compatPath(percentEncoded: false)
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: tracks)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tracks) }
 

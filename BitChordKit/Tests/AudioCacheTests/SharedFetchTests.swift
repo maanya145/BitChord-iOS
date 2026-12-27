@@ -89,9 +89,9 @@ final class SharedFetchTests: XCTestCase {
         // Make the entry's data file unwritable, as a full disk would.
         let dataFile = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).first { $0.pathExtension == "json" })
             .deletingPathExtension().appendingPathExtension("audio")
-        FileManager.default.createFile(atPath: dataFile.path(percentEncoded: false), contents: nil)
-        XCTAssertEqual(chflags(dataFile.path(percentEncoded: false), UInt32(UF_IMMUTABLE)), 0)
-        addTeardownBlock { _ = chflags(dataFile.path(percentEncoded: false), 0) }
+        FileManager.default.createFile(atPath: dataFile.compatPath(percentEncoded: false), contents: nil)
+        XCTAssertEqual(chflags(dataFile.compatPath(percentEncoded: false), UInt32(UF_IMMUTABLE)), 0)
+        addTeardownBlock { _ = chflags(dataFile.compatPath(percentEncoded: false), 0) }
 
         let data = try await readThroughCache(cache, key: key, source: source, range: 0..<600_000, knownInfo: info)
 

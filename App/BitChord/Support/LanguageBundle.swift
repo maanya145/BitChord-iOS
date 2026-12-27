@@ -47,6 +47,6 @@ enum LanguageBundle {
     /// language the app doesn't ship, such as Arabic, shows English text and must not mirror it.
     static func layoutDirection(override: String?, preferred: [String]) -> LayoutDirection {
         let code = AppLanguage.current(override: override, preferred: preferred).code
-        return Locale.Language(identifier: code).characterDirection == .rightToLeft ? .rightToLeft : .leftToRight
+        return Locale.characterDirection(forLanguage: code) == .rightToLeft ? .rightToLeft : .leftToRight
     }
 }

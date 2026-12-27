@@ -528,7 +528,7 @@ final class SegmentedSources: @unchecked Sendable {
                     // A refusal by status, which says the segment's link went stale (see `stream(_:)`).
                     guard (200..<300).contains(http.statusCode) else { throw AudioCacheError.httpStatus(http.statusCode, url: url) }
                     // A captive portal's page is not this segment, and must not reach the disk.
-                    if HTTPAudioSource.isWebPage(http) { throw AudioCacheError.badResponse("a web page, not audio (a captive portal?) from \(url.host() ?? "a segment")") }
+                    if HTTPAudioSource.isWebPage(http) { throw AudioCacheError.badResponse("a web page, not audio (a captive portal?) from \(url.host ?? "a segment")") }
                     if http.statusCode == 206 {
                         guard HTTPAudioSource.parseContentRange(http.value(forHTTPHeaderField: "Content-Range") ?? "")?.start == range.lowerBound else {
                             throw AudioCacheError.badResponse("a segment's answer doesn't start at \(range.lowerBound)")

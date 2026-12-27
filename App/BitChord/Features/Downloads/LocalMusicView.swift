@@ -1,5 +1,6 @@
 import BitChordCore
 import Downloads
+import Perception
 import PlaybackQueue
 import SwiftUI
 

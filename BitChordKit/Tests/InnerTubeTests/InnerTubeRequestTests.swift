@@ -210,14 +210,14 @@ final class InnerTubeRequestTests: XCTestCase {
         try await client.pingWatchtime(baseUrl: "https://s.youtube.com/api/stats/watchtime?cl=1", cpn: "CPN", seconds: 42, final: true)
         try await client.pingAtr(baseUrl: "https://s.youtube.com/api/stats/atr?ver=2&c=WEB_REMIX", cpn: "CPN")
 
-        let pings = stub.stub.requests.filter { $0.url?.host() == "s.youtube.com" }
+        let pings = stub.stub.requests.filter { $0.url?.host == "s.youtube.com" }
         XCTAssertEqual(pings.count, 3)
-        let playback = try XCTUnwrap(pings[0].url?.query())
+        let playback = try XCTUnwrap(pings[0].url?.query)
         XCTAssertTrue(playback.hasPrefix("cl=1&el=detailpage&ver=2&c=WEB_REMIX&cver=1.20260922.09.00&cpn=CPN&cplayer=UNIPLAYER"), playback)
         XCTAssertFalse(playback.contains("el=detailpage&el="), "no second el")
-        let watchtime = try XCTUnwrap(pings[1].url?.query())
+        let watchtime = try XCTUnwrap(pings[1].url?.query)
         XCTAssertTrue(watchtime.hasSuffix("&st=0&et=42&cmt=42&state=paused&final=1"), watchtime)
-        XCTAssertEqual(pings[2].url?.query(), "ver=2&c=WEB_REMIX&cpn=CPN", "atr's base URL already carries ver, c and cver")
+        XCTAssertEqual(pings[2].url?.query, "ver=2&c=WEB_REMIX&cpn=CPN", "atr's base URL already carries ver, c and cver")
 
         for ping in pings {
             XCTAssertEqual(ping.value(forHTTPHeaderField: "Cookie"), "SID=1; SAPISID=secret")

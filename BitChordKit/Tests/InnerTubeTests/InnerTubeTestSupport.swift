@@ -71,7 +71,7 @@ final class InnerTubeStub: @unchecked Sendable {
     func onBrowse(_ browseId: String, fixture: String) throws {
         let body = try Fixtures.text(fixture)
         stub.register(matching: { request in
-            request.url?.path() == "/youtubei/v1/browse" && Self.bodyField("browseId", of: request) == browseId
+            request.url?.path == "/youtubei/v1/browse" && Self.bodyField("browseId", of: request) == browseId
         }) { _ in .json(body) }
     }
 
@@ -83,7 +83,7 @@ final class InnerTubeStub: @unchecked Sendable {
 
     func onContinuation(_ token: String, body: String) {
         stub.register(matching: { request in
-            request.url?.path() == "/youtubei/v1/browse" && Self.bodyField("continuation", of: request) == token
+            request.url?.path == "/youtubei/v1/browse" && Self.bodyField("continuation", of: request) == token
         }) { _ in .json(body) }
     }
 

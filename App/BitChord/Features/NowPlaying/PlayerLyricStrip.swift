@@ -1,5 +1,6 @@
 import BitChordCore
 import Lyrics
+import Perception
 import SwiftUI
 
 // Ports the two lyric lines the player itself draws, from ui/player/PlayerLyrics.kt:

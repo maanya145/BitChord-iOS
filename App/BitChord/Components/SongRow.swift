@@ -1,4 +1,5 @@
 import BitChordCore
+import Perception
 import SwiftUI
 
 // Ports the song row of ui/components/Common.kt (SongRow, ExplicitSongTitle) and the swipe-to-

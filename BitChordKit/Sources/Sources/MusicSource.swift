@@ -35,7 +35,7 @@ public struct SourceConfig: Codable, Hashable, Sendable, Identifiable {
     /// What the Sources screen and the player show. Never blank.
     public var displayName: String {
         if let label = label.nonBlank { return label }
-        if baseUrl.nonBlank != nil, let host = URL(string: baseUrl.trimmingCharacters(in: .whitespaces))?.host(),
+        if baseUrl.nonBlank != nil, let host = URL(string: baseUrl.trimmingCharacters(in: .whitespaces))?.host,
            !host.isEmpty {
             return host
         }

@@ -1,4 +1,5 @@
 import BitChordCore
+import Perception
 import Playback
 import PlaybackPolicy
 import PlaybackQueue

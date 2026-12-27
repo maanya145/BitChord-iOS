@@ -113,7 +113,7 @@ final class WebDavClientNetworkTests: XCTestCase {
         let rootXml = try loader.string("propfind-library.xml")
         let liveXml = try loader.string("propfind-live.xml")
         stub.register(host: "cloud.example.com", method: "PROPFIND") { request in
-            let path = request.url?.path(percentEncoded: false) ?? ""
+            let path = request.url?.compatPath(percentEncoded: false) ?? ""
             return .text(path.contains("Live") ? liveXml : rootXml, status: 207)
         }
         let listing = try await client.listLibrary(WebDavCredentials(url: "https://cloud.example.com/remote.php/dav/files/user/Music"))

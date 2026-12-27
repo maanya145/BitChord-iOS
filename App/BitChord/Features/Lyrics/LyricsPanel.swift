@@ -1,5 +1,6 @@
 import BitChordCore
 import Lyrics
+import Perception
 import SwiftUI
 
 /// The full lyrics, inside Now Playing (ports `LyricsPanel` and its translate / romanize discs

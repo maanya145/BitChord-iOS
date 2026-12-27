@@ -1,5 +1,6 @@
 import BitChordCore
 import Integrations
+import Perception
 import SwiftUI
 
 // Ports the frosted alert shell of ui/components/AccountAlerts.kt (AlertScaffold, AlertRule,

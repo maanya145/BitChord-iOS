@@ -1,6 +1,7 @@
 import BitChordCore
 import Canvas
 import InnerTube
+import Perception
 import PlaybackQueue
 import SwiftUI
 import Theming

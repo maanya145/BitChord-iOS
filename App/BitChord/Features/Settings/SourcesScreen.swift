@@ -1,5 +1,6 @@
 import BitChordCore
 import NetworkLibrary
+import Perception
 import Sources
 import SwiftUI
 
@@ -173,7 +174,7 @@ private struct SourceRow: View {
                             .lineLimit(large ? nil : 2)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+                    .compatListRowSeparatorLeading { $0[.leading] }
                 }
                 .opacity(dimmed ? 0.4 : 1)
                 .contentShape(Rectangle())

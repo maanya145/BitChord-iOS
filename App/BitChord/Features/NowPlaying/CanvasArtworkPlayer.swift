@@ -147,7 +147,10 @@ enum PlayerCanvasPosters {
         generator.maximumSize = CGSize(width: 1200, height: 1200)
         generator.requestedTimeToleranceBefore = .zero
         generator.requestedTimeToleranceAfter = .zero
-        return try? await generator.image(at: .zero).image
+        if #available(iOS 16.0, *) {
+            return try? await generator.image(at: .zero).image
+        }
+        return try? generator.copyCGImage(at: .zero, actualTime: nil)
     }
 }
 

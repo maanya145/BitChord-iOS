@@ -5,7 +5,7 @@ name: Build IPA
 
 on:
   push:
-    branches: [ios15-port, main]
+    branches: [ios15-port, ios-15-port-perception, main]
   workflow_dispatch:
 
 permissions:

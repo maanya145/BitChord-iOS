@@ -17,7 +17,7 @@ final class GoogleSignInTests: XCTestCase {
     func testTheSignInPageIsGooglesOwnAndReturnsToYouTubeMusic() {
         let controller = YouTubeLoginWebController(mode: .signIn, dataStore: .nonPersistent())
         let model = GoogleSignInModel(controller: controller)
-        XCTAssertEqual(YouTubeWebLogin.startURL(for: .signIn).host(), "accounts.google.com")
+        XCTAssertEqual(YouTubeWebLogin.startURL(for: .signIn).host, "accounts.google.com")
         XCTAssertTrue(YouTubeWebLogin.startURL(for: .signIn).absoluteString.contains("continue=https%3A%2F%2Fmusic.youtube.com"))
         // "Use this profile" only once YouTube Music itself has loaded.
         XCTAssertFalse(model.pageReady)

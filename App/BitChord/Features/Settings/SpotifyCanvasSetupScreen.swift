@@ -1,4 +1,5 @@
 import BitChordCore
+import Perception
 import SwiftUI
 
 // Ports ui/screens/SpotifyCanvasAuthScreen.kt, opened from Settings › Appearance › "Set up Spotify

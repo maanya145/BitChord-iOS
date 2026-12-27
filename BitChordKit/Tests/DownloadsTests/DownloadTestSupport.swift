@@ -239,7 +239,7 @@ final class DownloadHarness {
     }
 
     var partFiles: [String] {
-        ((try? FileManager.default.contentsOfDirectory(atPath: library.store.tracksDirectory.path(percentEncoded: false))) ?? [])
+        ((try? FileManager.default.contentsOfDirectory(atPath: library.store.tracksDirectory.compatPath(percentEncoded: false))) ?? [])
             .filter { $0.hasSuffix(".part") }
     }
 }
@@ -279,8 +279,10 @@ func googleVideoURL(_ id: String, length: Int, client: String = "ANDROID_VR") ->
 func rangeResponder(_ body: Data) -> URLProtocolStub.Responder {
     { request in
         guard let header = request.value(forHTTPHeaderField: "Range"),
-              let match = header.firstMatch(of: #/bytes=(\d+)-(\d+)/#),
-              let start = Int(match.1), let end = Int(match.2) else {
+              let prefix = header.range(of: "bytes="),
+              let dash = header[prefix.upperBound...].firstIndex(of: "-"),
+              let start = Int(header[prefix.upperBound..<dash]),
+              let end = Int(header[header.index(after: dash)...]) else {
             return .data(body, headers: ["Content-Length": "\(body.count)"])
         }
         let upper = Swift.min(end, body.count - 1)

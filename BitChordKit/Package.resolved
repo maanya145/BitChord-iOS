@@ -21,9 +21,9 @@
     {
       "identity" : "onnxruntime-swift-package-manager",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/microsoft/onnxruntime-swift-package-manager",
+      "location" : "https://github.com/w20labs/onnxruntime-swift-package-manager",
       "state" : {
-        "revision" : "b7fb7f7dea8a2469e6335d95a61b8f36d0dc83b2",
+        "revision" : "9366a7c8120c9db8d03c645d0737a28cc138d466",
         "version" : "1.24.2"
       }
     },

@@ -1,5 +1,6 @@
 import BitChordCore
 import Lyrics
+import Perception
 import SwiftUI
 import XCTest
 @testable import BitChord
@@ -114,7 +115,7 @@ private struct StripHarness: View {
         WithPerceptionTracking {
             let item = LyricStripItem(lines: lines, index: state.index)
             LyricStripRow(instrumental: item.instrumental, onOpen: {}) {
-                LyricStripSlot(current: item.key) {
+                ZStack(alignment: .leading) {
                     Group {
                         if let swept = item.swept {
                             LyricVoice(
@@ -126,7 +127,6 @@ private struct StripHarness: View {
                             Text(item.text)
                         }
                     }
-                    .layoutValue(key: LyricStripSlot.ItemKey.self, value: item.key)
                     .id(item.key)
                     .transition(LyricStripSlot.handover)
                 }

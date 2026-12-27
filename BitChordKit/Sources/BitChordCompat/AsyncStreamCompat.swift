@@ -24,7 +24,7 @@ public extension AsyncThrowingStream where Failure == Error {
         bufferingPolicy limit: Continuation.BufferingPolicy = .unbounded
     ) -> (stream: AsyncThrowingStream<Element, Error>, continuation: AsyncThrowingStream<Element, Error>.Continuation) {
         var continuation: Continuation!
-        let stream = AsyncThrowingStream<Element>(elementType, bufferingPolicy: limit) { continuation = $0 }
+        let stream = AsyncThrowingStream<Element, Error>(elementType, bufferingPolicy: limit) { continuation = $0 }
         return (stream, continuation)
     }
 }

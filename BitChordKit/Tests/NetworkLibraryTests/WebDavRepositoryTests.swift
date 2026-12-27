@@ -10,7 +10,7 @@ final class WebDavRepositoryTests: XCTestCase {
     private func repository(xmlByPath: @escaping (String) -> String) -> (WebDavRepository, URLProtocolStub) {
         let stub = URLProtocolStub()
         stub.register(host: "cloud.example.com", method: "PROPFIND") { request in
-            .text(xmlByPath(request.url?.path(percentEncoded: false) ?? ""), status: 207)
+            .text(xmlByPath(request.url?.compatPath(percentEncoded: false) ?? ""), status: 207)
         }
         return (
             WebDavRepository(

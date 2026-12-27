@@ -1,5 +1,6 @@
 import BitChordCore
 import Lyrics
+import Perception
 import SwiftUI
 
 /// What one provider row says and whether it can be tapped (LyricsProviderRow's rules).

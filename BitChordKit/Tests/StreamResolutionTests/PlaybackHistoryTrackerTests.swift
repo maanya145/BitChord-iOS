@@ -187,7 +187,7 @@ final class PlaybackHistoryTrackerTests: XCTestCase {
     /// The queue is cleared while a session is still opening: the play must not register after the
     /// fact, since nothing would ever close it.
     func testAPlayStillOpeningWhenThePlaybackEndsIsNotRegistered() async {
-        let (release, releaseNow) = AsyncStream<Void>.makeStream()
+        let (release, releaseNow) = AsyncStream<Void>.compatMakeStream()
         let server = StreamStubServer { request in
             if request.url.host == "music.youtube.com" { return .json(StreamFixture.data("player_web_remix_cipher.json")) }
             return StreamStubResponse(status: 204)

@@ -1,5 +1,6 @@
 import BitChordCore
 import Lyrics
+import Perception
 import SwiftUI
 
 /// The picker's rows and filter (TranslationLanguageDialog.kt), apart from the view.
@@ -180,7 +181,7 @@ struct TranslationLanguageSheet: View {
         .buttonStyle(.plain)
         .listRowBackground(Color.clear)
         .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
-        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+        .compatListRowSeparatorLeading { _ in 0 }
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("translationLanguage.\(id)")
     }

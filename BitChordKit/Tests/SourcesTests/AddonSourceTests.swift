@@ -15,12 +15,12 @@ final class FakeAddonServer: @unchecked Sendable {
     init() {
         stub.register(matching: { _ in true }) { [weak self] request in
             guard let self, let url = request.url else { return .status(404) }
-            let key = (url.host() ?? "") + url.path(percentEncoded: true)
-            let path = url.path(percentEncoded: true)
-            if let responder = self.lock.withLock({ self.responders[key] ?? (url.host() == "addon.test" ? self.responders[path] : nil) }) {
+            let key = (url.host ?? "") + url.compatPath(percentEncoded: true)
+            let path = url.compatPath(percentEncoded: true)
+            if let responder = self.lock.withLock({ self.responders[key] ?? (url.host == "addon.test" ? self.responders[path] : nil) }) {
                 return try responder(request)
             }
-            return self.lock.withLock { self.routes[key] ?? (url.host() == "addon.test" ? self.routes[path] : nil) } ?? .status(404)
+            return self.lock.withLock { self.routes[key] ?? (url.host == "addon.test" ? self.routes[path] : nil) } ?? .status(404)
         }
     }
 
@@ -34,7 +34,7 @@ final class FakeAddonServer: @unchecked Sendable {
     }
 
     func requests(to path: String) -> [URLRequest] {
-        stub.requests.filter { $0.url?.host() == "addon.test" && $0.url?.path(percentEncoded: true) == path }
+        stub.requests.filter { $0.url?.host == "addon.test" && $0.url?.compatPath(percentEncoded: true) == path }
     }
 
     /// Query item `name` of the first request to `path`.

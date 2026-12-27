@@ -370,7 +370,7 @@ final class AddonClient: @unchecked Sendable {
     /// An addon URL with its path hidden, for logging. The protocol puts a user's private token in
     /// the path, so the path is what a log line must not carry; the host is kept for traceability.
     static func redact(_ url: String) -> String {
-        guard let parsed = URL(string: url), let scheme = parsed.scheme, let host = parsed.host(), !host.isEmpty else {
+        guard let parsed = URL(string: url), let scheme = parsed.scheme, let host = parsed.host, !host.isEmpty else {
             return "***"
         }
         return "\(scheme)://\(host)/***"

@@ -33,7 +33,7 @@ public enum MusicLink {
     /// `m.youtube.com` and `youtu.be` all address the same catalogue with the same ids, and a link is
     /// as likely to arrive through a share sheet as through the browser.
     public static func parse(_ url: URL) -> MusicLinkRequest? {
-        guard let rawHost = url.host(percentEncoded: false)?.lowercased() else { return nil }
+        guard let rawHost = url.host?.lowercased() else { return nil }
         let host = rawHost.removingPrefix("www.")
         let segments = pathSegments(of: url)
         if host == "youtu.be" {
@@ -182,7 +182,7 @@ public final class PlayerDeepLink {
 
     /// Whether `url` asks for the player.
     public nonisolated static func isOpenPlayer(_ url: URL) -> Bool {
-        url.scheme?.lowercased() == "bitchord" && url.host()?.lowercased() == "player"
+        url.scheme?.lowercased() == "bitchord" && url.host?.lowercased() == "player"
     }
 
     /// Reads an incoming URL, and reports whether it asked for the player.

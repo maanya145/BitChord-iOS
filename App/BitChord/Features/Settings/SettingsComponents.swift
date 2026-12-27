@@ -1,3 +1,4 @@
+import BitChordCompat
 import SwiftUI
 import UIKit
 
@@ -97,7 +98,7 @@ struct SettingsRowText: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         // List separators start where the text does, not under the glyph (as on iOS and Android).
-        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+        .compatListRowSeparatorLeading { $0[.leading] }
     }
 }
 

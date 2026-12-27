@@ -37,7 +37,7 @@ public struct AppleMusicCanvas: Sendable {
 
     /// Motion artwork is per storefront; uses the device's region when it looks sane.
     public static var deviceStorefront: String {
-        let region = Locale.current.region?.identifier.lowercased() ?? ""
+        let region = Locale.current.regionCode?.lowercased() ?? ""
         return region.count == 2 ? region : "us"
     }
 

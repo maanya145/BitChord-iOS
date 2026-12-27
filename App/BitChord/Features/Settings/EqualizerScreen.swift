@@ -1,5 +1,6 @@
 import AudioDSP
 import BitChordCore
+import Perception
 import SwiftUI
 
 // Ports ui/screens/EqualizerScreen.kt.
@@ -95,7 +96,7 @@ struct EqualizerScreen: View {
             }
             .listRowSeparator(.hidden)
             ToneReadout(x: settings.equalizerToneX, y: settings.equalizerToneY)
-                .alignmentGuide(.listRowSeparatorLeading) { _ in SettingsMetrics.textInset }
+                .compatListRowSeparatorLeading { _ in SettingsMetrics.textInset }
             EqualizerChoiceRow(label: L10n.equalizerBroad, selected: !settings.equalizerFocused) {
                 settings.equalizerFocused = false
             }
@@ -274,7 +275,7 @@ private struct EqualizerChoiceRow: View {
             }
             .buttonStyle(SettingsRowButtonStyle())
             // Android's RowDivider starts at the text inset even under these glyph-less rows.
-            .alignmentGuide(.listRowSeparatorLeading) { _ in SettingsMetrics.textInset }
+            .compatListRowSeparatorLeading { _ in SettingsMetrics.textInset }
             .accessibilityAddTraits(selected ? .isSelected : [])
         }
     }

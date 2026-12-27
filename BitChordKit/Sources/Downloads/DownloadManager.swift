@@ -561,7 +561,7 @@ public final class DownloadManager {
             // follows the container. YouTube's Opus is WebM, which AVPlayer can't play; the resolver
             // must hand downloads the AAC rendition.
             let isMP4 = mime.contains("mp4") || mime.contains("m4a")
-                || (mime.isEmpty && stream.url.query()?.contains("mime=audio%2Fmp4") == true)
+                || (mime.isEmpty && stream.url.query?.contains("mime=audio%2Fmp4") == true)
             guard isMP4 else {
                 throw DownloadError(mime.contains("webm") ? "Can't save WebM audio on this device — try again" : "Can't save \(mime) — try again")
             }

@@ -113,7 +113,7 @@ final class DownloadNamingTests: XCTestCase {
 
         let second = try store.begin(name: "C - D.m4a", token: "t2")
         second.abort()
-        XCTAssertFalse(FileManager.default.fileExists(atPath: second.partURL.path(percentEncoded: false)))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: second.partURL.compatPath(percentEncoded: false)))
     }
 
     func testResumingKeepsExactlyTheCheckpointedBytes() throws {

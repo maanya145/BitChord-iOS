@@ -114,7 +114,7 @@ final class SettingsStubURLProtocol: URLProtocol {
 
     override func startLoading() {
         let url = request.url!
-        let key = (url.host() ?? "") + url.compatPath(percentEncoded: true)
+        let key = (url.host ?? "") + url.compatPath(percentEncoded: true)
         let reply = Self.lock.withLock { Self.replies[key] } ?? Reply(status: 404, body: Data())
         let response = HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: "HTTP/1.1",
                                        headerFields: ["Content-Type": reply.contentType])!

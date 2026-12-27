@@ -1,6 +1,7 @@
 import BitChordCore
 import Downloads
 import InnerTube
+import Perception
 import SwiftUI
 
 // The trailing items of MainActivity.kt's FrostedTopBar (the `actions` block, ~lines 3090–3200),

@@ -1,5 +1,6 @@
 import BitChordCore
 import InnerTube
+import Perception
 import SwiftUI
 
 /// Account & integrations (ports ui/screens/AccountAndScrobblingScreen.kt and how MainActivity.kt

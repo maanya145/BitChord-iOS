@@ -224,7 +224,7 @@ final class CrossfadePlaybackTests: EngineTestCase {
         XCTAssertFalse(incomingRates.isEmpty)
         for rate in incomingRates { XCTAssertEqual(rate, 1.25, accuracy: 0.01) }
         // …and is undone when the transition finishes.
-        XCTAssertEqual(h.engine.deck(incoming).player.defaultRate, 1, accuracy: 0.001)
+        XCTAssertEqual(h.engine.deck(incoming).player.compatDefaultRate, 1, accuracy: 0.001)
         XCTAssertEqual(h.delegate.changes.last?.reason, .crossfade)
         XCTAssertNil(h.engine.transitionWindow, "the marker goes as the queue moves on")
 

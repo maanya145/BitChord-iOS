@@ -27,7 +27,7 @@ public enum SourceFormats {
     public static func identify(_ rawUrl: String, session: URLSession, atmosWanted: @escaping @Sendable () async -> Bool = { false }) async throws -> DetectedSourceFormat {
         let url = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines).trimmingTrailing("/")
         guard let parsed = URL(string: url), let scheme = parsed.scheme?.lowercased(),
-              scheme == "http" || scheme == "https", parsed.host()?.isEmpty == false else {
+              scheme == "http" || scheme == "https", parsed.host?.isEmpty == false else {
             return .unsupported(reason: "That is not a web address BitChord can open")
         }
 
@@ -120,7 +120,7 @@ public enum SourceFormats {
 
     /// A stand-in for an addon that answered but never described itself, named for its host.
     private static func synthesised(_ base: String) -> AddonManifest {
-        AddonManifest(id: base, name: URL(string: base)?.host()?.nonBlank ?? base, resources: ["search", "stream"])
+        AddonManifest(id: base, name: URL(string: base)?.host?.nonBlank ?? base, resources: ["search", "stream"])
     }
 
     /// One GET, as plain as it gets: this runs before anything is configured.

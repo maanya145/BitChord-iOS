@@ -109,7 +109,7 @@ public final class URLProtocolStub: @unchecked Sendable {
     public func register(host: String, path: String? = nil, method: String? = nil, _ responder: @escaping Responder) {
         register(matching: { request in
             guard let target = request.url, Self.method(of: request, is: method),
-                  target.host()?.lowercased() == host.lowercased() else { return false }
+                  target.host?.lowercased() == host.lowercased() else { return false }
             return path.map { target.compatPath(percentEncoded: false) == $0 } ?? true
         }, responder)
     }
@@ -184,7 +184,7 @@ public final class URLProtocolStub: @unchecked Sendable {
 
     private static func url(_ candidate: URL, matches target: URL) -> Bool {
         guard candidate.scheme?.lowercased() == target.scheme?.lowercased(),
-              candidate.host()?.lowercased() == target.host()?.lowercased(),
+              candidate.host?.lowercased() == target.host?.lowercased(),
               candidate.port == target.port,
               candidate.compatPath(percentEncoded: false) == target.compatPath(percentEncoded: false) else { return false }
         let wanted = URLComponents(url: target, resolvingAgainstBaseURL: false)?.queryItems ?? []

@@ -71,7 +71,10 @@ final class ArtworkCropTests: XCTestCase {
         XCTAssertEqual(pixel.red, 1.0, accuracy: 0.15, "the first frame is the placeholder: \(pixel)")
         XCTAssertLessThan(pixel.green, 0.35, "the first frame is the placeholder: \(pixel)")
         let host = UIHostingController(rootView: row)
-        host.safeAreaRegions = [] // a 48 pt window would otherwise sit the row under the status bar
+        // `safeAreaRegions` is iOS 16.4+.
+        if #available(iOS 16.4, *) {
+            host.safeAreaRegions = [] // a 48 pt window would otherwise sit the row under the status bar
+        }
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 48, height: 48))
         window.rootViewController = host
         window.makeKeyAndVisible()

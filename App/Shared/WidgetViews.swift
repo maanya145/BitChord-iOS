@@ -161,7 +161,13 @@ private extension View {
     func widgetBackground<Background: View>(_ canvas: WidgetCanvas, @ViewBuilder _ background: () -> Background) -> some View {
         switch canvas {
         case .widgetKit:
-            containerBackground(for: .widget) { background() }
+            if #available(iOS 17.0, *) {
+                containerBackground(for: .widget) { background() }
+            } else {
+                // containerBackground is iOS 17+; on iOS 15/16 WidgetKit rounds and clips the
+                // widget itself, so the background goes on the view directly.
+                self.background { background() }
+            }
         case .inline:
             self.background { background() }
                 .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -182,7 +188,7 @@ struct CompactWidgetView: View {
         VStack(spacing: 3) {
             Spacer(minLength: 0)
             Text(face.title)
-                .font(.system(.footnote, weight: .semibold))
+                .font(.system(.footnote).weight(.semibold))
                 .foregroundStyle(.white)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -229,7 +235,7 @@ struct WideWidgetView: View {
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(face.title)
-                        .font(.system(.subheadline, weight: .semibold))
+                        .font(.system(.subheadline).weight(.semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                     if face.hasTrack, let artist = face.artist {
@@ -292,7 +298,7 @@ struct PillWidgetView: View {
             .accessibilityLabel(SharedStrings.widgetArtwork)
             VStack(alignment: .leading, spacing: 0) {
                 Text(face.pillTitle)
-                    .font(.system(.callout, weight: .semibold))
+                    .font(.system(.callout).weight(.semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .padding(.horizontal, 10)

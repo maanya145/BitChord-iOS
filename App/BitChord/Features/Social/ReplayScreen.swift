@@ -1,4 +1,5 @@
 import BitChordCore
+import Perception
 import PlaybackQueue
 import Replay
 import SwiftUI

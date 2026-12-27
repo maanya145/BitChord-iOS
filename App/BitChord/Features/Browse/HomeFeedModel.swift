@@ -1,5 +1,6 @@
 import BitChordCore
 import Foundation
+import Perception
 
 /// Home's feed (ports the home half of ui/MainViewModel.kt: `loadHome`, `refreshHome`,
 /// `loadMoreHome`, `publishHomeShelves`).

@@ -1,5 +1,6 @@
 import BitChordCore
 import Foundation
+import Perception
 
 /// Explore's categories (ports `loadExplore` / `fetchExplore` / `loadMoodGenreArtwork` from
 /// ui/MainViewModel.kt).

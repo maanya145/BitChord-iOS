@@ -1,5 +1,6 @@
 import BitChordCore
 import InnerTube
+import Perception
 import SwiftUI
 
 /// The account and profile selector opened from the top bar's avatar and from "Listen as" (ports

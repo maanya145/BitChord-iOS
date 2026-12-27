@@ -23,7 +23,7 @@ private func pattern(_ count: Int) -> Data {
 }
 
 private func ranges(_ stub: URLProtocolStub) -> [String] {
-    stub.requests.filter { $0.url?.host() == youTubeHost }.compactMap { $0.value(forHTTPHeaderField: "Range") }
+    stub.requests.filter { $0.url?.host == youTubeHost }.compactMap { $0.value(forHTTPHeaderField: "Range") }
 }
 
 @MainActor
@@ -59,7 +59,7 @@ final class DownloadTransferTests: XCTestCase {
         await harness.manager.waitUntilIdle()
 
         XCTAssertEqual(ranges(harness.stub), ["bytes=0-999", "bytes=1000-1999", "bytes=2000-2999", "bytes=3000-3999", "bytes=4000-4999"])
-        for request in harness.stub.requests where request.url?.host() == youTubeHost {
+        for request in harness.stub.requests where request.url?.host == youTubeHost {
             XCTAssertEqual(request.value(forHTTPHeaderField: "User-Agent"), "com.google.android.apps.youtube.vr.oculus/1.65.10")
         }
         let file = try XCTUnwrap(harness.library.savedFileURL(for: "p"))
@@ -96,7 +96,7 @@ final class DownloadTransferTests: XCTestCase {
         XCTAssertNil(harness.manager.session.item("c"), "a cancelled download isn't a row to check on")
         XCTAssertNil(harness.library.savedFileURL(for: "c"))
         XCTAssertTrue(harness.partFiles.isEmpty)
-        let names = try FileManager.default.contentsOfDirectory(atPath: harness.library.store.tracksDirectory.path(percentEncoded: false))
+        let names = try FileManager.default.contentsOfDirectory(atPath: harness.library.store.tracksDirectory.compatPath(percentEncoded: false))
         XCTAssertTrue(names.isEmpty, "\(names)")
         XCTAssertFalse(ranges(harness.stub).contains("bytes=2000-2999"))
     }
@@ -160,7 +160,7 @@ final class DownloadTransferTests: XCTestCase {
         let told = LockedList<String>()
         let asked = harness.resolver
         harness.manager.refusalHandler = { url, status in
-            told.append("\(status) \(url.host() ?? "") after \(asked.requests.count) resolve(s)")
+            told.append("\(status) \(url.host ?? "") after \(asked.requests.count) resolve(s)")
         }
         harness.manager.enqueue(song("r"))
         await harness.manager.waitUntilIdle()
@@ -392,7 +392,7 @@ final class DownloadWiFiOnlyTests: XCTestCase {
         harness.settings.wifiOnlyDownloads = false
         await waitUntil("the file") { harness.library.isDownloaded("released") }
         await harness.manager.waitUntilIdle()
-        let request = try XCTUnwrap(harness.stub.requests.first { $0.url?.host() == youTubeHost })
+        let request = try XCTUnwrap(harness.stub.requests.first { $0.url?.host == youTubeHost })
         XCTAssertTrue(request.allowsExpensiveNetworkAccess)
     }
 
@@ -481,7 +481,7 @@ final class DownloadRelaunchTests: XCTestCase {
         gate.open()
         let staging = harness.library.store.stagingDirectory
         await waitUntil("the orphaned range to be kept") {
-            ((try? FileManager.default.contentsOfDirectory(atPath: staging.path(percentEncoded: false))) ?? []).contains { $0.hasSuffix(".json") }
+            ((try? FileManager.default.contentsOfDirectory(atPath: staging.compatPath(percentEncoded: false))) ?? []).contains { $0.hasSuffix(".json") }
         }
         XCTAssertEqual(harness.partFiles.count, 1, "the part file survives the process")
 
@@ -495,7 +495,7 @@ final class DownloadRelaunchTests: XCTestCase {
         XCTAssertEqual(harness.resolver.requests.count, 1, "the checkpoint carries the stream; no second lookup")
         XCTAssertEqual(try Data(contentsOf: XCTUnwrap(harness.library.savedFileURL(for: "resume"))), body)
         XCTAssertTrue(harness.partFiles.isEmpty)
-        let staged = try FileManager.default.contentsOfDirectory(atPath: staging.path(percentEncoded: false))
+        let staged = try FileManager.default.contentsOfDirectory(atPath: staging.compatPath(percentEncoded: false))
         XCTAssertTrue(staged.isEmpty, "\(staged)")
     }
 
@@ -521,7 +521,7 @@ final class DownloadRelaunchTests: XCTestCase {
         gate.open()
         let staging = harness.library.store.stagingDirectory
         await waitUntil("the orphaned range to be kept") {
-            ((try? FileManager.default.contentsOfDirectory(atPath: staging.path(percentEncoded: false))) ?? []).contains { $0.hasSuffix(".json") }
+            ((try? FileManager.default.contentsOfDirectory(atPath: staging.compatPath(percentEncoded: false))) ?? []).contains { $0.hasSuffix(".json") }
         }
 
         harness.launch()

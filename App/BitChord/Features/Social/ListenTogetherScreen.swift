@@ -1,5 +1,6 @@
 import BitChordCore
 import ListenTogether
+import Perception
 import SwiftUI
 import UIKit
 
@@ -285,7 +286,7 @@ private struct InAPartySections: View {
             Section {
                 // Wide tracking: a string read out loud and typed by somebody else, not a word.
                 Text(state.code ?? "")
-                    .font(.system(size: 36, weight: .regular, design: .default))
+                    .font(.system(size: 36, weight: .regular))
                     .tracking(8)
                     .frame(maxWidth: .infinity)
                     .padding(.top, 10)

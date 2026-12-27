@@ -15,7 +15,7 @@ final class PlaybackSpeedTests: EngineTestCase {
         h.engine.rate = 1.5
         let deck = h.engine.deck(h.engine.activeDeckID)
         XCTAssertEqual(deck.player.rate, 1.5, accuracy: 0.001)
-        XCTAssertEqual(deck.player.defaultRate, 1.5, accuracy: 0.001, "play() after a pause keeps the speed")
+        XCTAssertEqual(deck.player.compatDefaultRate, 1.5, accuracy: 0.001, "play() after a pause keeps the speed")
         XCTAssertEqual(deck.current?.playerItem.audioTimePitchAlgorithm, .spectral)
 
         // The playhead covers about 1.5 s of the track per second.
@@ -46,8 +46,8 @@ final class PlaybackSpeedTests: EngineTestCase {
         XCTAssertEqual(h.engine.rate, 0.5)
         h.engine.rate = 0.75
         XCTAssertEqual(h.engine.rate, 0.75)
-        XCTAssertEqual(h.engine.deck(.a).player.defaultRate, 0.75, "both decks follow, so a crossfade's incoming track matches")
-        XCTAssertEqual(h.engine.deck(.b).player.defaultRate, 0.75)
+        XCTAssertEqual(h.engine.deck(.a).player.compatDefaultRate, 0.75, "both decks follow, so a crossfade's incoming track matches")
+        XCTAssertEqual(h.engine.deck(.b).player.compatDefaultRate, 0.75)
     }
 
     func testANewItemStartsAtTheChosenSpeed() async throws {

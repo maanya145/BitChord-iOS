@@ -9,11 +9,11 @@ public extension AVPlayer {
     /// start at 1× regardless of what was asked for.
     var compatDefaultRate: Float {
         get {
-            if #available(iOS 16.0, *) { return defaultRate }
+            if #available(iOS 16.0, macOS 13.0, *) { return defaultRate }
             return (objc_getAssociatedObject(self, &Self.compatDefaultRateKey) as? Float) ?? 1
         }
         set {
-            if #available(iOS 16.0, *) {
+            if #available(iOS 16.0, macOS 13.0, *) {
                 defaultRate = newValue
             } else {
                 objc_setAssociatedObject(self, &Self.compatDefaultRateKey, newValue, .OBJC_ASSOCIATION_RETAIN)

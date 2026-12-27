@@ -1,3 +1,4 @@
+#if canImport(UIKit)
 import QuartzCore
 import SwiftUI
 import UIKit
@@ -257,6 +258,17 @@ public extension View {
     func compatListSectionSpacingZero() -> some View {
         if #available(iOS 17.0, *) {
             listSectionSpacing(0)
+        } else {
+            self
+        }
+    }
+
+    /// `alignmentGuide(.listRowSeparatorLeading, ...)` (iOS 16); the separator keeps its default
+    /// leading inset before.
+    @ViewBuilder
+    func compatListRowSeparatorLeading(_ computeValue: @escaping (ViewDimensions) -> CGFloat) -> some View {
+        if #available(iOS 16.0, *) {
+            alignmentGuide(.listRowSeparatorLeading, computeValue: computeValue)
         } else {
             self
         }
@@ -581,3 +593,4 @@ public func compatWithAnimation<Result>(
     defer { CATransaction.commit() }
     return try withAnimation(animation, body)
 }
+#endif

@@ -1,5 +1,6 @@
 import BitChordCore
 import Lyrics
+import Perception
 import Replay
 import Sources
 import SwiftUI
@@ -254,7 +255,7 @@ struct SettingsScreen: View {
                 HStack(spacing: SettingsMetrics.iconGap) {
                     SettingsIcon(symbol: "circle.lefthalf.filled")
                     Text(L10n.theme)
-                        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+                        .compatListRowSeparatorLeading { $0[.leading] }
                 }
                 Picker(L10n.theme, selection: $settings.themeMode) {
                     ForEach(ThemeMode.allCases) { mode in
@@ -288,7 +289,7 @@ struct SettingsScreen: View {
             Button { openingSpotifyCanvas = true } label: {
                 HStack {
                     Text(L10n.integrateSpotifyCanvas).foregroundStyle(.primary).lineLimit(1)
-                        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+                        .compatListRowSeparatorLeading { $0[.leading] }
                     Spacer()
                     SettingsChevron()
                 }

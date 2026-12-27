@@ -1,3 +1,4 @@
+import BitChordCompat
 import Foundation
 import SwiftUI
 

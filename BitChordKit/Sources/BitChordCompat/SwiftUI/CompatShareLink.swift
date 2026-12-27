@@ -1,3 +1,4 @@
+#if canImport(UIKit)
 import SwiftUI
 import UIKit
 
@@ -90,3 +91,4 @@ private final class SubjectItemSource: NSObject, UIActivityItemSource {
         subject
     }
 }
+#endif

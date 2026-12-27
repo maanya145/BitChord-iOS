@@ -1,6 +1,7 @@
 import BitChordCore
 import Downloads
 import InnerTube
+import Perception
 import Playback
 import PlaybackPolicy
 import SwiftUI

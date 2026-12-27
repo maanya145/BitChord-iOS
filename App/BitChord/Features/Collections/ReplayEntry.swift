@@ -1,4 +1,5 @@
 import BitChordCore
+import Perception
 import Replay
 import SwiftUI
 import Theming

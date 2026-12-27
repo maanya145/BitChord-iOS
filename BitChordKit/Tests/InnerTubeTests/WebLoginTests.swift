@@ -11,8 +11,8 @@ final class WebLoginTests: XCTestCase {
 
     func testSignInOpensGooglesOwnLoginAndSwitchingOpensYouTubeMusic() {
         let login = YouTubeWebLogin.startURL(for: .signIn)
-        XCTAssertEqual(login.host(), "accounts.google.com")
-        XCTAssertEqual(login.path(), "/ServiceLogin")
+        XCTAssertEqual(login.host, "accounts.google.com")
+        XCTAssertEqual(login.path, "/ServiceLogin")
         let items = URLComponents(url: login, resolvingAgainstBaseURL: false)?.queryItems ?? []
         XCTAssertEqual(items.first { $0.name == "continue" }?.value, "https://music.youtube.com/")
         XCTAssertEqual(items.first { $0.name == "service" }?.value, "youtube")

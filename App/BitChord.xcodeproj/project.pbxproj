@@ -10,6 +10,7 @@
 		BC000000000000000000000E /* BitChordKit in Frameworks */ = {isa = PBXBuildFile; productRef = BC000000000000000000000C /* BitChordKit */; };
 		BC0000000000000000000010 /* BitChordWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000006 /* BitChordWidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		BC0000000000000000000041 /* BitChordShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000040 /* BitChordShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		BC0000000000000000000058 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000059 /* WidgetKit.framework */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -70,6 +71,7 @@
 		BC0000000000000000000048 /* BitChordShare-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "BitChordShare-Info.plist"; sourceTree = "<group>"; };
 		BC0000000000000000000049 /* BitChordShare.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = BitChordShare.entitlements; sourceTree = "<group>"; };
 		BC0000000000000000000050 /* BitChordUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BitChordUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		BC0000000000000000000059 /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = System/Library/Frameworks/WidgetKit.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -125,6 +127,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				BC0000000000000000000058 /* WidgetKit.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

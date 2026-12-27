@@ -1,5 +1,6 @@
 import BitChordCore
 import Integrations
+import Perception
 import SwiftUI
 
 /// Discord Rich Presence (ports ui/screens/DiscordScreen.kt and DiscordDialogHost): the account it

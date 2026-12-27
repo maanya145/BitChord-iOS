@@ -1,4 +1,5 @@
 import BitChordCore
+import Perception
 import SwiftUI
 
 // Ports the shelf composables of ui/screens/HomeScreen.kt: SectionHeader, RecentShelf (with its

@@ -134,7 +134,7 @@ final class TrackAnalyzerTests: XCTestCase {
     /// still drop the work that had not started.
     func testClosingTheQueueResolvesAWaitingDrainAndDropsPendingJobs() async throws {
         let jobs = AutomixSerialJobs()
-        let gate = AsyncStream<Void>.makeStream()
+        let gate = AsyncStream<Void>.compatMakeStream()
         let started = expectation(description: "first job running")
         jobs.enqueue {
             started.fulfill()

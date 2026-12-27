@@ -1,4 +1,5 @@
 import BitChordCore
+import Perception
 import SwiftUI
 
 // Ports the scaffold of MainActivity.kt: four tabs (FloatingBottomBar), each with its own page

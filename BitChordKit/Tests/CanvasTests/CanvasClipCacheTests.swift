@@ -39,7 +39,7 @@ final class CanvasClipCacheTests: XCTestCase {
         // Distinct ages however coarse the filesystem's mtimes are.
         try FileManager.default.setAttributes(
             [.modificationDate: Date.distantPast],
-            ofItemAtPath: firstFile.path(percentEncoded: false))
+            ofItemAtPath: firstFile.compatPath(percentEncoded: false))
         cache.store(Data("12345678".utf8), for: second)
 
         XCTAssertFalse(cache.contains(first), "oldest goes once the total passes the limit")
@@ -59,10 +59,10 @@ final class CanvasClipCacheTests: XCTestCase {
         // Explicit, distinct ages: A oldest, B next, C newest on disk.
         try FileManager.default.setAttributes(
             [.modificationDate: Date().addingTimeInterval(-172800)],
-            ofItemAtPath: cache.localFile(for: urls[0])!.path(percentEncoded: false))
+            ofItemAtPath: cache.localFile(for: urls[0])!.compatPath(percentEncoded: false))
         try FileManager.default.setAttributes(
             [.modificationDate: Date().addingTimeInterval(-86400)],
-            ofItemAtPath: cache.localFile(for: urls[1])!.path(percentEncoded: false))
+            ofItemAtPath: cache.localFile(for: urls[1])!.compatPath(percentEncoded: false))
 
         // Reading A is a use — the player takes this hit every loop.
         XCTAssertNotNil(cache.localFile(for: urls[0]))

@@ -29,7 +29,7 @@ public extension URL {
     /// `URL.path(percentEncoded:)` (iOS 16+). Before that, `.path` is always percent-decoded, and
     /// the percent-encoded form comes from `URLComponents` instead (iOS 7+).
     func compatPath(percentEncoded: Bool = true) -> String {
-        if #available(iOS 16.0, *) {
+        if #available(iOS 16.0, macOS 13.0, *) {
             return path(percentEncoded: percentEncoded)
         }
         if percentEncoded {

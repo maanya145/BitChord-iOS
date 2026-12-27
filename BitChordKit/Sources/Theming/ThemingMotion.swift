@@ -19,7 +19,7 @@ public enum ThemingMotion {
     /// Evaluates a CSS-style cubic Bézier easing (endpoints (0,0) and (1,1)) at
     /// `fraction`, solving x(t) = fraction by Newton's method with a bisection
     /// fallback. Outside `0<…<1` the fraction is returned as is, as Compose does.
-    static func cubicBezier(x1: Double, y1: Double, x2: Double, y2: Double, at fraction: Double) -> Double {
+    public static func cubicBezier(x1: Double, y1: Double, x2: Double, y2: Double, at fraction: Double) -> Double {
         guard fraction > 0, fraction < 1 else { return fraction }
         func sample(_ a1: Double, _ a2: Double, _ t: Double) -> Double {
             // Bernstein form with P0 = 0, P3 = 1.

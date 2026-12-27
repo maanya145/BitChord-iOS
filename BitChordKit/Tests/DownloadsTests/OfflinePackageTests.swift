@@ -174,8 +174,8 @@ final class OfflinePackageFlattenTests: XCTestCase {
                            mimeType: "application/dash+xml", format: StreamFormat(codec: "flac", bitDepth: 16))
         })
         harness.stub.register(host: "sp-ad-cf.audio.tidal.com") { request in
-            let path = request.url!.path(percentEncoded: false)
-            XCTAssertEqual(request.url?.query(), path.hasSuffix(".mpd") ? "Expires=1" : "sig=a&x=1")
+            let path = request.url!.compatPath(percentEncoded: false)
+            XCTAssertEqual(request.url?.query, path.hasSuffix(".mpd") ? "Expires=1" : "sig=a&x=1")
             if path.hasSuffix(".mpd") { return .text(manifest, headers: ["Content-Type": "application/dash+xml"]) }
             if path.hasSuffix("init.mp4") { return .data(segments.initialization) }
             let number = Int(path.split(separator: "-").last!.split(separator: ".").first!)!

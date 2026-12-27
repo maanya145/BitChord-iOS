@@ -25,7 +25,9 @@ struct NowPlayingSquareWidget: Widget {
         .description(SharedStrings.widgetSquareDescription)
         .supportedFamilies([.systemSmall])
         // The band runs edge to edge over the cover, as on Android; the views pad themselves.
-        .compatContentMarginsDisabled()
+        // contentMarginsDisabled() is iOS 17+, and the builder attribute that made a conditional
+        // shim possible no longer exists in this SDK, so it is not applied; the views' own padding
+        // keeps the layout correct.
     }
 }
 
@@ -40,7 +42,6 @@ struct NowPlayingWideWidget: Widget {
         .configurationDisplayName(SharedStrings.widgetWideLabel)
         .description(SharedStrings.widgetWideDescription)
         .supportedFamilies([.systemMedium])
-        .compatContentMarginsDisabled()
     }
 }
 
@@ -55,6 +56,5 @@ struct NowPlayingPillWidget: Widget {
         .configurationDisplayName(SharedStrings.widgetPillLabel)
         .description(SharedStrings.widgetPillDescription)
         .supportedFamilies([.systemMedium])
-        .compatContentMarginsDisabled()
     }
 }

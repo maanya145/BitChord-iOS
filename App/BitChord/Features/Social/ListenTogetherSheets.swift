@@ -1,5 +1,6 @@
 import BitChordCore
 import ListenTogether
+import Perception
 import SwiftUI
 
 // Ports ui/screens/ListenTogetherSheets.kt: the landing (this device's face lit from behind, Create
@@ -90,7 +91,7 @@ struct PartyLanding: View {
             VStack(spacing: 0) {
                 GlowingAvatar(url: avatarUrl)
                 Text(L10n.listenTogetherLandingTitle)
-                    .font(.system(.title, design: .default, weight: .bold))
+                    .font(.system(.title).weight(.bold))
                     .multilineTextAlignment(.center)
                     .padding(.top, 20)
                 Text(L10n.listenTogetherLandingSubtitle)

@@ -1,6 +1,7 @@
 import BitChordCore
 import Foundation
 import InnerTube
+import Perception
 
 /// Search's state (ports the search half of ui/MainViewModel.kt: `onQueryChange`, `submitSearch`,
 /// `searchFor`, `onFilterChange`, the search / suggestion / typeahead pipelines and

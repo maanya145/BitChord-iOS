@@ -58,7 +58,7 @@ enum PlayerNerdStatsText {
         case .jioSaavn: return "JioSaavn"
         case .addon, .module: return stream.sourceConfigId ?? stream.origin.rawValue
         case .local: return "Local Storage"
-        case .networkShare: return stream.url.host() ?? "Network"
+        case .networkShare: return stream.url.host ?? "Network"
         }
     }
 

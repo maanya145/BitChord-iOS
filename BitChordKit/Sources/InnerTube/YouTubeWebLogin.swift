@@ -211,7 +211,7 @@ public enum YouTubeWebLogin {
     /// The `Cookie` header a request to `url` would carry from `cookies` (WebKit's jar): domain and
     /// path matched, secure cookies only over https, expired ones skipped. Nil when none apply.
     public static func cookieHeader(from cookies: [HTTPCookie], for url: URL = musicURL, now: Date = Date()) -> String? {
-        guard let host = url.host()?.lowercased() else { return nil }
+        guard let host = url.host?.lowercased() else { return nil }
         let path = url.compatPath(percentEncoded: true).isEmpty ? "/" : url.compatPath(percentEncoded: true)
         let isSecure = url.scheme?.lowercased() == "https"
         let matching = cookies.filter { cookie in
@@ -247,7 +247,7 @@ public enum YouTubeWebLogin {
     /// ``googleOrigins``).
     public static func isGoogleCookie(_ cookie: HTTPCookie) -> Bool {
         googleOrigins.contains { origin in
-            guard let host = URL(string: origin)?.host() else { return false }
+            guard let host = URL(string: origin)?.host else { return false }
             return domain(cookie.domain, matches: host)
                 || cookie.domain.lowercased().removingPrefix(".") == host
         }
@@ -264,7 +264,7 @@ public enum YouTubeWebLogin {
             return (name.isEmpty || value.isEmpty) ? nil : (name, value)
         }
         return youtubeOrigins.flatMap { origin -> [HTTPCookie] in
-            guard let host = URL(string: origin)?.host() else { return [] }
+            guard let host = URL(string: origin)?.host else { return [] }
             return entries.compactMap { name, value in
                 HTTPCookie(properties: [
                     .name: name,

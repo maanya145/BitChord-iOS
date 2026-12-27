@@ -24,7 +24,7 @@ public struct TidalCanvas: Sendable {
 
     /// Tidal's catalogue is regional, and so is which albums have a cover.
     public static var deviceCountryCode: String {
-        let region = Locale.current.region?.identifier.uppercased() ?? ""
+        let region = Locale.current.regionCode?.uppercased() ?? ""
         return region.count == 2 ? region : "US"
     }
 

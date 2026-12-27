@@ -93,7 +93,7 @@ final class LikedMusicSyncTests: XCTestCase {
     /// page is seeded, then the continuation sync runs without being awaited. Here the background
     /// sync is held on its next page while the first page's ids are already visible.
     func testFirstPageIsSeededWhileBackgroundSyncIsStillInFlight() async {
-        let (gate, open) = AsyncStream.makeStream(of: YTMusicRepository.SongPage?.self)
+        let (gate, open) = AsyncStream.compatMakeStream(of: YTMusicRepository.SongPage?.self)
         let repository = self.repository!
         let background = Task {
             await repository.syncLikedMusic(from: "t0") { _ in
@@ -123,7 +123,7 @@ final class LikedMusicSyncTests: XCTestCase {
 
     func testCancellingTheSyncStopsFurtherPagination() async {
         let pages = ["t0": YTMusicRepository.SongPage(songs: songs(3, 0), continuation: "t1")]
-        let (reached, signal) = AsyncStream.makeStream(of: Void.self)
+        let (reached, signal) = AsyncStream.compatMakeStream(of: Void.self)
         let repository = self.repository!
         let job = Task {
             await repository.syncLikedMusic(from: "t0") { token in

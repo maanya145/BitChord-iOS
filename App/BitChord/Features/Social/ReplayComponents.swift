@@ -1,4 +1,5 @@
 import BitChordCore
+import Perception
 import Replay
 import SwiftUI
 import Theming
@@ -189,7 +190,7 @@ struct ReplayEmbossed: View {
     var body: some View {
         WithPerceptionTracking {
             Text(text)
-                .font(.system(size: size, weight: .semibold, design: .monospaced))
+                .font(.system(size: size, weight: .semibold).monospaced())
                 .tracking(1.6)
                 .foregroundStyle(ReplayInk.polished)
                 .shadow(color: .black.opacity(0.6), radius: 2, y: 1.2)

@@ -31,7 +31,7 @@ final class YTMusicRepositoryTests: XCTestCase {
     /// Answers `browse` for `browseId` with the given params (nil = none sent).
     private func onBrowse(_ browseId: String, params: String?, body: String) {
         stub.stub.register(matching: { request in
-            request.url?.path() == "/youtubei/v1/browse"
+            request.url?.path == "/youtubei/v1/browse"
                 && InnerTubeStub.bodyField("browseId", of: request) == browseId
                 && InnerTubeStub.bodyField("params", of: request) == params
         }) { _ in .json(body) }
@@ -146,10 +146,10 @@ final class YTMusicRepositoryTests: XCTestCase {
 
     func testEachFilterSendsItsParamsAndVideosOnlyAppearUnderVideos() async throws {
         stub.stub.register(matching: { request in
-            request.url?.path() == "/youtubei/v1/search" && InnerTubeStub.bodyField("params", of: request) == SearchFilter.videos.params
+            request.url?.path == "/youtubei/v1/search" && InnerTubeStub.bodyField("params", of: request) == SearchFilter.videos.params
         }) { _ in .json(try Fixtures.text("search_videos.json")) }
         stub.stub.register(matching: { request in
-            request.url?.path() == "/youtubei/v1/search" && InnerTubeStub.bodyField("params", of: request) == SearchFilter.songs.params
+            request.url?.path == "/youtubei/v1/search" && InnerTubeStub.bodyField("params", of: request) == SearchFilter.songs.params
         }) { _ in .json(try Fixtures.text("search_songs.json")) }
 
         let songs = try await repository.searchPage(query: "daft punk", filter: .songs)
@@ -247,7 +247,7 @@ final class YTMusicRepositoryTests: XCTestCase {
     func testAllSongsStopsAfterTenPages() async throws {
         onBrowse("VLPLendless", params: nil, body: Self.playlistPage(ids: ["page0track0"], continuation: "C1"))
         stub.stub.register(matching: { request in
-            request.url?.path() == "/youtubei/v1/browse" && InnerTubeStub.bodyField("continuation", of: request) != nil
+            request.url?.path == "/youtubei/v1/browse" && InnerTubeStub.bodyField("continuation", of: request) != nil
         }) { request in
             let token = InnerTubeStub.bodyField("continuation", of: request) ?? ""
             let n = Int(token.dropFirst()) ?? 0

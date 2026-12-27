@@ -1,4 +1,5 @@
 import BitChordCore
+import Perception
 import SwiftUI
 
 // Ports ui/components/MiniPlayer.kt: the frosted bar above the tab bar. Play/pause, next, a

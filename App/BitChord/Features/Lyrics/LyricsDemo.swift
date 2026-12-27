@@ -1,6 +1,7 @@
 #if DEBUG
 import BitChordCore
 import Lyrics
+import Perception
 import SwiftUI
 
 /// Canned lyrics and providers for the debug screens and the tests: a word-synced song with an

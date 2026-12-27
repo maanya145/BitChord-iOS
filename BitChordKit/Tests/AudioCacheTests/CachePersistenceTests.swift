@@ -137,7 +137,7 @@ final class CachePersistenceTests: XCTestCase {
 
         XCTAssertTrue(ranges.isEmpty)
         XCTAssertEqual(usage.entryCount, 0)
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false)), [], "the stale index goes too")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.compatPath(percentEncoded: false)), [], "the stale index goes too")
     }
 
     func testSourceServingADifferentFileDiscardsTheEntry() async throws {
@@ -380,13 +380,13 @@ final class CachePersistenceTests: XCTestCase {
             partialBefore = await cache.cachedRanges(of: partial)
         }
         XCTAssertFalse(partialBefore.isEmpty)
-        let files = try FileManager.default.contentsOfDirectory(atPath: legacy.path(percentEncoded: false)).sorted()
+        let files = try FileManager.default.contentsOfDirectory(atPath: legacy.compatPath(percentEncoded: false)).sorted()
         let inodes = try files.map { try fileNumber(legacy.appendingPath($0)) }
 
         AudioStreamCache.moveCache(from: legacy, to: moved)
 
-        XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.path(percentEncoded: false)), "nothing is left in Caches")
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: moved.path(percentEncoded: false)).sorted(), files)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.compatPath(percentEncoded: false)), "nothing is left in Caches")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: moved.compatPath(percentEncoded: false)).sorted(), files)
         XCTAssertEqual(try files.map { try fileNumber(moved.appendingPath($0)) }, inodes, "moved, not copied")
         let reopened = try makeCache(directory: moved)
         let replay = try await readThroughCache(reopened, key: whole, source: nil, range: 0..<Int64(body.count))
@@ -412,12 +412,12 @@ final class CachePersistenceTests: XCTestCase {
             await cache.flush()
         }
         try FileManager.default.createDirectory(at: moved, withIntermediateDirectories: true)
-        let audio = try XCTUnwrap(try FileManager.default.contentsOfDirectory(atPath: legacy.path(percentEncoded: false)).first { $0.hasSuffix(".audio") })
+        let audio = try XCTUnwrap(try FileManager.default.contentsOfDirectory(atPath: legacy.compatPath(percentEncoded: false)).first { $0.hasSuffix(".audio") })
         try FileManager.default.moveItem(at: legacy.appendingPath(audio), to: moved.appendingPath(audio))
 
         AudioStreamCache.moveCache(from: legacy, to: moved)
 
-        XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.path(percentEncoded: false)))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.compatPath(percentEncoded: false)))
         let reopened = try makeCache(directory: moved)
         for key in keys {
             let whole = await reopened.isFullyCached(key)
@@ -434,7 +434,7 @@ final class CachePersistenceTests: XCTestCase {
     }
 
     private func fileNumber(_ url: URL) throws -> UInt64 {
-        let number = try FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false))[.systemFileNumber] as? NSNumber
+        let number = try FileManager.default.attributesOfItem(atPath: url.compatPath(percentEncoded: false))[.systemFileNumber] as? NSNumber
         return try XCTUnwrap(number).uint64Value
     }
 }
