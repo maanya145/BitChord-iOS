@@ -67,12 +67,28 @@ public struct TimeSpan: Hashable, Comparable, Sendable {
         TimeSpan(nanoseconds: clamped(Double(lhs.totalNanoseconds) * rhs))
     }
 
+    public static func *= <T: BinaryInteger>(lhs: inout TimeSpan, rhs: T) {
+        lhs = lhs * rhs
+    }
+
+    public static func *= (lhs: inout TimeSpan, rhs: Double) {
+        lhs = lhs * rhs
+    }
+
     public static func / <T: BinaryInteger>(lhs: TimeSpan, rhs: T) -> TimeSpan {
         TimeSpan(nanoseconds: lhs.totalNanoseconds / Int64(rhs))
     }
 
     public static func / (lhs: TimeSpan, rhs: Double) -> TimeSpan {
         TimeSpan(nanoseconds: clamped(Double(lhs.totalNanoseconds) / rhs))
+    }
+
+    public static func /= <T: BinaryInteger>(lhs: inout TimeSpan, rhs: T) {
+        lhs = lhs / rhs
+    }
+
+    public static func /= (lhs: inout TimeSpan, rhs: Double) {
+        lhs = lhs / rhs
     }
 
     public static func / (lhs: TimeSpan, rhs: TimeSpan) -> Double {

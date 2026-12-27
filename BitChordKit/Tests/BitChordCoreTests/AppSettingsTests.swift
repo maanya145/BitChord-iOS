@@ -1,5 +1,6 @@
 import XCTest
 import BitChordTestSupport
+import Perception
 @testable import BitChordCore
 
 @MainActor

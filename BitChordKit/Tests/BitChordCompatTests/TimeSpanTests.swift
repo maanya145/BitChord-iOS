@@ -45,6 +45,20 @@ final class TimeSpanTests: XCTestCase {
         XCTAssertEqual(TimeSpan.seconds(1) / 2.0, TimeSpan.milliseconds(500))
     }
 
+    func testCompoundScalingMutatesInPlace() {
+        var integer = TimeSpan.milliseconds(500)
+        integer *= 2
+        XCTAssertEqual(integer, TimeSpan.seconds(1))
+        integer /= 4
+        XCTAssertEqual(integer, TimeSpan.milliseconds(250))
+
+        var fractional = TimeSpan.seconds(1)
+        fractional *= 0.5
+        XCTAssertEqual(fractional, TimeSpan.milliseconds(500))
+        fractional /= 2.0
+        XCTAssertEqual(fractional, TimeSpan.milliseconds(250))
+    }
+
     func testDividingTwoSpansGivesTheirPlainRatio() {
         XCTAssertEqual(TimeSpan.seconds(9) / TimeSpan.seconds(3), 3, accuracy: 1e-9)
         XCTAssertEqual(TimeSpan.milliseconds(250) / TimeSpan.seconds(1), 0.25, accuracy: 1e-9)

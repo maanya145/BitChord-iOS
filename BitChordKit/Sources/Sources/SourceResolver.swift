@@ -657,9 +657,12 @@ public final class SourceResolver: StreamResolving, @unchecked Sendable {
     /// playlist's server that answers. A file this device converted or holds has nothing to prove.
     func firstBytesArrive(_ stream: ResolvedStream) async -> Bool {
         guard let scheme = stream.url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return true }
-        var request = URLRequest(url: stream.url)
-        for (name, value) in stream.headers { request.setValue(value, forHTTPHeaderField: name) }
-        request.setValue("bytes=0-\(Self.firstBytesRange - 1)", forHTTPHeaderField: "Range")
+        let request: URLRequest = {
+            var request = URLRequest(url: stream.url)
+            for (name, value) in stream.headers { request.setValue(value, forHTTPHeaderField: name) }
+            request.setValue("bytes=0-\(Self.firstBytesRange - 1)", forHTTPHeaderField: "Range")
+            return request
+        }()
         let session = environment.session
         let sounded = try? await withDeadline(Self.firstBytesTimeout) { @Sendable () async throws -> Bool in
             let (bytes, response) = try await session.bytes(for: request)

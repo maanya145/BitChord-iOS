@@ -296,7 +296,7 @@ public enum Artwork {
     ///
     /// Stands in for the iOS 16+ `Regex` literal `#/w\d+-h\d+/#`; `[0-9]` instead of `\d` is ASCII
     /// only, which this hint always is.
-    nonisolated(unsafe) private static let sizeHint = try! NSRegularExpression(pattern: #"w[0-9]+-h[0-9]+"#)
+    private static let sizeHint = try! NSRegularExpression(pattern: #"w[0-9]+-h[0-9]+"#)
 }
 
 /// The artwork size ladder, in pixels. One value per surface rather than per row height, so
@@ -374,7 +374,7 @@ public enum ArtistCredit {
     /// Stands in for the iOS 16+ `Regex` literal `#/\s*,\s*|\s+&\s+|\s+＆\s+/#`, with ASCII-only
     /// `[ \t\n\x0B\f\r]` in place of `\s` (ICU's `\s` is Unicode-aware; a joint-artist separator is
     /// always plain ASCII whitespace).
-    nonisolated(unsafe) private static let separator = try! NSRegularExpression(
+    private static let separator = try! NSRegularExpression(
         pattern: #"[ \t\n\x0B\f\r]*,[ \t\n\x0B\f\r]*|[ \t\n\x0B\f\r]+&[ \t\n\x0B\f\r]+|[ \t\n\x0B\f\r]+＆[ \t\n\x0B\f\r]+"#
     )
 
