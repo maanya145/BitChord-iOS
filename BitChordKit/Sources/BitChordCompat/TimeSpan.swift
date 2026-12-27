@@ -103,6 +103,8 @@ public enum MonotonicClock {
     public struct Instant: Hashable, Comparable, Sendable {
         fileprivate var nanoseconds: UInt64
 
+        public static var now: Instant { MonotonicClock.now }
+
         public static func < (lhs: Instant, rhs: Instant) -> Bool { lhs.nanoseconds < rhs.nanoseconds }
 
         public static func - (lhs: Instant, rhs: Instant) -> TimeSpan {
