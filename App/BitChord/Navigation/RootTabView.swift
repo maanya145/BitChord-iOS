@@ -21,7 +21,8 @@ struct RootTabView: View {
     var body: some View {
         WithPerceptionTracking {
             @Perception.Bindable var router = router
-            TabView(selection: tabSelection) {
+            let showingPlayer = router.nowPlaying.isPresented
+            let tabs = TabView(selection: tabSelection) {
                 ForEach(AppTab.allCases) { tab in
                     TabStack(tab: tab)
                         .tabItem { Label(tab.title, systemImage: tab.symbol) }
@@ -31,13 +32,7 @@ struct RootTabView: View {
             .sheet(item: $router.sheet) { sheet in
                 presented(SheetDestination(sheet: sheet))
             }
-            .fullScreenCover(isPresented: router.nowPlaying.presentation) {
-                // Not themed: the player is always dark, and a forced Light theme from here would
-                // compete with its own `.preferredColorScheme(.dark)`.
-                presented(NowPlayingScreen(), themed: false)
-                    // The tabs stay drawn under the player, so pulling it down shows them.
-                    .compatPresentationBackground(.clear)
-            }
+            playerPresentation(tabs, showingPlayer: showingPlayer, presentation: router.nowPlaying.presentation)
             .compatOnGeometryChange(for: CGFloat.self, of: { $0.size.height + $0.safeAreaInsets.top + $0.safeAreaInsets.bottom }) {
                 router.nowPlaying.travel = $0
             }
@@ -62,6 +57,33 @@ struct RootTabView: View {
             .task { openAccountDebugTarget() }
             .dockProbe()
             #endif
+        }
+    }
+
+    /// Hangs Now Playing over the tabs. On iOS 16.4+ the cover's native background can be made
+    /// clear, so the tabs stay drawn underneath and the dock's own slide is the only motion. On
+    /// earlier systems (iOS 15) a full-screen cover is a UIKit modal that hides the presenting
+    /// tabs and plays its own dismissal, which cut across the dock's close; the player is an
+    /// in-tree overlay there instead, with the tabs mounted throughout.
+    @ViewBuilder
+    private func playerPresentation<Content: View>(_ content: Content, showingPlayer: Bool, presentation: Binding<Bool>) -> some View {
+        if #available(iOS 16.4, *) {
+            content.fullScreenCover(isPresented: presentation) {
+                // Not themed: the player is always dark, and a forced Light theme from here would
+                // compete with its own `.preferredColorScheme(.dark)`.
+                presented(NowPlayingScreen(), themed: false)
+                    // The tabs stay drawn under the player, so pulling it down shows them.
+                    .compatPresentationBackground(.clear)
+            }
+        } else {
+            content
+                .allowsHitTesting(!showingPlayer)
+                .accessibilityHidden(showingPlayer)
+                .overlay {
+                    if showingPlayer {
+                        presented(NowPlayingScreen(), themed: false)
+                    }
+                }
         }
     }
 

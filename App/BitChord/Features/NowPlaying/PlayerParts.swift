@@ -29,6 +29,8 @@ struct PlayerTopStrip: View {
     var onCaption: () -> Void
     var onClose: () -> Void
 
+    @Environment(\.playerLayout) private var layout
+
     var body: some View {
         WithPerceptionTracking {
             ZStack(alignment: .top) {
@@ -46,20 +48,20 @@ struct PlayerTopStrip: View {
                 if let caption, captionVisible {
                     Button(action: onCaption) {
                         Text(caption)
-                            .font(.caption2.weight(.semibold))
+                            .font(Theme.micro)
                             .foregroundStyle(.white)
                             .shadow(color: .black.opacity(0.55), radius: 2, y: 1)
                             .lineLimit(1)
-                            .padding(.horizontal, NowPlayingLayout.gutter)
+                            .padding(.horizontal, layout.gutter)
                     }
                     .buttonStyle(.plain)
-                    .padding(.top, 15)
+                    .padding(.top, layout.topCaptionInset)
                     .transition(.opacity)
                     .accessibilityIdentifier("nowPlaying.playingFrom")
                 }
             }
             .frame(maxWidth: .infinity)
-            .frame(height: 34, alignment: .top)
+            .frame(height: layout.topStripHeight, alignment: .top)
         }
     }
 }
@@ -96,14 +98,18 @@ struct PlayerCredits: View {
     @EnvironmentModel(PlayerController.self) private var player
     @EnvironmentModel(AppModel.self) private var app
     @EnvironmentModel(AppRouter.self) private var router
+    @Environment(\.playerLayout) private var layout
     @State private var titleOverflowing = false
 
     var body: some View {
         WithPerceptionTracking {
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: compact ? 0 : 1) {
+            let dense = layout.denseCredits
+            let titleFont: Font = dense ? Theme.title : (compact ? .headline : .title3.weight(.bold))
+            let artistFont: Font = dense ? Theme.body : (compact ? .subheadline.weight(.medium) : .title3.weight(.medium))
+            HStack(spacing: dense ? 6 : 8) {
+                VStack(alignment: .leading, spacing: (compact || dense) ? 0 : 1) {
                     HStack(spacing: 6) {
-                        PlayerMarqueeText(text: song.title, font: compact ? .headline : .title3.weight(.bold), enabled: !compact,
+                        PlayerMarqueeText(text: song.title, font: titleFont, enabled: !compact,
                                     onOverflowChange: { titleOverflowing = $0 })
                             .accessibilityIdentifier("nowPlaying.title")
                         if song.isExplicit == true {
@@ -116,7 +122,7 @@ struct PlayerCredits: View {
                     .contentShape(Rectangle())
                     .onTapGesture { open(song.albumId) }
                     .accessibilityAddTraits(song.albumId == nil ? [] : .isLink)
-                    PlayerMarqueeText(text: song.artist, font: compact ? .subheadline.weight(.medium) : .title3.weight(.medium),
+                    PlayerMarqueeText(text: song.artist, font: artistFont,
                                 color: .white.opacity(0.55), enabled: !compact,
                                 startDelay: titleOverflowing ? PlayerMarqueeText.artistStagger : 0)
                         .contentShape(Rectangle())
@@ -141,7 +147,7 @@ struct PlayerCredits: View {
                 }
                 PlayerMenuButton(model: model)
             }
-            .frame(height: compact ? NowPlayingLayout.thumbSize : NowPlayingLayout.headerHeight)
+            .frame(height: compact ? layout.thumbSize : layout.creditsHeight)
         }
     }
 
@@ -247,12 +253,12 @@ struct PlayerDeck: View {
     /// Spare height a tall screen spends around the transport rather than as a hole.
     var spread: CGFloat = 0
     var showsActions = true
-    var compact = false
 
     @EnvironmentModel(PlayerController.self) private var player
     @EnvironmentModel(AppModel.self) private var app
     @EnvironmentModel(AppSettings.self) private var settings
     @EnvironmentModel(AppRouter.self) private var router
+    @Environment(\.playerLayout) private var layout
 
     var body: some View {
         WithPerceptionTracking {
@@ -265,17 +271,17 @@ struct PlayerDeck: View {
                     }
                 }
                 PlayerScrubberView(scrub: model.scrub, loading: player.isSwappingVersion, badge: PlayerQuality.badge(player: player, app: app))
-                Spacer().frame(height: (compact ? 0 : 8) + spread / 2)
-                PlayerTransport(compact: compact)
-                Spacer().frame(height: (compact ? 0 : 12) + spread / 2)
+                Spacer().frame(height: layout.deckTopSpacer + spread / 2)
+                PlayerTransport()
+                Spacer().frame(height: layout.deckBottomSpacer + spread / 2)
                 if settings.hideVolumeBar {
                     // The slot keeps its footprint: a display preference shouldn't move the controls.
-                    Color.clear.frame(height: 32)
+                    Color.clear.frame(height: layout.volumeHeight)
                 } else {
                     PlayerVolumeRow { model.volumeDragging = $0 }
                 }
                 if showsActions {
-                    Spacer().frame(height: 6)
+                    Spacer().frame(height: layout.deckActionSpacer)
                     PlayerActions(song: song, model: model)
                 }
             }
@@ -286,9 +292,8 @@ struct PlayerDeck: View {
 /// The transport, reading the playhead in a scope of its own: back is lit once the track is far
 /// enough in to restart, and that check ticks with the position.
 struct PlayerTransport: View {
-    var compact = false
-
     @EnvironmentModel(PlayerController.self) private var player
+    @Environment(\.playerLayout) private var layout
 
     var body: some View {
         WithPerceptionTracking {
@@ -298,7 +303,7 @@ struct PlayerTransport: View {
                 isLoading: player.pipelineStatus == .resolving || player.isSwappingVersion,
                 previousEnabled: PlayerTransportState.previousEnabled(controlsLocked: locked, hasPrevious: player.hasPrevious, position: player.position),
                 nextEnabled: PlayerTransportState.nextEnabled(controlsLocked: locked, hasNext: player.hasNext),
-                compact: compact,
+                compact: layout.transportCompact,
                 onPrevious: { player.previous() },
                 onPlayPause: { player.togglePlayPause() },
                 onNext: { player.next() }
@@ -315,12 +320,13 @@ struct PlayerActions: View {
     @EnvironmentModel(PlayerController.self) private var player
     @EnvironmentModel(AppModel.self) private var app
     @EnvironmentModel(AppRouter.self) private var router
+    @Environment(\.playerLayout) private var layout
 
     var body: some View {
         WithPerceptionTracking {
             let output = AudioOutputStatus.shared.current
             let accountName = app.accounts.activeProfile?.name
-            VStack(spacing: 12) {
+            VStack(spacing: layout.actionSpacing) {
                 PlayerActionRow(
                     panes: model.panes,
                     shuffleEnabled: player.shuffleEnabled,

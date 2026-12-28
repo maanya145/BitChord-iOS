@@ -25,6 +25,61 @@ final class LandscapeLayoutTests: XCTestCase {
         XCTAssertEqual(PlayerArtworkPose.landscapeScale(isPlaying: true, scrubbing: false), 1)
     }
 
+    func testTheSEWindowGetsCompactMetricsWhileProWindowsKeepTheirProportions() {
+        XCTAssertEqual(NowPlayingLayout.style(for: CGSize(width: 320, height: 568)), .compactPortrait)
+        XCTAssertEqual(NowPlayingLayout.style(for: CGSize(width: 393, height: 852)), .regular)
+        XCTAssertEqual(NowPlayingLayout.portraitStyle(for: CGSize(width: 340, height: 700)), .compactPortrait)
+        XCTAssertEqual(NowPlayingLayout.portraitStyle(for: CGSize(width: 341, height: 600)), .compactPortrait)
+        XCTAssertEqual(NowPlayingLayout.portraitStyle(for: CGSize(width: 341, height: 601)), .regular)
+
+        XCTAssertEqual(NowPlayingLayout.style(for: CGSize(width: 568, height: 320)), .shortLandscape)
+        XCTAssertEqual(NowPlayingLayout.style(for: CGSize(width: 852, height: 393)), .compactLandscape)
+        XCTAssertEqual(NowPlayingLayout.style(for: CGSize(width: 852, height: 440)), .regular)
+        XCTAssertEqual(NowPlayingLayout.landscapeStyle(for: CGSize(width: 568, height: 359)), .shortLandscape)
+        XCTAssertEqual(NowPlayingLayout.landscapeStyle(for: CGSize(width: 568, height: 360)), .compactLandscape)
+        XCTAssertEqual(NowPlayingLayout.landscapeStyle(for: CGSize(width: 852, height: 439)), .compactLandscape)
+
+        let compact = NowPlayingLayout.portraitMetrics(for: CGSize(width: 320, height: 568))
+        XCTAssertEqual(compact, .compactPortrait)
+        XCTAssertEqual(compact.gutter, 16)
+        XCTAssertEqual(compact.creditsHeight, 48)
+        XCTAssertEqual(compact.thumbSize, 44)
+        XCTAssertTrue(compact.transportCompact)
+        XCTAssertTrue(compact.denseCredits)
+        XCTAssertEqual(compact.maxSpread, 0)
+        XCTAssertEqual(compact.bottomPadding(for: 0), 10)
+        XCTAssertEqual(compact.bottomPadding(for: 34), 36)
+
+        let regular = NowPlayingLayout.portraitMetrics(for: CGSize(width: 393, height: 852))
+        XCTAssertEqual(regular, .regular)
+        XCTAssertEqual(regular.gutter, 30)
+        XCTAssertEqual(regular.creditsHeight, 60)
+        XCTAssertEqual(regular.thumbSize, 54)
+        XCTAssertFalse(regular.transportCompact)
+        XCTAssertFalse(regular.denseCredits)
+        XCTAssertEqual(regular.maxSpread, 48)
+        XCTAssertEqual(regular.bottomPadding(for: 34), 38)
+
+        let short = NowPlayingLayout.landscapeMetrics(for: CGSize(width: 568, height: 320))
+        XCTAssertEqual(short, .shortLandscape)
+        XCTAssertEqual(short.gutter, 16)
+        XCTAssertEqual(short.sleeveActionGap, 6)
+        XCTAssertEqual(short.landscapeTopPadding, 12)
+        XCTAssertEqual(short.landscapeBottomPadding, 4)
+
+        let compactLandscape = NowPlayingLayout.landscapeMetrics(for: CGSize(width: 852, height: 393))
+        XCTAssertEqual(compactLandscape, .compactLandscape)
+        XCTAssertEqual(compactLandscape.gutter, 20)
+        XCTAssertEqual(compactLandscape.sleeveActionGap, 10)
+        XCTAssertEqual(compactLandscape.landscapeBottomPadding, 8)
+
+        let regularLandscape = NowPlayingLayout.landscapeMetrics(for: CGSize(width: 1194, height: 834))
+        XCTAssertEqual(regularLandscape, .regular)
+        XCTAssertEqual(regularLandscape.gutter, 30)
+        XCTAssertEqual(regularLandscape.sleeveActionGap, 22)
+        XCTAssertEqual(regularLandscape.mainPaneSpacing, 8)
+    }
+
     func testRotatingShowsTheArtworkBesideTheLyrics() async throws {
         let harness = PlayerHarness(test: self)
         let app = makeNowPlayingApp(settings: harness.settings)

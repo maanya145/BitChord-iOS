@@ -45,6 +45,9 @@ struct MiniPlayer: View {
     /// True while the drag is alive. SwiftUI resets it even when the system cancels the drag and
     /// `onEnded` never runs.
     @GestureState private var dragging = false
+    /// Bumped as the drag changes and ends, so a deferred cancellation handler can tell a real
+    /// cancellation from `@GestureState` resetting just before `onEnded`.
+    @State private var dragEpoch = 0
 
     var body: some View {
         WithPerceptionTracking {
@@ -121,8 +124,13 @@ struct MiniPlayer: View {
         }
         .gesture(drag)
         .compatOnChange(of: dragging) { _, now in
-            guard !now, let cancelled = axis else { return }
-            cancelDrag(cancelled)
+            guard !now else { return }
+            // `@GestureState` may reset before `onEnded`; defer so a completed drag wins.
+            let epoch = dragEpoch
+            DispatchQueue.main.async {
+                guard epoch == dragEpoch, let cancelled = axis else { return }
+                cancelDrag(cancelled)
+            }
         }
         .offset(y: -lift)
         .padding(.horizontal, AppTheme.gutter)
@@ -159,6 +167,7 @@ struct MiniPlayer: View {
         DragGesture(minimumDistance: 12, coordinateSpace: .global)
             .updating($dragging) { _, state, _ in state = true }
             .onChanged { value in
+                dragEpoch &+= 1
                 let dock = router.nowPlaying
                 if axis == nil {
                     axis = PlayerDockMotion.miniAxis(value.translation, pullAllowed: dock.allowsPull)
@@ -176,6 +185,7 @@ struct MiniPlayer: View {
                 }
             }
             .onEnded { value in
+                dragEpoch &+= 1
                 defer { axis = nil; slop = nil }
                 switch axis {
                 case .swipe:
@@ -195,6 +205,7 @@ struct MiniPlayer: View {
 
     /// The drag died without `onEnded`. A pull raised the cover and nobody released it.
     private func cancelDrag(_ cancelled: PlayerDockMotion.MiniAxis) {
+        dragEpoch &+= 1
         axis = nil
         slop = nil
         switch cancelled {

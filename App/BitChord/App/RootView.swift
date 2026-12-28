@@ -46,7 +46,7 @@ struct AppShell: View {
                 .environmentModel(model.searchHistory)
                 // Theme.kt: System follows the device; Light and Dark force it on every screen,
                 // presented sheets included.
-                .preferredColorScheme(model.settings.themeMode.colorScheme)
+                .preferredColorScheme(colorScheme)
                 // The in-app language (LanguageBundle): number formats and right-to-left mirroring.
                 .environment(\.locale, LanguageBundle.locale)
                 .environment(\.layoutDirection, LanguageBundle.layoutDirection)
@@ -59,5 +59,16 @@ struct AppShell: View {
                 }
                 .task { model.start() }
         }
+    }
+
+    /// The window's colour scheme. Below iOS 16.4 the player is an in-tree overlay (see
+    /// ``RootTabView``), so its own dark scheme cannot light up the window's status bar; darken the
+    /// shell for as long as the player is up instead, and restore the chosen theme on close.
+    private var colorScheme: ColorScheme? {
+        if #available(iOS 16.4, *) {
+            return model.settings.themeMode.colorScheme
+        }
+        if model.router.nowPlaying.isPresented { return .dark }
+        return model.settings.themeMode.colorScheme
     }
 }

@@ -26,19 +26,19 @@ struct PlayerThinSlider: View {
     /// The span, as fractions of the track, the next Automix transition is planned to occupy —
     /// drawn as a brighter stretch of the unplayed bar.
     var transitionWindow: ClosedRange<Double>?
-    var idleHeight: CGFloat = 7
-    var activeHeight: CGFloat = 12
 
     @State private var dragging = false
+    @State private var touchEpoch = 0
     /// Resets on its own when the system takes the touch away, which `onEnded` never hears about.
     @GestureState private var touching = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.playerLayout) private var layout
 
     var body: some View {
         WithPerceptionTracking {
             GeometryReader { proxy in
                 let width = max(proxy.size.width, 1)
-                let height = dragging ? activeHeight : idleHeight
+                let height = dragging ? layout.scrubberActiveHeight : layout.scrubberIdleHeight
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.white.opacity(0.26))
                     if let window = transitionWindow, window.upperBound > window.lowerBound {
@@ -67,24 +67,33 @@ struct PlayerThinSlider: View {
                     DragGesture(minimumDistance: 0)
                         .updating($touching) { _, touching, _ in touching = true }
                         .onChanged { gesture in
+                            touchEpoch &+= 1
                             dragging = true
                             onChange(min(max(gesture.location.x / width, 0), 1))
                         }
                         .onEnded { _ in
+                            touchEpoch &+= 1
                             dragging = false
                             onEnd()
                         }
                 )
                 .compatOnChange(of: touching) { _, now in
-                    guard !now, dragging else { return }
-                    dragging = false
-                    onCancel()
+                    guard !now else { return }
+                    // `@GestureState` can reset before `onEnded` is delivered; let the end win, and
+                    // only cancel when the system really took the touch away.
+                    let epoch = touchEpoch
+                    DispatchQueue.main.async {
+                        guard epoch == touchEpoch, dragging else { return }
+                        touchEpoch &+= 1
+                        dragging = false
+                        onCancel()
+                    }
                 }
             }
             // Drawn and read left to right whatever the language, as Android's canvas-drawn bar is:
             // mirrored, the fill grew from the right while the finger was still read from the left.
             .environment(\.layoutDirection, .leftToRight)
-            .frame(height: activeHeight + 22)
+            .frame(height: layout.scrubberFrameHeight)
             .animation(.spring(response: 0.35, dampingFraction: 0.6), value: dragging)
             .animation(.easeInOut(duration: 0.45), value: loading)
         }
@@ -125,6 +134,7 @@ struct PlayerScrubberView: View {
     var badge: PlaybackQualityBadge?
 
     @EnvironmentModel(PlayerController.self) private var player
+    @Environment(\.playerLayout) private var layout
 
     var body: some View {
         WithPerceptionTracking {
@@ -160,7 +170,7 @@ struct PlayerScrubberView: View {
                             .padding(.horizontal, 44)
                     }
                 }
-                .offset(y: -9)
+                .offset(y: layout.scrubberLabelOffset)
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(badge.map { "\(L10n.nowPlaying), \($0.playerLabel)" } ?? L10n.nowPlaying)
@@ -341,16 +351,19 @@ struct PlayerGlyphButtonStyle: ButtonStyle {
 struct PlayerVolumeRow: View {
     var onDraggingChange: (Bool) -> Void = { _ in }
 
+    @Environment(\.playerLayout) private var layout
+
     var body: some View {
         WithPerceptionTracking {
             HStack(spacing: 10) {
                 Image(systemName: "speaker.fill")
                 PlayerSystemVolumeSlider(onDraggingChange: onDraggingChange)
-                    .frame(height: 32)
+                    .frame(height: layout.volumeHeight)
                 Image(systemName: "speaker.wave.3.fill")
             }
             .font(.footnote)
             .foregroundStyle(.white.opacity(0.5))
+            .frame(height: layout.volumeHeight)
             .accessibilityElement(children: .contain)
         }
     }
@@ -499,6 +512,7 @@ struct PlayerActionRow: View {
 
     @State private var shuffleTaps = PlayerTapThrottle(window: PlayerTapThrottle.shuffle)
     @State private var autoplayTaps = PlayerTapThrottle(window: PlayerTapThrottle.autoplay)
+    @Environment(\.playerLayout) private var layout
 
     var body: some View {
         WithPerceptionTracking {
@@ -509,7 +523,7 @@ struct PlayerActionRow: View {
                     onToggleLyrics()
                 }
                 .accessibilityIdentifier("nowPlaying.lyrics")
-                Spacer(minLength: 8)
+                Spacer(minLength: layout.actionRowSpacing)
                 ZStack {
                     if panes.queueOpen {
                         queueModes.transition(.opacity.combined(with: .scale(scale: 0.96)))
@@ -518,7 +532,7 @@ struct PlayerActionRow: View {
                     }
                 }
                 .animation(.spring(response: 0.3, dampingFraction: 0.82), value: panes.queueOpen)
-                Spacer(minLength: 8)
+                Spacer(minLength: layout.actionRowSpacing)
                 BottomGlyph(symbol: AppSymbol.queue, highlighted: panes.queueOpen, label: L10n.upNext) {
                     Haptics.shared.play(panes.queueOpen ? .tap : .expand)
                     onToggleQueue()
@@ -530,7 +544,7 @@ struct PlayerActionRow: View {
 
     private var queueModes: some View {
         Pill {
-            PillSegment(symbol: AppSymbol.shuffle, highlighted: shuffleEnabled, width: 52,
+            PillSegment(symbol: AppSymbol.shuffle, highlighted: shuffleEnabled, width: layout.queueSegmentWidth,
                         label: shuffleEnabled ? L10n.shuffleOn : L10n.shuffleOff) {
                 guard shuffleTaps.allow() else { return }
                 Haptics.shared.play(shuffleEnabled ? .toggleOff : .toggleOn)
@@ -539,7 +553,7 @@ struct PlayerActionRow: View {
             .accessibilityIdentifier("nowPlaying.shuffle")
             PillDivider()
             PillSegment(symbol: repeatMode == .one ? AppSymbol.repeatOne : AppSymbol.repeatAll,
-                        highlighted: repeatMode != .off, width: 52, label: PlayerRepeatText.label(repeatMode)) {
+                        highlighted: repeatMode != .off, width: layout.queueSegmentWidth, label: PlayerRepeatText.label(repeatMode)) {
                 // Three states, so the buzz tracks the edges of the cycle.
                 switch repeatMode {
                 case .off: Haptics.shared.play(.toggleOn)
@@ -550,7 +564,7 @@ struct PlayerActionRow: View {
             }
             .accessibilityIdentifier("nowPlaying.repeat")
             PillDivider()
-            PillSegment(symbol: AppSymbol.infinity, highlighted: autoplayEnabled, width: 52,
+            PillSegment(symbol: AppSymbol.infinity, highlighted: autoplayEnabled, width: layout.queueSegmentWidth,
                         label: autoplayEnabled ? L10n.autoplayOn : L10n.autoplayOff) {
                 guard autoplayTaps.allow() else { return }
                 Haptics.shared.play(autoplayEnabled ? .toggleOff : .toggleOn)
@@ -562,13 +576,13 @@ struct PlayerActionRow: View {
 
     private var outputPill: some View {
         Pill {
-            PillSegment(symbol: "headphones", highlighted: false, width: 64, label: L10n.audioOutput) {
+            PillSegment(symbol: "headphones", highlighted: false, width: layout.outputSegmentWidth, label: L10n.audioOutput) {
                 Haptics.shared.play(.tap)
                 onOpenOutput()
             }
             .accessibilityIdentifier("nowPlaying.output")
             PillDivider()
-            PillSegment(symbol: "person.fill", highlighted: party.inParty, width: 64,
+            PillSegment(symbol: "person.fill", highlighted: party.inParty, width: layout.outputSegmentWidth,
                         trailing: party.inParty ? "\(party.members)" : nil,
                         label: party.inParty ? L10n.listenTogetherOpenCount(party.members) : L10n.listenTogetherOpen) {
                 Haptics.shared.play(.tap)
@@ -699,12 +713,14 @@ struct PlayerOutputCaption: View {
     var shines: Bool
     var action: () -> Void
 
+    @Environment(\.playerLayout) private var layout
+
     var body: some View {
         WithPerceptionTracking {
             Button(action: action) {
                 Group {
                     if !party.inParty && shines {
-                        PlayerShimmerText(text: outputName, font: .caption2.weight(.semibold))
+                        PlayerShimmerText(text: outputName, font: Theme.micro)
                     } else {
                         Text(party.inParty ? party.jamName : outputName)
                             .font(.caption2)
@@ -714,7 +730,7 @@ struct PlayerOutputCaption: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: 260)
-                .frame(minHeight: 20)
+                .frame(minHeight: layout.outputCaptionMinHeight)
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("nowPlaying.outputCaption")

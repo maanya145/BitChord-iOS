@@ -108,10 +108,16 @@ final class NowPlayingModel {
     /// it away or bring it back. Each change runs on the deck's own 420 ms curve, so the lyrics
     /// take the freed height as the deck goes.
     var lyricsPanelChrome: LyricsPanelChrome {
+        lyricsPanelChrome(bleed: LyricsPanelMetrics.gutter)
+    }
+
+    /// The same chrome with the player's current gutter as the list's horizontal bleed.
+    func lyricsPanelChrome(bleed: CGFloat) -> LyricsPanelChrome {
         LyricsPanelChrome(
             controlsOpen: panes.lyricsControlsOpen,
             onRevealControls: { [weak self] in self?.setLyricsControls(open: true) },
-            onHideControls: { [weak self] in self?.setLyricsControls(open: false) }
+            onHideControls: { [weak self] in self?.setLyricsControls(open: false) },
+            bleed: bleed
         )
     }
 

@@ -25,14 +25,19 @@ struct LandscapePlayer: View {
     /// drag and `onEnded` never runs.
     @GestureState private var dragging = false
     @GestureState private var swiping = false
+    /// Bumped as gestures change and end, so a deferred cancellation handler can tell a real
+    /// cancellation from `@GestureState` resetting just before `onEnded`.
+    @State private var dragEpoch = 0
+    @State private var swipeEpoch = 0
 
     /// The widest the two columns get between them; lyrics are read down, not across.
     static let maxWidth: CGFloat = 1100
 
+    private var layout: PlayerLayoutMetrics { NowPlayingLayout.landscapeMetrics(for: size) }
+
     var body: some View {
         WithPerceptionTracking {
-            let compact = size.height < NowPlayingLayout.landscapeCompactHeight
-            let gutter: CGFloat = compact ? 20 : NowPlayingLayout.gutter
+            let layout = self.layout
             ZStack(alignment: .top) {
                 PlayerArtworkBlurBackdrop(url: PlayerArtworkLoader.url(for: song), palettes: app.palettes)
                     .dockFade()
@@ -43,25 +48,26 @@ struct LandscapePlayer: View {
                             sleeve(side: side)
                                 .frame(width: geo.size.width, height: geo.size.height)
                         }
-                        Spacer().frame(height: compact ? 10 : 22)
+                        Spacer().frame(height: layout.sleeveActionGap)
                         PlayerActions(song: song, model: model)
                     }
-                    .padding(.horizontal, gutter)
+                    .padding(.horizontal, layout.gutter)
                     .frame(maxWidth: .infinity)
 
                     ZStack {
                         switch model.panes.pane {
                         case .main:
-                            mainPane(compact: compact)
-                                .padding(.horizontal, gutter)
+                            mainPane
+                                .padding(.horizontal, layout.gutter)
                                 .transition(.opacity)
                         case .lyrics:
                             LyricsPanel()
-                                .padding(.horizontal, NowPlayingLayout.gutter)
+                                .environment(\.lyricsPanelChrome, model.lyricsPanelChrome(bleed: layout.gutter))
+                                .padding(.horizontal, layout.gutter)
                                 .transition(.opacity)
                         case .queue:
                             QueuePanel()
-                                .padding(.horizontal, NowPlayingLayout.gutter)
+                                .padding(.horizontal, layout.gutter)
                                 .transition(.opacity)
                         }
                     }
@@ -70,8 +76,8 @@ struct LandscapePlayer: View {
                     .animation(.easeInOut(duration: 0.22), value: model.panes.pane)
                 }
                 .frame(maxWidth: Self.maxWidth)
-                .padding(.top, 24)
-                .padding(.bottom, compact ? 8 : 20)
+                .padding(.top, layout.landscapeTopPadding)
+                .padding(.bottom, layout.landscapeBottomPadding)
                 .dockFade()
 
                 Button {
@@ -93,6 +99,7 @@ struct LandscapePlayer: View {
                     .ignoresSafeArea()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .environment(\.playerLayout, layout)
             .overlayPreferenceValue(ArtworkSlotKey.self) { slots in
                 artworkOverlay(slots)
             }
@@ -100,12 +107,14 @@ struct LandscapePlayer: View {
                 DragGesture(minimumDistance: 20, coordinateSpace: .global)
                     .updating($dragging) { _, state, _ in state = true }
                     .onChanged { value in
+                        dragEpoch &+= 1
                         let down = value.translation.height > 0 && abs(value.translation.width) < value.translation.height
                         let dock = router.nowPlaying
                         let reach = PlayerDockMotion.reach(value.translation.height, from: value.startLocation.y, toward: dock.travel, travel: dock.travel)
                         dock.hold(offset: down ? reach : 0)
                     }
                     .onEnded { value in
+                        dragEpoch &+= 1
                         if value.translation.height > 120, abs(value.translation.width) < value.translation.height {
                             router.nowPlaying.close(velocity: value.velocity.height)
                         } else {
@@ -114,10 +123,21 @@ struct LandscapePlayer: View {
                     }
             )
             .compatOnChange(of: dragging) { _, now in
-                if !now { router.nowPlaying.abandonHold(settlingOpen: true) }
+                guard !now else { return }
+                // `@GestureState` may reset before `onEnded`; defer so a completed drag wins.
+                let epoch = dragEpoch
+                DispatchQueue.main.async {
+                    guard epoch == dragEpoch else { return }
+                    router.nowPlaying.abandonHold(settlingOpen: true)
+                }
             }
             .compatOnChange(of: swiping) { _, now in
-                if !now { withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) { model.swipeTranslation = 0 } }
+                guard !now else { return }
+                let epoch = swipeEpoch
+                DispatchQueue.main.async {
+                    guard epoch == swipeEpoch else { return }
+                    withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) { model.swipeTranslation = 0 }
+                }
             }
         }
     }
@@ -139,11 +159,13 @@ struct LandscapePlayer: View {
                 DragGesture(minimumDistance: 12, coordinateSpace: .global)
                     .updating($swiping) { _, state, _ in state = true }
                     .onChanged { value in
+                        swipeEpoch &+= 1
                         guard abs(value.translation.width) > abs(value.translation.height) else { return }
                         model.swipeTranslation = value.translation.width
                     }
                     .onEnded { value in
-                        switch PlayerSkipSwipe.outcome(translation: model.swipeTranslation, controlsLocked: player.controlsLocked, rightToLeft: layoutDirection == .rightToLeft) {
+                        swipeEpoch &+= 1
+                        switch PlayerSkipSwipe.outcome(translation: value.translation.width, controlsLocked: player.controlsLocked, rightToLeft: layoutDirection == .rightToLeft) {
                         case .next:
                             Haptics.shared.play(.skipNext)
                             player.next()
@@ -207,15 +229,16 @@ struct LandscapePlayer: View {
     /// Where the session came from, the credits, the scrubber, the transport and the volume — the
     /// portrait deck less the row the left column already has. Centred: there's no artwork above
     /// it to hand spare height to.
-    private func mainPane(compact: Bool) -> some View {
-        VStack(alignment: .leading, spacing: compact ? 2 : 8) {
+    private var mainPane: some View {
+        let layout = self.layout
+        return VStack(alignment: .leading, spacing: layout.mainPaneSpacing) {
             if !settings.hideSongStatus, let caption = player.playingFrom?.caption {
                 // Tappable, as LandscapeMainPane's `onOpenCaption`: back to where the music came from.
                 Button {
                     PlayerPlaybackOrigin.open(song: song, player: player, router: router, model: model)
                 } label: {
                     Text(caption)
-                        .font(.caption2.weight(.semibold))
+                        .font(Theme.micro)
                         .foregroundStyle(.white)
                         .shadow(color: .black.opacity(0.55), radius: 2, y: 1)
                         .lineLimit(1)
@@ -224,7 +247,7 @@ struct LandscapePlayer: View {
                 .accessibilityIdentifier("nowPlaying.playingFrom")
             }
             PlayerCredits(song: song, model: model)
-            PlayerDeck(song: song, model: model, showsActions: false, compact: compact)
+            PlayerDeck(song: song, model: model, showsActions: false)
         }
         .frame(maxWidth: NowPlayingLayout.maxWidth)
         .frame(maxHeight: .infinity)

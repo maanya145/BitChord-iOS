@@ -264,16 +264,20 @@ private struct PortraitPlayer: View {
     /// `onEnded` never runs.
     @GestureState private var artworkDragging = false
     @GestureState private var dismissDragging = false
+    /// Bumped as gestures change and end, so a deferred cancellation handler can tell a real
+    /// cancellation from `@GestureState` resetting just before `onEnded`.
+    @State private var artworkDragEpoch = 0
+    @State private var dismissDragEpoch = 0
 
     private static let space = "nowPlaying.portrait"
-    private static let topStrip: CGFloat = 34
+    private var layout: PlayerLayoutMetrics { NowPlayingLayout.portraitMetrics(for: size) }
 
     var body: some View {
         WithPerceptionTracking {
             let main = model.panes.pane == .main
             let moving = router.nowPlaying.isMoving
             let hero = router.nowPlaying.isBanner(live: heroMode)
-            let bannerHeight = sleeveFrame == .zero ? 0 : sleeveFrame.maxY + NowPlayingLayout.artTitleGap / 2
+            let bannerHeight = sleeveFrame == .zero ? 0 : sleeveFrame.maxY + layout.artTitleGap / 2
             let spread = self.spread
             let deckShown = model.panes.deckShown(picking: lyricsShare?.picking ?? false)
             ZStack(alignment: .top) {
@@ -320,7 +324,7 @@ private struct PortraitPlayer: View {
                     }
                     .frame(maxWidth: NowPlayingLayout.maxWidth)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(.horizontal, NowPlayingLayout.gutter)
+                    .padding(.horizontal, layout.gutter)
                     // Away while the lyrics are being read (``PlayerPaneState/deckShown(picking:)``).
                     // A pick owns the screen: the transport is hidden for as long as it is on, and a
                     // scroll that would reveal it is refused (see the panel's lower-half tap), so
@@ -328,8 +332,8 @@ private struct PortraitPlayer: View {
                     if deckShown || deckMounted {
                         PlayerDeck(song: song, model: model, spread: spread)
                             .frame(maxWidth: NowPlayingLayout.maxWidth)
-                            .padding(.horizontal, NowPlayingLayout.gutter)
-                            .padding(.top, 8)
+                            .padding(.horizontal, layout.gutter)
+                            .padding(.top, layout.deckTopPadding)
                             .compatOnGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
                                 let base = (height - spread).rounded()
                                 if abs(base - deckBase) > 0.5 { deckBase = base }
@@ -351,7 +355,7 @@ private struct PortraitPlayer: View {
                     }
                 }
                 .padding(.top, insets.top)
-                .padding(.bottom, max(insets.bottom, 12) + 4)
+                .padding(.bottom, layout.bottomPadding(for: insets.bottom))
                 .dockFade()
                 .zIndex(2)
                 // On the backdrop, under the banner and the artwork overlay: the artwork stays sharp, and
@@ -359,6 +363,7 @@ private struct PortraitPlayer: View {
                 DockEdgeShade()
                     .zIndex(0.5)
             }
+            .environment(\.playerLayout, layout)
             .coordinateSpace(name: Self.space)
             // The one real artwork, drawn over the faded player and placed by the dock.
             .overlayPreferenceValue(ArtworkSlotKey.self) { slots in
@@ -387,10 +392,21 @@ private struct PortraitPlayer: View {
                 if UIAccessibility.isVoiceOverRunning { model.setLyricsControls(open: true) }
             }
             .compatOnChange(of: artworkDragging) { _, now in
-                if !now { cancelArtworkDrag() }
+                guard !now else { return }
+                // `@GestureState` may reset before `onEnded`; defer so a completed drag wins.
+                let epoch = artworkDragEpoch
+                DispatchQueue.main.async {
+                    guard epoch == artworkDragEpoch else { return }
+                    cancelArtworkDrag()
+                }
             }
             .compatOnChange(of: dismissDragging) { _, now in
-                if !now { router.nowPlaying.abandonHold(settlingOpen: true) }
+                guard !now else { return }
+                let epoch = dismissDragEpoch
+                DispatchQueue.main.async {
+                    guard epoch == dismissDragEpoch else { return }
+                    router.nowPlaying.abandonHold(settlingOpen: true)
+                }
             }
             // The banner settles — and stays settled — once the cover has loaded or the clip has
             // painted a frame (NowPlayingScreen.kt's `LaunchedEffect(art.loaded, canvasRendered)`).
@@ -424,12 +440,12 @@ private struct PortraitPlayer: View {
     /// Height the artwork block doesn't need, handed to the two gaps around the transport, where a
     /// tall screen should do its breathing — at most 48 pt, the rest back to the artwork.
     private var spread: CGFloat {
-        let width = min(size.width - NowPlayingLayout.gutter * 2, NowPlayingLayout.maxWidth)
-        let middle = size.height - Self.topStrip - deckBase - 8 - max(insets.bottom, 12) - 4 + insets.bottom
-        let block = NowPlayingLayout.artTitleGap + NowPlayingLayout.headerHeight
+        let width = min(size.width - layout.gutter * 2, NowPlayingLayout.maxWidth)
+        let middle = size.height - layout.topStripHeight - deckBase - layout.deckTopPadding - layout.bottomPadding(for: insets.bottom) + insets.bottom
+        let block = layout.artTitleGap + layout.creditsHeight
         let wantArt = min(width, middle - block)
         let slack = max(middle - wantArt - block, 0)
-        return (min(slack, 48) / 2).rounded(.down) * 2
+        return (min(slack, layout.maxSpread) / 2).rounded(.down) * 2
     }
 
     // MARK: Backdrop
@@ -469,7 +485,7 @@ private struct PortraitPlayer: View {
             return Gradient.Stop(color: .black.opacity(alpha * pow(1 - progress, 1.5)), location: progress)
         }
         return LinearGradient(stops: stops, startPoint: .top, endPoint: .bottom)
-            .frame(height: insets.top + Self.topStrip)
+            .frame(height: insets.top + layout.topStripHeight)
             .allowsHitTesting(false)
             .animation(.easeInOut(duration: 0.3), value: alpha)
     }
@@ -481,11 +497,11 @@ private struct PortraitPlayer: View {
     private func mainBlock() -> some View {
         GeometryReader { geo in
             WithPerceptionTracking {
-                let side = NowPlayingLayout.sleeveSide(width: geo.size.width, height: geo.size.height)
+                let side = layout.sleeveSide(width: geo.size.width, height: geo.size.height)
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
                     sleeve(side: side)
-                    Spacer().frame(height: NowPlayingLayout.artTitleGap)
+                    Spacer().frame(height: layout.artTitleGap)
                     PlayerCredits(song: song, model: model)
                         .matchedGeometryEffect(id: "credits", in: namespace)
                     Spacer(minLength: 0)
@@ -573,7 +589,7 @@ private struct PortraitPlayer: View {
                 .font(.footnote)
                 .foregroundStyle(.white)
                 .opacity(min(travel / PlayerSkipSwipe.threshold, 1) * (enabled ? 0.85 : 0.3))
-                .offset(y: NowPlayingLayout.artTitleGap / 2 + 8)
+                .offset(y: layout.artTitleGap / 2 + 8)
                 .accessibilityHidden(true)
         }
     }
@@ -584,7 +600,7 @@ private struct PortraitPlayer: View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Color.clear
-                    .frame(width: NowPlayingLayout.thumbSize, height: NowPlayingLayout.thumbSize)
+                    .frame(width: layout.thumbSize, height: layout.thumbSize)
                     .artworkSlot(.thumb)
                     .contentShape(Rectangle())
                     .onTapGesture { withAnimation(NowPlayingMotion.collapse) { model.panes.showMain() } }
@@ -596,8 +612,8 @@ private struct PortraitPlayer: View {
                 PlayerCredits(song: song, model: model, compact: true)
                     .matchedGeometryEffect(id: "credits", in: namespace)
             }
-            .frame(height: NowPlayingLayout.headerHeight)
-            .padding(.top, 8)
+            .frame(height: layout.creditsHeight)
+            .padding(.top, layout.panelHeaderTopPadding)
             .contentShape(Rectangle())
             .gesture(dismissDrag)
             Group {
@@ -605,10 +621,10 @@ private struct PortraitPlayer: View {
                     // Only the portrait player puts its deck away; the landscape one leaves the
                     // panel the defaults, controls always up, as Android's side panel does.
                     LyricsPanel()
-                        .environment(\.lyricsPanelChrome, model.lyricsPanelChrome)
+                        .environment(\.lyricsPanelChrome, model.lyricsPanelChrome(bleed: layout.gutter))
                 } else {
                     QueuePanel()
-                        .padding(.top, 8)
+                        .padding(.top, layout.panelHeaderTopPadding)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -617,7 +633,7 @@ private struct PortraitPlayer: View {
             // lyrics bleed sideways into the gutter (the bloom's room, Android's
             // bleedHorizontally), and a clip at the column cut the lit line's glow — and any
             // letter reaching past the edge — off on the left.
-            .mask { Rectangle().padding(.horizontal, -NowPlayingLayout.gutter) }
+            .mask { Rectangle().padding(.horizontal, -layout.gutter) }
             .transition(.opacity.animation(.easeOut(duration: 0.2).delay(0.25)))
         }
     }
@@ -629,6 +645,7 @@ private struct PortraitPlayer: View {
         DragGesture(minimumDistance: 12, coordinateSpace: .global)
             .updating($artworkDragging) { _, state, _ in state = true }
             .onChanged { value in
+                artworkDragEpoch &+= 1
                 if dragAxis == nil {
                     dragAxis = abs(value.translation.width) > abs(value.translation.height) ? .horizontal : .vertical
                 }
@@ -648,7 +665,10 @@ private struct PortraitPlayer: View {
                 }
             }
             .onEnded { value in
-                defer { dragAxis = nil }
+                defer {
+                    dragAxis = nil
+                    artworkDragEpoch &+= 1
+                }
                 switch dragAxis {
                 case .horizontal:
                     endSwipe(value.translation.width)
@@ -665,9 +685,11 @@ private struct PortraitPlayer: View {
         DragGesture(minimumDistance: 8, coordinateSpace: .global)
             .updating($dismissDragging) { _, state, _ in state = true }
             .onChanged { value in
+                dismissDragEpoch &+= 1
                 router.nowPlaying.hold(offset: max(reach(value), 0))
             }
             .onEnded { value in
+                defer { dismissDragEpoch &+= 1 }
                 if PlayerVerticalDrag.outcome(translation: value.translation.height, predictedEnd: value.predictedEndTranslation.height, queueTravel: 0) == .dismiss {
                     router.nowPlaying.close(velocity: value.velocity.height)
                 } else {
@@ -687,6 +709,7 @@ private struct PortraitPlayer: View {
     private func cancelArtworkDrag() {
         guard dragAxis != nil else { return }
         dragAxis = nil
+        artworkDragEpoch &+= 1
         withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) {
             model.swipeTranslation = 0
             model.queuePull = 0
@@ -695,7 +718,7 @@ private struct PortraitPlayer: View {
     }
 
     private var queueTravel: CGFloat {
-        max(sleeveFrame.height - NowPlayingLayout.thumbSize, 1)
+        max(sleeveFrame.height - layout.thumbSize, 1)
     }
 
     private func endSwipe(_ translation: CGFloat) {
@@ -720,6 +743,9 @@ private struct PortraitPlayer: View {
             router.nowPlaying.close(velocity: value.velocity.height)
         case .openQueue:
             Haptics.shared.play(.expand)
+            // Release the upward drag's hold on the dock: the player stays fully open while the
+            // queue pane takes over.
+            router.nowPlaying.open()
             withAnimation(NowPlayingMotion.collapse) {
                 model.queuePull = 0
                 model.panes.openQueue()

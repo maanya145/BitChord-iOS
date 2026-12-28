@@ -18,6 +18,7 @@ struct PlayerLyricStrip: View {
 
     @EnvironmentModel(PlayerController.self) private var player
     @EnvironmentModel(AppSettings.self) private var settings
+    @Environment(\.playerLayout) private var layout
 
     var body: some View {
         WithPerceptionTracking {
@@ -32,10 +33,10 @@ struct PlayerLyricStrip: View {
             .foregroundStyle(.white)
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(height: 26)
+            .frame(height: layout.lyricStripHeight)
             // The slider's touch target reaches above the drawn bar, so the strip reads as further
             // off it than it is; nudged down into that dead space (CurrentLyricStrip's offset).
-            .offset(y: 6)
+            .offset(y: layout.lyricStripOffset)
             .accessibilityIdentifier("nowPlaying.lyricStrip")
         }
     }
@@ -291,6 +292,8 @@ struct PlayerLyricsStatus: View {
     let session: LyricsSession
     var onChange: () -> Void
 
+    @Environment(\.playerLayout) private var layout
+
     var body: some View {
         WithPerceptionTracking {
             HStack(spacing: 8) {
@@ -316,8 +319,8 @@ struct PlayerLyricsStatus: View {
                 Spacer(minLength: 0)
             }
             .font(.headline)
-            .frame(height: 26)
-            .offset(y: 6)
+            .frame(height: layout.lyricStripHeight)
+            .offset(y: layout.lyricStripOffset)
         }
     }
 

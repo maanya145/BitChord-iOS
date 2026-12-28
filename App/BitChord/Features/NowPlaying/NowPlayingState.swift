@@ -4,6 +4,7 @@ import Perception
 import Playback
 import PlaybackPolicy
 import PlaybackQueue
+import SwiftUI
 
 // The Now Playing screen's own state and decisions, kept apart from the views so they can be tested
 // without a screen: which panel is up (NowPlayingScreen.kt's lyricsOpen / queueOpen), the scrub
@@ -286,6 +287,237 @@ struct PlayerHeroState: Equatable {
 
 // MARK: - Layout
 
+/// Which of the player's layouts a window gets. The regular one is the original phone/tablet
+/// layout; `compactPortrait` is for narrow/short portrait screens (iPhone SE), while the two
+/// landscape compact styles keep the original compact phone behavior for regular-height phones and
+/// tighten it further for a 320 pt tall landscape window.
+enum PlayerLayoutStyle: Equatable {
+    case regular
+    case compactPortrait
+    case compactLandscape
+    case shortLandscape
+
+    var isCompact: Bool { self != .regular }
+}
+
+/// The player's dimensions for one layout. Kept as a value so the decisions can be tested without
+/// hosting the player, and applied through the environment so every part of the deck follows the
+/// same layout.
+struct PlayerLayoutMetrics: Equatable {
+    let style: PlayerLayoutStyle
+
+    // Column and header
+    let gutter: CGFloat
+    let topStripHeight: CGFloat
+    let topCaptionInset: CGFloat
+    let creditsHeight: CGFloat
+    let thumbSize: CGFloat
+    let artTitleGap: CGFloat
+    let panelHeaderTopPadding: CGFloat
+    let deckTopPadding: CGFloat
+    let bottomPaddingMin: CGFloat
+    let bottomPaddingExtra: CGFloat
+
+    // Deck
+    let lyricStripHeight: CGFloat
+    let lyricStripOffset: CGFloat
+    let scrubberIdleHeight: CGFloat
+    let scrubberActiveHeight: CGFloat
+    let scrubberFrameHeight: CGFloat
+    let scrubberLabelOffset: CGFloat
+    let deckTopSpacer: CGFloat
+    let deckBottomSpacer: CGFloat
+    let deckActionSpacer: CGFloat
+    let actionSpacing: CGFloat
+    let transportCompact: Bool
+    let volumeHeight: CGFloat
+    let actionRowSpacing: CGFloat
+    let queueSegmentWidth: CGFloat
+    let outputSegmentWidth: CGFloat
+    let outputCaptionMinHeight: CGFloat
+    let denseCredits: Bool
+    let maxSpread: CGFloat
+
+    // Landscape
+    let landscapeTopPadding: CGFloat
+    let landscapeBottomPadding: CGFloat
+    let sleeveActionGap: CGFloat
+    let mainPaneSpacing: CGFloat
+
+    /// Bottom inset of the portrait column.
+    func bottomPadding(for safeAreaBottom: CGFloat) -> CGFloat {
+        max(safeAreaBottom, bottomPaddingMin) + bottomPaddingExtra
+    }
+
+    /// The expanded sleeve's side: square, bounded by whichever axis runs out first once the
+    /// credits and the gap above them have had theirs.
+    func sleeveSide(width: CGFloat, height: CGFloat) -> CGFloat {
+        max(min(width, height - artTitleGap - creditsHeight), thumbSize)
+    }
+}
+
+extension PlayerLayoutMetrics {
+    static let regular = PlayerLayoutMetrics(
+        style: .regular,
+        gutter: 30,
+        topStripHeight: 34,
+        topCaptionInset: 15,
+        creditsHeight: 60,
+        thumbSize: 54,
+        artTitleGap: 20,
+        panelHeaderTopPadding: 8,
+        deckTopPadding: 8,
+        bottomPaddingMin: 12,
+        bottomPaddingExtra: 4,
+        lyricStripHeight: 26,
+        lyricStripOffset: 6,
+        scrubberIdleHeight: 7,
+        scrubberActiveHeight: 12,
+        scrubberFrameHeight: 34,
+        scrubberLabelOffset: -9,
+        deckTopSpacer: 8,
+        deckBottomSpacer: 12,
+        deckActionSpacer: 6,
+        actionSpacing: 12,
+        transportCompact: false,
+        volumeHeight: 32,
+        actionRowSpacing: 8,
+        queueSegmentWidth: 52,
+        outputSegmentWidth: 64,
+        outputCaptionMinHeight: 20,
+        denseCredits: false,
+        maxSpread: 48,
+        landscapeTopPadding: 24,
+        landscapeBottomPadding: 20,
+        sleeveActionGap: 22,
+        mainPaneSpacing: 8
+    )
+
+    static let compactPortrait = PlayerLayoutMetrics(
+        style: .compactPortrait,
+        gutter: 16,
+        topStripHeight: 30,
+        topCaptionInset: 12,
+        creditsHeight: 48,
+        thumbSize: 44,
+        artTitleGap: 12,
+        panelHeaderTopPadding: 6,
+        deckTopPadding: 4,
+        bottomPaddingMin: 8,
+        bottomPaddingExtra: 2,
+        lyricStripHeight: 22,
+        lyricStripOffset: 4,
+        scrubberIdleHeight: 6,
+        scrubberActiveHeight: 10,
+        scrubberFrameHeight: 30,
+        scrubberLabelOffset: -8,
+        deckTopSpacer: 4,
+        deckBottomSpacer: 8,
+        deckActionSpacer: 4,
+        actionSpacing: 4,
+        transportCompact: true,
+        volumeHeight: 28,
+        actionRowSpacing: 4,
+        queueSegmentWidth: 44,
+        outputSegmentWidth: 56,
+        outputCaptionMinHeight: 16,
+        denseCredits: true,
+        maxSpread: 0,
+        landscapeTopPadding: 12,
+        landscapeBottomPadding: 4,
+        sleeveActionGap: 6,
+        mainPaneSpacing: 2
+    )
+
+    /// The existing compact landscape layout for regular-height phones; kept as it was.
+    static let compactLandscape = PlayerLayoutMetrics(
+        style: .compactLandscape,
+        gutter: 20,
+        topStripHeight: 34,
+        topCaptionInset: 15,
+        creditsHeight: 60,
+        thumbSize: 54,
+        artTitleGap: 20,
+        panelHeaderTopPadding: 8,
+        deckTopPadding: 8,
+        bottomPaddingMin: 12,
+        bottomPaddingExtra: 4,
+        lyricStripHeight: 26,
+        lyricStripOffset: 6,
+        scrubberIdleHeight: 7,
+        scrubberActiveHeight: 12,
+        scrubberFrameHeight: 34,
+        scrubberLabelOffset: -9,
+        deckTopSpacer: 0,
+        deckBottomSpacer: 0,
+        deckActionSpacer: 6,
+        actionSpacing: 12,
+        transportCompact: true,
+        volumeHeight: 32,
+        actionRowSpacing: 8,
+        queueSegmentWidth: 52,
+        outputSegmentWidth: 64,
+        outputCaptionMinHeight: 20,
+        denseCredits: false,
+        maxSpread: 48,
+        landscapeTopPadding: 24,
+        landscapeBottomPadding: 8,
+        sleeveActionGap: 10,
+        mainPaneSpacing: 2
+    )
+
+    /// A short landscape phone (320 pt tall): tighter margins and deck, dense credits and narrower
+    /// action segments so the lyrics/output/queue row fits its column.
+    static let shortLandscape = PlayerLayoutMetrics(
+        style: .shortLandscape,
+        gutter: 16,
+        topStripHeight: 30,
+        topCaptionInset: 12,
+        creditsHeight: 48,
+        thumbSize: 44,
+        artTitleGap: 12,
+        panelHeaderTopPadding: 6,
+        deckTopPadding: 4,
+        bottomPaddingMin: 8,
+        bottomPaddingExtra: 2,
+        lyricStripHeight: 22,
+        lyricStripOffset: 4,
+        scrubberIdleHeight: 6,
+        scrubberActiveHeight: 10,
+        scrubberFrameHeight: 30,
+        scrubberLabelOffset: -8,
+        deckTopSpacer: 0,
+        deckBottomSpacer: 0,
+        deckActionSpacer: 4,
+        actionSpacing: 6,
+        transportCompact: true,
+        volumeHeight: 28,
+        actionRowSpacing: 4,
+        queueSegmentWidth: 44,
+        outputSegmentWidth: 56,
+        outputCaptionMinHeight: 16,
+        denseCredits: true,
+        maxSpread: 0,
+        landscapeTopPadding: 12,
+        landscapeBottomPadding: 4,
+        sleeveActionGap: 6,
+        mainPaneSpacing: 2
+    )
+}
+
+private struct PlayerLayoutKey: EnvironmentKey {
+    static let defaultValue = PlayerLayoutMetrics.regular
+}
+
+extension EnvironmentValues {
+    /// The current player's adaptive dimensions. Reads `.regular` outside a player, preserving the
+    /// original proportions for standalone previews and tests.
+    var playerLayout: PlayerLayoutMetrics {
+        get { self[PlayerLayoutKey.self] }
+        set { self[PlayerLayoutKey.self] = newValue }
+    }
+}
+
 enum NowPlayingLayout {
     /// The player's side margin (Android's `PLAYER_GUTTER`).
     static let gutter: CGFloat = 30
@@ -295,6 +527,11 @@ enum NowPlayingLayout {
     static let landscapeMinWidth: CGFloat = 560
     /// Below this height the landscape player tightens its right column.
     static let landscapeCompactHeight: CGFloat = 440
+    /// Below this height the landscape player uses the short-phone layout.
+    static let landscapeShortHeight: CGFloat = 360
+    /// Portrait windows at or below these bounds get the compact layout (iPhone SE).
+    static let compactPortraitMaxWidth: CGFloat = 340
+    static let compactPortraitMaxHeight: CGFloat = 600
     /// The collapsed sleeve over the lyrics and the queue.
     static let thumbSize: CGFloat = 54
     static let headerHeight: CGFloat = 60
@@ -318,7 +555,38 @@ enum NowPlayingLayout {
     /// The expanded sleeve's side: square, bounded by whichever axis runs out first once the
     /// credits and the gap above them have had theirs.
     static func sleeveSide(width: CGFloat, height: CGFloat) -> CGFloat {
-        max(min(width, height - artTitleGap - headerHeight), thumbSize)
+        PlayerLayoutMetrics.regular.sleeveSide(width: width, height: height)
+    }
+
+    static func portraitStyle(for size: CGSize) -> PlayerLayoutStyle {
+        size.width <= compactPortraitMaxWidth || size.height <= compactPortraitMaxHeight ? .compactPortrait : .regular
+    }
+
+    static func landscapeStyle(for size: CGSize) -> PlayerLayoutStyle {
+        if size.height < landscapeShortHeight { return .shortLandscape }
+        if size.height < landscapeCompactHeight { return .compactLandscape }
+        return .regular
+    }
+
+    static func style(for size: CGSize) -> PlayerLayoutStyle {
+        isLandscape(size) ? landscapeStyle(for: size) : portraitStyle(for: size)
+    }
+
+    static func metrics(for style: PlayerLayoutStyle) -> PlayerLayoutMetrics {
+        switch style {
+        case .regular: return .regular
+        case .compactPortrait: return .compactPortrait
+        case .compactLandscape: return .compactLandscape
+        case .shortLandscape: return .shortLandscape
+        }
+    }
+
+    static func portraitMetrics(for size: CGSize) -> PlayerLayoutMetrics {
+        metrics(for: portraitStyle(for: size))
+    }
+
+    static func landscapeMetrics(for size: CGSize) -> PlayerLayoutMetrics {
+        metrics(for: landscapeStyle(for: size))
     }
 }
 
