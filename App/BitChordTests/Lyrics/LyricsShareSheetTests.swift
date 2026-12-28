@@ -11,15 +11,15 @@ final class LyricsShareSheetTests: XCTestCase {
 
     /// The sheet's copy is the app's, which follows the reader's language: pin English so these
     /// comparisons mean something on a phone that is not.
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         savedOverride = LanguageBundle.override
         LanguageBundle.override = "en"
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         LanguageBundle.override = savedOverride
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private let request = LyricsShareRequest(

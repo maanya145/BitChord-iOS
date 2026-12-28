@@ -175,7 +175,13 @@ extension PlayableItem.Source {
             options["AVURLAssetHTTPHeaderFieldsKey"] = stream.headers
         }
         if let mime = stream.mimeType?.split(separator: ";").first.map(String.init), !mime.isEmpty {
-            options[AVURLAssetOverrideMIMETypeKey] = mime
+            // The public key is only exported from iOS 17 / macOS 14; before that AVFoundation
+            // read the same MIME hint under its long-standing private key.
+            if #available(iOS 17.0, macOS 14.0, *) {
+                options[AVURLAssetOverrideMIMETypeKey] = mime
+            } else {
+                options["AVURLAssetOutOfBandMIMETypeKey"] = mime
+            }
         }
         return AVURLAsset(url: stream.url, options: options)
     }

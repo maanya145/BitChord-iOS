@@ -68,8 +68,10 @@ private struct AppTopBarItems: ViewModifier {
     func body(content: Content) -> some View {
         WithPerceptionTracking {
             content.toolbar {
-                if placement.showsItems {
-                    ToolbarItemGroup(placement: .topBarTrailing) {
+                // Keep the conditional inside the item's ViewBuilder: conditional
+                // ToolbarContent (Optional/_ConditionalContent) is only available from iOS 16.
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if placement.showsItems {
                         if placement.showsHistory {
                             Button {
                                 router.open(.history)

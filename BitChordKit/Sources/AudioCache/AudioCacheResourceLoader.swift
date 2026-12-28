@@ -339,7 +339,9 @@ private final class LoadingRequest: @unchecked Sendable {
             content.contentType = info.contentType ?? AudioContentType.mpeg4Audio
             content.contentLength = info.contentLength
             content.isByteRangeAccessSupported = true
-            content.isEntireLengthAvailableOnDemand = entireLengthAvailable
+            if #available(iOS 16.0, macOS 13.0, *) {
+                content.isEntireLengthAvailableOnDemand = entireLengthAvailable
+            }
         }
     }
 

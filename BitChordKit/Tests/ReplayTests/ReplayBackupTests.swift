@@ -67,8 +67,8 @@ final class ReplayBackupTests: XCTestCase {
     func testAndroidSettingsApplyToAppSettings() async throws {
         let fixtures = FixtureLoader(bundle: .module)
         let backup = try ReplayBackup.decode(fixtures.data("android-backup.json"))
-        let defaults = makeEphemeralDefaults()
         let applied: Int = await MainActor.run {
+            let defaults = makeEphemeralDefaults()
             let settings = AppSettings(defaults: defaults, credentials: InMemoryCredentialStore())
             let count = settings.importPrefs(backup.settings)
             XCTAssertTrue(settings.autoplay)

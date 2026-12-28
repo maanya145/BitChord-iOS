@@ -70,7 +70,7 @@ final class ScrobbleTimingTests: XCTestCase {
     }
 
     func testPrimaryArtistOnlyAppliesToScrobbleEvents() async {
-        var seen: [ScrobbleTracker.ScrobbleEvent] = []
+        let seen = LockedScrobbles()
         let tracker = ScrobbleTracker(
             configuration: ScrobbleTracker.Configuration(
                 minDurationSeconds: 0, delayPercent: 0.0, maxDelaySeconds: 0,
@@ -85,6 +85,18 @@ final class ScrobbleTimingTests: XCTestCase {
             if !seen.isEmpty { break }
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
-        XCTAssertEqual(seen.first?.artist, "Anitta")
+        XCTAssertEqual(seen.firstArtist, "Anitta")
     }
+}
+
+private final class LockedScrobbles: @unchecked Sendable {
+    private let lock = NSLock()
+    private var events: [ScrobbleTracker.ScrobbleEvent] = []
+
+    func append(_ event: ScrobbleTracker.ScrobbleEvent) {
+        lock.withLock { events.append(event) }
+    }
+
+    var isEmpty: Bool { lock.withLock { events.isEmpty } }
+    var firstArtist: String? { lock.withLock { events.first?.artist } }
 }

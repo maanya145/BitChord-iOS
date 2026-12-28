@@ -2465,7 +2465,7 @@ private func blockThread(seconds: TimeInterval) {
 /// Answers the audio cache's range reads for a local file, so read-ahead can be driven in a test
 /// with no network. `HTTPAudioSource` fetches through `URLSession`, which won't open a `file://`
 /// URL unless a protocol class claims it.
-final class FileRangeProtocol: URLProtocol, @unchecked Sendable {
+final class FileRangeProtocol: URLProtocol {
     /// Local files standing behind `http` URLs: an upgrade rendition is remote in production and
     /// the cache only warms it over HTTP, so its stub must be a URL the cache will fetch rather
     /// than a file it would never cache.
@@ -3335,7 +3335,7 @@ final class ReadAheadWiringTests: XCTestCase {
         return await heldBytes(cache, key)
     }
 
-    private static let queueOnly = StreamRequest.playback(.lossless, directSource: .queueOnly)
+    nonisolated private static let queueOnly = StreamRequest.playback(.lossless, directSource: .queueOnly)
 
     private func queueOnlyFactory(_ resolver: StreamResolving) -> PlaybackSourceFactory {
         let factory = PlaybackSourceFactory(resolver: resolver, youTube: nil, cache: try? makeTestCache(in: makeTemporaryDirectory(self)),

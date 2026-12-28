@@ -102,10 +102,10 @@ final class DashPlaybackTests: XCTestCase {
         let ready = await Self.wait(upTo: 20) { item.status != .unknown }
         XCTAssertTrue(ready, "player item was still .unknown after 20s: \(String(describing: item.error))")
         XCTAssertEqual(item.status, .readyToPlay, "item failed: \(String(describing: item.error))")
-        player.play()
+        await MainActor.run { player.play() }
         let advanced = await Self.wait(upTo: 20) { player.currentTime().seconds > 0.5 }
         XCTAssertGreaterThan(player.currentTime().seconds, 0.5, "playback didn't advance within 20s (advanced=\(advanced))")
-        player.pause()
+        await MainActor.run { player.pause() }
         XCTAssertTrue(server.requestedPaths.contains("/track/init.mp4"), "\(server.requestedPaths)")
         XCTAssertTrue(server.requestedPaths.contains("/track/seg-1.m4s"), "\(server.requestedPaths)")
     }

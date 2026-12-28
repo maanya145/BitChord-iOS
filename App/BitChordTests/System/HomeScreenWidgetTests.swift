@@ -149,6 +149,7 @@ final class HomeScreenWidgetTests: XCTestCase {
     }
 
     /// The Shared intents find the app's handler by name, and each button sends its own action.
+    @available(iOS 17.0, *) // `AudioPlaybackIntent`s are iOS 17+
     func testEachWidgetIntentReachesTheAppsHandler() async throws {
         XCTAssertTrue(SystemIntentBridge.handler == SystemIntentHandler.self, "the app registers its handler under the shared name")
         RecordingIntentHandler.actions = []

@@ -11,6 +11,7 @@ final class ExpiredURLRefreshTests: XCTestCase {
         private var value = 0
         private var refusals: [(URL, Int)] = []
 
+        @discardableResult
         func next() -> Int { lock.withLock { value += 1; return value } }
         var count: Int { lock.withLock { value } }
         func refused(_ url: URL, _ code: Int) { lock.withLock { refusals.append((url, code)) } }

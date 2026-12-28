@@ -20,6 +20,7 @@ final class LiveStreamMeasurementTests: XCTestCase {
     }
 
     /// Plays `url` muted until the item has an audio track and an access-log entry, then measures it.
+    @MainActor
     private func measurePlaying(_ url: URL, timeout: TimeInterval = 30) async throws -> MeasuredAudioFormat {
         let item = AVPlayerItem(url: url)
         let player = AVPlayer(playerItem: item)
@@ -41,6 +42,7 @@ final class LiveStreamMeasurementTests: XCTestCase {
         return try XCTUnwrap(last, "nothing measured within \(timeout) s")
     }
 
+    @MainActor
     func testAStereoAACRenditionIsMeasuredFromTheLiveStream() async throws {
         let measured = try await measurePlaying(URL(string: "\(Self.base)/a1/prog_index.m3u8")!)
         print("LIVE a1:", measured)
@@ -57,6 +59,7 @@ final class LiveStreamMeasurementTests: XCTestCase {
         XCTAssertFalse(stats.current?.isLossless ?? true)
     }
 
+    @MainActor
     func testAnEAC3RenditionReadsAsDolby() async throws {
         let measured = try await measurePlaying(URL(string: "\(Self.base)/a3/prog_index.m3u8")!)
         print("LIVE a3:", measured)

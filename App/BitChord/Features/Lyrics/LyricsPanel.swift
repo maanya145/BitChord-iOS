@@ -970,9 +970,16 @@ private struct LyricGapRow: View {
             // Only the brightness rides the row's own clock. The size and fade of opening are
             // `openGap`'s transaction's: a second curve on them fought it when `open` and `active`
             // flipped together (first placement, a seek).
-            .animation(LyricMotion.easing(milliseconds: active ? 400 : 350, reduceMotion: systemReduceMotion)) { row in
-                row.opacity(alpha).blur(radius: blur)
-            }
+            .opacity(alpha)
+            .blur(radius: blur)
+            .animation(
+                LyricMotion.easing(milliseconds: active ? 400 : 350, reduceMotion: systemReduceMotion),
+                value: alpha
+            )
+            .animation(
+                LyricMotion.easing(milliseconds: active ? 400 : 350, reduceMotion: systemReduceMotion),
+                value: blur
+            )
             .scaleEffect(metrics.gapRestScale + (1 - metrics.gapRestScale) * swell, anchor: .leading)
             .opacity(swell)
             .frame(height: (metrics.gapRowHeight + metrics.gapRowSpacing) * swell, alignment: .leading)

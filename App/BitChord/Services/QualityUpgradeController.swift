@@ -128,16 +128,16 @@ final class QualityUpgradeController {
 
     /// How long a proof may take before the upgrade is let go (Android `UPGRADE_AUDITION_MS`),
     /// unless its copy is still arriving faster than it plays (see ``proof(of:stream:tag:against:)``).
-    static let proveTimeout: TimeSpan = .seconds(20)
+    nonisolated static let proveTimeout: TimeSpan = .seconds(20)
     /// How often a proof past ``proveTimeout`` looks at how much of its copy has arrived.
-    static let proveCheck: TimeSpan = .seconds(1)
+    nonisolated static let proveCheck: TimeSpan = .seconds(1)
     /// How long a proof past ``proveTimeout`` goes on with nothing new arriving: longer than a
     /// segment takes at the rate it plays, so only a fetch that has stopped (a dropped connection
     /// whose retry never lands) trips it.
-    static let proveStall: TimeSpan = .seconds(10)
+    nonisolated static let proveStall: TimeSpan = .seconds(10)
     /// The longest any proof runs, however its copy is arriving: past it the track has mostly
     /// played without the copy.
-    static let proveCeiling: TimeSpan = .seconds(120)
+    nonisolated static let proveCeiling: TimeSpan = .seconds(120)
 
     /// The proof's clock: ``proveTimeout``, ``proveCheck``, ``proveStall`` and ``proveCeiling``. A test
     /// runs the same rules on a shorter one rather than waiting out real minutes.
@@ -147,31 +147,31 @@ final class QualityUpgradeController {
         var stall: TimeSpan
         var ceiling: TimeSpan
     }
-    static let standardProof = ProofClock(timeout: proveTimeout, check: proveCheck, stall: proveStall, ceiling: proveCeiling)
+    nonisolated static let standardProof = ProofClock(timeout: proveTimeout, check: proveCheck, stall: proveStall, ceiling: proveCeiling)
     /// How much of the track must be left for a swap to be worth its fetch (Android
     /// `UPGRADE_MIN_REMAINING_MS`).
-    static let minRemaining: TimeInterval = 20
+    nonisolated static let minRemaining: TimeInterval = 20
     /// How long a swap can hold the standby deck: the engine's crossover deadline (8 s) and a margin.
     /// A crossfade or Automix due meanwhile is held back by the engine, so it has to start after.
-    static let swapHold: TimeInterval = 10
+    nonisolated static let swapHold: TimeInterval = 10
     /// How long a resolved row's second look waits for the decoder's length before it searches with
     /// the catalogue's: an ordinary start reports within it, a slow one doesn't hold the search.
-    static let decoderGrace: TimeSpan = .seconds(2)
+    nonisolated static let decoderGrace: TimeSpan = .seconds(2)
     /// The longest anything waits for the decoder's length: a cached row's adoption, and the proof.
-    static let decoderWait: TimeSpan = .seconds(10)
+    nonisolated static let decoderWait: TimeSpan = .seconds(10)
     /// How long the swapped-in copy has to report a length that agrees (Android `UPGRADE_PROVE_MS`).
-    static let watchTimeout: TimeSpan = .seconds(10)
+    nonisolated static let watchTimeout: TimeSpan = .seconds(10)
     /// How long the engine's crossover may take to land: its own 8 s deadline, the copy's open
     /// and the wait for it to sound.
-    static let swapTimeout: TimeSpan = .seconds(15)
+    nonisolated static let swapTimeout: TimeSpan = .seconds(15)
     /// The longest a swap waits on a crossfade in flight (Android `UPGRADE_CROSSFADE_WAIT_TIMEOUT_MS`):
     /// well past any transition the engine plans, so it only ever binds on something stuck.
-    static let crossfadeWait: TimeSpan = .seconds(20)
+    nonisolated static let crossfadeWait: TimeSpan = .seconds(20)
     /// How often the wait looks at whether the crossfade has ended (Android `UPGRADE_CROSSFADE_POLL_MS`).
-    static let crossfadePoll: TimeSpan = .milliseconds(250)
+    nonisolated static let crossfadePoll: TimeSpan = .milliseconds(250)
     /// How long a crossfade must have been over before a swap may cut into the track it handed to
     /// (Android `UPGRADE_AFTER_CROSSFADE_MS`): the mix lands, then the music doesn't stop for the swap.
-    static let afterCrossfade: TimeInterval = 5
+    nonisolated static let afterCrossfade: TimeInterval = 5
 
     /// Whether a crossfade is in flight, and how long ago the last one ended.
     struct CrossfadeReading: Equatable {

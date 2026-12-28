@@ -6,6 +6,7 @@ import XCTest
 /// `xcodebuild test -workspace BitChord.xcworkspace -scheme BitChord -testPlan BitChordE2E
 /// -destination 'platform=iOS Simulator,name=iPhone 16' -only-testing:BitChordUITests/PlayerDockVerifyTests`.
 /// A song comes from the live YouTube Music; the mini player appears whether or not it streams.
+@available(iOS 16.4, *) // `waitForNonExistence(timeout:)` is iOS 16.4+
 final class PlayerDockVerifyTests: XCTestCase {
     func testTappingPullingAndClosingMovesThePlayerBetweenTheMiniPlayerAndOpen() throws {
         continueAfterFailure = false

@@ -10,14 +10,14 @@ import XCTest
 final class LocalizedScreensRenderingTests: XCTestCase {
     private var savedOverride: String?
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         savedOverride = LanguageBundle.override
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         LanguageBundle.override = savedOverride
-        super.tearDown()
+        try await super.tearDown()
     }
 
     /// Every string UIKit actually put on screen — navigation titles, field placeholders and

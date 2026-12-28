@@ -138,6 +138,10 @@ public enum MonotonicClock {
         }
 
         public static func + (lhs: Instant, rhs: TimeSpan) -> Instant { lhs.advanced(by: rhs) }
+
+        public static func - (lhs: Instant, rhs: TimeSpan) -> Instant {
+            lhs.advanced(by: TimeSpan(nanoseconds: 0 &- rhs.totalNanoseconds))
+        }
     }
 
     /// Now, from the kernel's continuous clock (CLOCK_MONOTONIC on Apple platforms ticks through sleep).

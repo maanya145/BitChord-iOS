@@ -146,7 +146,7 @@ actor AudioCacheStore {
     }
 
     nonisolated let directory: URL
-    private let executorQueue: DispatchSerialQueue
+    private let executorQueue: DispatchQueueSerialExecutor
     private let configuration: Configuration
     private var entries: [AudioCacheKey: Entry] = [:]
     private var evictor: AudioCacheEvictor
@@ -157,8 +157,9 @@ actor AudioCacheStore {
     private var capacityReading: (at: Date, available: Int64, cacheSize: Int64)?
     private var openFiles: [AudioCacheKey] = []
     private var flushTask: Task<Void, Never>?
-    /// The index load, started in ``init`` so construction never blocks on entry files. Every
-    /// public method awaits it before touching state, so nobody sees a half-loaded index.
+    /// The index load, started off the constructing thread the first time any method needs the
+    /// cache. Every public method awaits it before touching state, so nobody sees a half-loaded
+    /// index.
     private var loadTask: Task<Void, Never>? = nil
 
     nonisolated var unownedExecutor: UnownedSerialExecutor {
@@ -168,7 +169,7 @@ actor AudioCacheStore {
     init(configuration: Configuration) throws {
         self.configuration = configuration
         self.directory = configuration.directory
-        self.executorQueue = DispatchSerialQueue(label: "com.music.bitchord.AudioCache", qos: .utility)
+        self.executorQueue = DispatchQueueSerialExecutor(label: "com.music.bitchord.AudioCache", qos: .utility)
         self.limitBytes = configuration.limitBytes
         self.evictor = AudioCacheEvictor(
             maxBytes: configuration.limitBytes,
@@ -176,10 +177,6 @@ actor AudioCacheStore {
             headBudgetBytes: configuration.headBudgetBytes
         )
         try FileManager.default.createDirectory(at: configuration.directory, withIntermediateDirectories: true)
-        // Reconcile the index off the caller's thread. Every public method awaits ``ensureLoaded``
-        // before touching cache state, so nobody sees a half-loaded index, and a read, write or
-        // eviction issued right after ``init`` waits for the load rather than racing it.
-        loadTask = Task { await loadIndex() }
     }
 
     /// The rest of what ``init`` used to do synchronously: walk the directory, decode each index
@@ -205,8 +202,12 @@ actor AudioCacheStore {
         nextID = generation
     }
 
-    /// Waits until the index has been loaded from disk. Idempotent: the same task is awaited.
+    /// Starts loading the index from disk if needed and waits until it has loaded. Idempotent:
+    /// the same task is awaited, off the caller's thread.
     private func ensureLoaded() async {
+        if loadTask == nil {
+            loadTask = Task { loadIndex() }
+        }
         await loadTask?.value
     }
 

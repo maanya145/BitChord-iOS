@@ -97,8 +97,10 @@ struct LocalMusicView: View {
             // that asks the page first while there is something to undo.
             .navigationBarBackButtonHidden(state.isSelecting || state.inDrillDown)
             .toolbar {
-                if state.isSelecting || state.inDrillDown {
-                    ToolbarItem(placement: .topBarLeading) {
+                // Keep the conditional inside the item's ViewBuilder: conditional
+                // ToolbarContent (Optional/_ConditionalContent) is only available from iOS 16.
+                ToolbarItem(placement: .topBarLeading) {
+                    if state.isSelecting || state.inDrillDown {
                         Button {
                             withAnimation(.compatSnappy(duration: 0.3)) { _ = state.back() }
                         } label: {

@@ -1,4 +1,4 @@
-import AVFoundation
+@preconcurrency import AVFoundation
 import Foundation
 import XCTest
 import BitChordCore
@@ -202,6 +202,12 @@ extension XCTestCase {
         prefetchDelay: TimeSpan = .zero
     ) throws -> AudioStreamCache {
         let dir = try directory ?? makeTemporaryDirectory()
+        let clockSource: @Sendable () -> Date
+        if let clock {
+            clockSource = { clock.now }
+        } else {
+            clockSource = { Date() }
+        }
         return try AudioStreamCache(configuration: .init(
             directory: dir,
             limitBytes: limit,
@@ -213,7 +219,7 @@ extension XCTestCase {
             queueWarmUpStagger: .milliseconds(1),
             networkRetryDelays: [.milliseconds(50), .milliseconds(100), .milliseconds(200)],
             availableCapacity: capacity ?? { _ in nil },
-            clock: clock.map { clock in { clock.now } } ?? { Date() }
+            clock: clockSource
         ))
     }
 

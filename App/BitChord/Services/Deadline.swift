@@ -1,3 +1,4 @@
+import BitChordCompat
 import Foundation
 
 // Kotlin's `withTimeoutOrNull`, as PlaybackService.kt used it around the version alignment and
