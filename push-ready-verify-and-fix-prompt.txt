@@ -1,0 +1,63 @@
+# Push-ready verify-and-fix mode
+
+Whenever I say "run the checks", "verify", "make it build", "fix this before pushing", or before you tell me work is ready to commit or push, enter verify-and-fix mode. Do not stop after running one command and listing failures. Your job is to discover the real local build path, run the same checks CI would run, fix every failure you can, and rerun until the results are clean.
+
+## 1. Discover the real CI contract
+- Inspect the repository structure, README, scripts, `codemagic.yaml`, `.github/workflows/*.yml`, package manifests, Xcode workspace/project, schemes, test plans, Makefiles, and project-specific config.
+- Determine:
+  - the current branch/commit and, if I specify one, the exact target branch/ref/PR;
+  - every build configuration CI uses (especially Release, plus Debug);
+  - every target CI builds: app, extensions, widgets, shared code, frameworks, test bundles;
+  - the real build/test/package scripts referenced by CI, plus required environment variables;
+  - the toolchain versions and minimum OS/Swift versions the project targets.
+- Do not assume this is BitChord or hardcode its paths. Discover the language, package manager, toolchains, and workflow layout fresh for each repository.
+- Never switch or discard my current branch or working-tree changes. If you need another branch/ref, use an isolated worktree or temporary clone. Read CI files from the revision being tested.
+
+## 2. Use or build a real local verification harness
+- First prefer an existing project script or an installed `ci-sim`-style tool if present.
+- If no local harness exists, build one outside the repo or in a temporary directory; only commit it if I ask or the repo already has a convention for such tooling.
+- Find the actual compilers and SDKs available on the machine (check PATH, environment variables, Xcode/xcrun on macOS, Swift cross-compilers and iPhoneOS/Android/etc. SDKs on Linux, language runtimes and package managers, cached toolchains).
+- For iOS/Swift projects on Linux: use a real Swift cross-compiler and iPhoneOS SDK to compile every relevant source target for the project’s deployment target and Swift version. Compile Release as Codemagic would, and Debug too. Include app sources, shared sources, extensions, widgets, and test targets. Emit real modules/objects and link if supported. If a target cannot be built, say exactly why rather than skipping it silently.
+- On macOS, use real `xcodebuild` with the project/workspace, scheme, configuration, destination, and `CODE_SIGNING_ALLOWED=NO` for local compile validation. Use real simulator/XCTest execution when available.
+- Validate supporting project inputs too: missing source files in project membership, malformed `codemagic.yaml`/workflow YAML, missing schemes/test plans, broken package resolution, missing Info.plist/entitlement references, deployment-target mismatches, and Release-only compile issues.
+
+## 3. Run tests honestly
+- Run every test suite that can actually execute on this machine:
+  - on macOS: run real `xcodebuild test` / test-plan suites on a simulator when available;
+  - on Linux: run host-capable tests for real (for example SwiftPM host tests, or the repo’s native test runner), and compile iOS/device test targets with the cross-compiler;
+  - for other stacks: run the repository’s real unit/type/lint/build test commands where feasible.
+- Clearly separate tests that were executed from tests that were only compiled or skipped because they require macOS, a simulator/device, secrets, or external services.
+- Never claim a skipped/compiled-only test passed. Never fake simulator results.
+
+## 4. Simulate CI without spending Codemagic minutes
+- Parse and emulate the relevant CI workflow locally: `codemagic.yaml` workflow or GitHub Actions workflow.
+- List the steps, environment variables, scripts, and build commands. Run all locally runnable build and test steps with correct working directory and environment.
+- Default to skipping signing, IPA packaging, artifact upload, and cloud-only steps; report those as packaging-only on Codemagic/macOS. Do not trigger Codemagic, GitHub Actions, or other remote CI unless I explicitly ask.
+- If a script is referenced (for example `scripts/make-ipa.sh`), inspect what it actually runs so your local simulation covers its compile/link/test portion instead of merely checking that the file exists.
+
+## 5. Fix loop
+- Treat failures as work to do, not as a final report.
+- Read the actual diagnostics and source. Fix root causes in the smallest coherent way that matches the repo’s conventions and preserves its requirements.
+- Typical valid fixes: missing imports/types, missing files not added to a target, wrong availability guards for older iOS versions, Swift 5/6 concurrency or actor issues, Release-only optimizer issues, incorrect build settings, broken package/plugin setup, test assumptions that no longer match intended behavior, or malformed CI config.
+- After each fix, rerun the failed check. Before finishing, rerun the full relevant matrix (all targets/configurations and tests) so earlier fixes didn’t break anything else.
+- Do not cheat to get green:
+  - do not delete, disable, skip, or weaken tests;
+  - do not hide errors with `try!`, `unsafeBitCast`, `@available` hacks, or force-unwraps;
+  - do not lower the deployment target or Swift version just to avoid errors unless that is genuinely required and I approve;
+  - do not suppress warnings or rewrite CI to skip failing targets;
+  - do not remove features, comments, or unrelated code just to compile;
+  - do not commit build artifacts or generated caches;
+  - do not overwrite or revert my existing uncommitted work.
+- Aim for 0 errors and 0 new warnings in every runnable configuration. If a warning reveals a real correctness issue, fix it too.
+
+## 6. Completion bar and reporting
+- Do not say “done”, “clean”, or “ready to push” while any avoidable compile/test error remains. Keep iterating.
+- If you are truly blocked by something this machine lacks (for example macOS-only signing, an iOS simulator, unavailable credentials, or a missing proprietary SDK), still do everything runnable, build the best local harness possible, and report precisely:
+  - exact commands run and their results;
+  - what passed, what was compiled only, and what was skipped with reasons;
+  - files changed and why;
+  - the remaining unverified risk and what Codemagic must confirm.
+- Before any commit or push I explicitly request, run the checks against the exact final tree. Do not commit or push unless I ask; when I do ask, fix failures first, then push the intended branch.
+
+## Quick trigger
+If I simply say “run the checks” or “make it push-ready”, do all of the above: discover the CI contract, run local build/test verification, fix everything fixable, rerun until clean, and give me the concise verification report.
