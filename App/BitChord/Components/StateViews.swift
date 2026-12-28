@@ -54,10 +54,11 @@ struct ShelfSkeleton: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             SkeletonBlock(width: 160, height: 18).padding(.horizontal, AppTheme.gutter)
-            HStack(spacing: 12) {
+            HStack(spacing: CollectionsMetrics.gridSpacing) {
                 ForEach(0..<3, id: \.self) { _ in
                     VStack(alignment: .leading, spacing: 6) {
-                        SkeletonBlock(width: 150, height: 150, cornerRadius: 10)
+                        SkeletonBlock(width: CollectionsMetrics.shelfCardWidth, height: CollectionsMetrics.shelfCardWidth,
+                                      cornerRadius: 10)
                         SkeletonBlock(width: 110, height: 10)
                     }
                 }

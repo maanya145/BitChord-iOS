@@ -31,6 +31,20 @@ enum AppTheme {
     }
 }
 
+/// The shared type ramp for cards, grids and compact rows. These are aliases of the adaptive
+/// Dynamic Type styles the screens already use, so drawing through the ramp keeps every size and
+/// text style exactly as it was.
+enum Theme {
+    /// Card and row titles (Collections' titleMedium).
+    static let title = Font.callout.weight(.semibold)
+    /// Card subtitles and secondary body copy (Collections' bodyMedium / Browse's body).
+    static let body = Font.subheadline
+    /// Small metadata lines (Local Music credits, details).
+    static let detail = Font.footnote
+    /// Smallest labels and badges (Collections' labelSmall).
+    static let micro = Font.caption2.weight(.semibold)
+}
+
 extension ThemeMode {
     /// The colour scheme to force on the window: nil follows the system (Android's
     /// `isSystemInDarkTheme()` under `ThemeMode.SYSTEM`).

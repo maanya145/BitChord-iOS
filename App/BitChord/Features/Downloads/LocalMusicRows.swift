@@ -166,7 +166,7 @@ struct LocalSongRow: View {
             HStack(spacing: 14) {
                 leading
                 VStack(alignment: .leading, spacing: 2) {
-                    ExplicitSongTitle(song: song, font: .callout.weight(.semibold), color: isCurrent ? .accentColor : .primary)
+                    ExplicitSongTitle(song: song, font: Theme.title, color: isCurrent ? .accentColor : .primary)
                     Text(subtitle)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -273,10 +273,10 @@ struct LocalSongCard: View {
                                 .background(.ultraThinMaterial, in: Circle())
                         }
                     }
-                ExplicitSongTitle(song: song, font: .callout.weight(.semibold))
+                ExplicitSongTitle(song: song, font: Theme.title)
                     .padding(.top, 8)
                 Text(song.artist.isEmpty ? L10n.unknownArtist : song.artist)
-                    .font(.footnote)
+                    .font(Theme.detail)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
@@ -327,10 +327,10 @@ struct LocalArtistRow: View {
                     .frame(width: 48, height: 48)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(artist.name)
-                        .font(.callout.weight(.semibold))
+                        .font(Theme.title)
                         .lineLimit(1)
                     Text(L10n.songCountPlural(artist.songs.count))
-                        .font(.footnote)
+                        .font(Theme.detail)
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -361,11 +361,11 @@ struct LocalArtistCard: View {
                     .aspectRatio(1, contentMode: .fit)
                     .padding(.horizontal, 8)
                 Text(artist.name)
-                    .font(.callout.weight(.semibold))
+                    .font(Theme.title)
                     .lineLimit(1)
                     .padding(.top, 8)
                 Text(L10n.songCountPlural(artist.songs.count))
-                    .font(.footnote)
+                    .font(Theme.detail)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
@@ -437,10 +437,10 @@ struct LocalAlbumRow: View {
                     .frame(width: 48, height: 48)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(album.title)
-                        .font(.callout.weight(.semibold))
+                        .font(Theme.title)
                         .lineLimit(1)
                     Text(albumCredit(album))
-                        .font(.footnote)
+                        .font(Theme.detail)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -474,11 +474,11 @@ struct LocalAlbumCard: View {
                 CollectionArtwork(album: album, cornerRadius: 12, glyphSize: 36, pixels: ArtworkSize.card)
                     .aspectRatio(1, contentMode: .fit)
                 Text(album.title)
-                    .font(.callout.weight(.semibold))
+                    .font(Theme.title)
                     .lineLimit(1)
                     .padding(.top, 8)
                 Text(albumCredit(album))
-                    .font(.footnote)
+                    .font(Theme.detail)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }

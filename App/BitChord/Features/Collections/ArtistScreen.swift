@@ -206,7 +206,7 @@ struct ArtistScreen: View {
         return VStack(alignment: .leading, spacing: 0) {
             DetailSectionHeading(title: shelf.title, palette: palette, onShowAll: canShowAll ? { activeShelf = shelf } : nil)
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 14) {
+                LazyHStack(alignment: .top, spacing: CollectionsMetrics.albumCardSpacing) {
                     ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                         SectionCard(item: item, palette: palette)
                             .onTapGesture { open(item) }

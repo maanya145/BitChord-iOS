@@ -17,17 +17,17 @@ enum CollectionsType {
     /// titleLarge — sheet panel titles.
     static let titleLarge = Font.title3.weight(.bold)
     /// titleMedium — row titles, card titles, the credit line.
-    static let title = Font.callout.weight(.semibold)
+    static let title = Theme.title
     /// titleSmall — "Show all".
     static let titleSmall = Font.subheadline.weight(.semibold)
     /// bodyLarge — menu rows, the About text.
     static let body = Font.body
     /// bodyMedium — subtitles.
-    static let bodySmall = Font.subheadline
+    static let bodySmall = Theme.body
     /// labelMedium / labelLarge — chips, "More".
     static let label = Font.footnote.weight(.semibold)
     /// labelSmall — the header's metadata line.
-    static let labelSmall = Font.caption2.weight(.semibold)
+    static let labelSmall = Theme.micro
 }
 
 /// Android's layout constants, in points.
@@ -38,10 +38,15 @@ enum CollectionsMetrics {
     static let headerGutter = AppTheme.gutter + 14
     /// ABOUT_GUTTER.
     static let aboutGutter = AppTheme.gutter + 12
-    /// SHELF_CARD_WIDTH.
-    static let shelfCardWidth: CGFloat = 150
-    /// LIBRARY_GRID_SPACING.
-    static let gridSpacing: CGFloat = 12
+    /// SHELF_CARD_WIDTH, at the 140 pt Library target: two cards and the 8 pt gap fit the 320 pt
+    /// iPhone SE's 288 pt content width exactly.
+    static let shelfCardWidth: CGFloat = 140
+    /// Album/release card width on an artist page: two cards fit the iPhone SE with spacing.
+    static let albumCardWidth: CGFloat = 132
+    /// Space between album cards in a shelf row.
+    static let albumCardSpacing: CGFloat = 14
+    /// LIBRARY_GRID_SPACING, tightened from Android's 12 so two 140 pt cards fit an SE.
+    static let gridSpacing: CGFloat = 8
     /// LIBRARY_GRID_MIN_CARD_WIDTH.
     static let gridMinCardWidth: CGFloat = 140
     /// ROW_DIVIDER_INSET: clear of the row's artwork.

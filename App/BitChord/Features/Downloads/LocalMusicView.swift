@@ -286,8 +286,8 @@ struct LocalMusicView: View {
 
     private var isGrid: Bool { viewType == .grid }
 
-    private func grid(minimum: CGFloat) -> [GridItem] {
-        [GridItem(.adaptive(minimum: minimum), spacing: 12, alignment: .top)]
+    private func grid(minimum: CGFloat = CollectionsMetrics.gridMinCardWidth) -> [GridItem] {
+        [GridItem(.adaptive(minimum: minimum), spacing: CollectionsMetrics.gridSpacing, alignment: .top)]
     }
 
     private func songsTab(_ rows: [Song]) -> some View {
@@ -296,7 +296,7 @@ struct LocalMusicView: View {
                 VStack(spacing: 0) {
                     LocalSectionHeader(symbol: "music.note.list", title: L10n.songCountPlural(rows.count))
                         .padding(.vertical, 10)
-                    LazyVGrid(columns: grid(minimum: 140), spacing: 16) {
+                    LazyVGrid(columns: grid(), spacing: 16) {
                         ForEach(IndexedSong.list(rows)) { row in
                             let index = row.index, song = row.song
                             songCard(song, in: rows, at: index, fromDrillDown: false)
@@ -363,7 +363,7 @@ struct LocalMusicView: View {
                     LocalSectionHeader(symbol: "square.stack.fill", title: L10n.albumCount(albums.count))
                         .padding(.vertical, 10)
                     if albums.isEmpty { LocalMessageState(message: L10n.noLocalAlbums) }
-                    LazyVGrid(columns: grid(minimum: 140), spacing: 16) {
+                    LazyVGrid(columns: grid(), spacing: 16) {
                         ForEach(albums) { album in
                             WithPerceptionTracking {
                                 LocalAlbumCard(album: album, selected: state.isSelected(album),
@@ -403,7 +403,7 @@ struct LocalMusicView: View {
                                 onMore: { openMenu(drill.label, drill.songs) })
                 DrillDownActions(onShuffle: { shuffle(drill.songs) }, onPlay: { play(drill.songs, at: 0) })
                 if isGrid {
-                    LazyVGrid(columns: grid(minimum: 140), spacing: 16) {
+                    LazyVGrid(columns: grid(), spacing: 16) {
                         ForEach(IndexedSong.list(drill.songs)) { row in
                             WithPerceptionTracking {
                                 let index = row.index, song = row.song

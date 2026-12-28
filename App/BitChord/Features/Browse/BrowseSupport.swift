@@ -89,8 +89,9 @@ enum BrowseMetrics {
     /// `PAGE_GUTTER`: every heading, row and shelf lines up on it. The app's own gutter rather than
     /// Android's 10 dp, so these pages line up with the shared rows (SongRow) and every other tab.
     static let gutter: CGFloat = AppTheme.gutter
-    /// `SHELF_CARD_WIDTH`.
-    static let shelfCardWidth: CGFloat = 150
+    /// `SHELF_CARD_WIDTH`, sized for the 320 pt iPhone SE: two cards fit inside the gutters with
+    /// spacing and a third peeks in.
+    static let shelfCardWidth: CGFloat = 104
     /// Space between cards in a shelf.
     static let cardSpacing: CGFloat = 14
     /// `HERO_CARD_RATIO` (width / height).
@@ -119,7 +120,7 @@ enum BrowseFont {
     /// `titleSmall`: the "Show all" link and search section titles.
     static let titleSmall = Font.subheadline.weight(.semibold)
     /// `bodyMedium`: subtitles.
-    static let body = Font.subheadline
+    static let body = Theme.body
     /// `labelLarge`: filter pills and the "Top result" label.
     static let label = Font.subheadline.weight(.semibold)
 }

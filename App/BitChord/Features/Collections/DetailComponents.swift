@@ -563,7 +563,7 @@ struct SuggestedSongRow: View {
 struct SectionCard: View {
     let item: ShelfItem
     let palette: ArtworkPalette
-    var width: CGFloat? = CollectionsMetrics.shelfCardWidth
+    var width: CGFloat? = CollectionsMetrics.albumCardWidth
 
     var body: some View {
         WithPerceptionTracking {

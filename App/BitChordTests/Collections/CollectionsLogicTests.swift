@@ -191,4 +191,23 @@ final class LibraryShelfLogicTests: XCTestCase {
         XCTAssertEqual(CollectionsMetrics.gridColumns(available: 2000), 5)
         XCTAssertEqual(CollectionsMetrics.gridColumns(available: 100), 2)
     }
+
+    /// The card-art targets are tuned to the 320 pt iPhone SE, not a Pro-sized phone.
+    func testCardArtAndGridsFitTheiPhoneSE() {
+        let seContentWidth = 320 - CollectionsMetrics.gutter * 2
+
+        XCTAssertEqual(BrowseMetrics.shelfCardWidth, 104)
+        XCTAssertLessThanOrEqual(BrowseMetrics.shelfCardWidth * 2 + BrowseMetrics.cardSpacing, seContentWidth)
+        XCTAssertGreaterThan(BrowseMetrics.shelfCardWidth * 3 + BrowseMetrics.cardSpacing * 2, seContentWidth,
+                             "the third Home card should peek in from the edge")
+
+        XCTAssertEqual(CollectionsMetrics.shelfCardWidth, 140)
+        XCTAssertEqual(CollectionsMetrics.gridMinCardWidth, 140)
+        XCTAssertEqual(CollectionsMetrics.gridSpacing, 8)
+        XCTAssertEqual(CollectionsMetrics.gridColumns(available: seContentWidth), 2)
+        XCTAssertLessThanOrEqual(CollectionsMetrics.shelfCardWidth * 2 + CollectionsMetrics.gridSpacing, seContentWidth)
+
+        XCTAssertEqual(CollectionsMetrics.albumCardWidth, 132)
+        XCTAssertLessThanOrEqual(CollectionsMetrics.albumCardWidth * 2 + CollectionsMetrics.albumCardSpacing, seContentWidth)
+    }
 }
