@@ -238,7 +238,7 @@ public actor StreamResolver {
             case .networkBlocked(let error): throw error
             case .found(let found):
                 offered = true
-                let verdict = await probe.probe(found.url, headers: found.headers)
+                let verdict = await probe.probe(found.url, headers: found.headers, videoId: videoId)
                 if verdict == .ok {
                     await extractor.noteProbe(profileId: found.profileId, ok: true)
                     let stream = found.resolved
@@ -317,7 +317,7 @@ public actor StreamResolver {
             case .networkBlocked(let error): throw error
             case .found(let found):
                 sawStream = true
-                let verdict = await probe.probe(found.url, headers: found.headers)
+                let verdict = await probe.probe(found.url, headers: found.headers, videoId: videoId)
                 // The embedded player's URLs answer 403 for the first few seconds after they are
                 // minted, then serve the whole file (measured 2026-09-26: 403 at +2 s and +4 s, 206
                 // from +6 s). Rather than sleep through that on the play path, the walk asks the
@@ -375,7 +375,7 @@ public actor StreamResolver {
             + "\(Self.embeddedWarmUpRetries) × \(Self.embeddedWarmUpInterval) s)", about: videoId)
         for attempt in 0...Self.embeddedWarmUpRetries {
             if attempt > 0 { try? await Task.sleep(for: .seconds(Self.embeddedWarmUpInterval)) }
-            let verdict = await probe.probe(found.url, headers: found.headers)
+            let verdict = await probe.probe(found.url, headers: found.headers, videoId: videoId)
             // Only a refusal is the warm-up; anything else is the network, and waiting won't help.
             guard verdict == .ok else {
                 if verdict == .refused { continue } else { return nil }

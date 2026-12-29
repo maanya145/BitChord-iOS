@@ -1,3 +1,4 @@
+import BitChordCore
 import Foundation
 
 /// Reads from a URL before trusting it. Port of `StreamResolver.probe`.
@@ -45,7 +46,7 @@ struct StreamURLProbe: Sendable {
         return start...max(start, end)
     }
 
-    func probe(_ url: URL, headers: [String: String]) async -> Verdict {
+    func probe(_ url: URL, headers: [String: String], videoId: String? = nil) async -> Verdict {
         let range = Self.probeRange(for: url)
         var request = URLRequest(url: url)
         request.cachePolicy = .reloadIgnoringLocalCacheData
@@ -56,7 +57,7 @@ struct StreamURLProbe: Sendable {
         let timeout = self.timeout
 
         return await withTaskGroup(of: Verdict?.self) { group in
-            group.addTask { await Self.read(request, session: session) }
+            group.addTask { await Self.read(request, session: session, videoId: videoId) }
             group.addTask {
                 try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
                 return nil
@@ -65,23 +66,41 @@ struct StreamURLProbe: Sendable {
             group.cancelAll()
             guard let verdict = first else {
                 streamLog.warning("probe timed out after \(timeout, privacy: .public)s")
+                TrackLog.w(StreamResolver.logCategory, "probe unreachable: timed out after \(timeout)s", about: videoId)
                 return .unreachable
             }
             return verdict
         }
     }
 
-    private static func read(_ request: URLRequest, session: URLSession) async -> Verdict {
+    private static func read(_ request: URLRequest, session: URLSession, videoId: String?) async -> Verdict {
+        let range = request.value(forHTTPHeaderField: "Range") ?? "-"
+        let client = request.url?.streamQueryValue("c") ?? "?"
+        let ipKind: String
+        if let ip = request.url?.streamQueryValue("ip") {
+            ipKind = ip.contains(":") ? "v6" : "v4"
+        } else {
+            ipKind = "?"
+        }
         do {
             let (bytes, response) = try await session.bytes(for: request)
             guard let http = response as? HTTPURLResponse else { return .unreachable }
             let code = http.statusCode
-            if refusalCodes.contains(code) { return .refused }
-            if !(200...299).contains(code) && code != 416 { return .unreachable }
+            let type = http.value(forHTTPHeaderField: "Content-Type") ?? ""
+            if refusalCodes.contains(code) {
+                TrackLog.w(StreamResolver.logCategory, "probe refused: HTTP \(code) type=\(type.isEmpty ? "-" : type) range=\(range) c=\(client) ip=\(ipKind)", about: videoId)
+                return .refused
+            }
+            if !(200...299).contains(code) && code != 416 {
+                TrackLog.w(StreamResolver.logCategory, "probe unreachable: HTTP \(code) type=\(type.isEmpty ? "-" : type) range=\(range) c=\(client) ip=\(ipKind)", about: videoId)
+                return .unreachable
+            }
             // A refusal dressed as a success: an error page, or the consent/captcha
             // interstitial, rather than audio.
-            let type = http.value(forHTTPHeaderField: "Content-Type") ?? ""
-            if !type.hasPrefix("audio/") { return .refused }
+            if !type.hasPrefix("audio/") {
+                TrackLog.w(StreamResolver.logCategory, "probe refused: HTTP \(code) type=\(type.isEmpty ? "-" : type) range=\(range) c=\(client) ip=\(ipKind)", about: videoId)
+                return .refused
+            }
             // Headers can arrive long before a body that never does. Insisting on the bytes is
             // the point: a trickle that yields its first byte and stalls is a failure too.
             var received: Int64 = 0
@@ -89,10 +108,13 @@ struct StreamURLProbe: Sendable {
                 received += 1
                 if received >= readBytes { return .ok }
             }
+            TrackLog.w(StreamResolver.logCategory, "probe unreachable: short body (\(received)B) HTTP \(code) range=\(range) c=\(client) ip=\(ipKind)", about: videoId)
             return .unreachable
         } catch {
-            if !(error is CancellationError) {
+            // Cancelled by `probe` when its timeout wins, which it logs itself.
+            if !(error is CancellationError), !Task.isCancelled {
                 streamLog.warning("probe failed: \(error.localizedDescription, privacy: .public)")
+                TrackLog.w(StreamResolver.logCategory, "probe unreachable: \(error.localizedDescription) range=\(range) c=\(client) ip=\(ipKind)", about: videoId)
             }
             return .unreachable
         }
