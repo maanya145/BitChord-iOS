@@ -163,7 +163,7 @@ struct PlayerScrubberView: View {
                         Spacer()
                         Text(duration > 0 ? labels.remaining : "--:--")
                     }
-                    .font(.caption.weight(.medium).monospacedDigit())
+                    .font(.caption.weight(.semibold).monospacedDigit())
                     .foregroundStyle(.white.opacity(0.55))
                     if let badge {
                         PlayerQualityBadgeView(badge: badge)
@@ -273,9 +273,9 @@ struct PlayerTransportRow: View {
 
     var body: some View {
         WithPerceptionTracking {
-            let skip: CGFloat = compact ? 30 : 36
-            let play: CGFloat = compact ? 40 : 50
-            let touch: CGFloat = compact ? 64 : 84
+            let skip: CGFloat = compact ? 32 : 38
+            let play: CGFloat = compact ? 42 : 52
+            let touch: CGFloat = compact ? 60 : 76
             HStack {
                 Spacer(minLength: 0)
                 Button {
@@ -355,13 +355,13 @@ struct PlayerVolumeRow: View {
 
     var body: some View {
         WithPerceptionTracking {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 Image(systemName: "speaker.fill")
                 PlayerSystemVolumeSlider(onDraggingChange: onDraggingChange)
                     .frame(height: layout.volumeHeight)
                 Image(systemName: "speaker.wave.3.fill")
             }
-            .font(.footnote)
+            .font(.subheadline)
             .foregroundStyle(.white.opacity(0.5))
             .frame(height: layout.volumeHeight)
             .accessibilityElement(children: .contain)
@@ -456,11 +456,12 @@ struct PlayerCircleGlyph: View {
     var body: some View {
         WithPerceptionTracking {
             Image(systemName: symbol)
-                .font(.system(size: 16, weight: .semibold))
+                .font(.system(size: 17, weight: .semibold))
                 .compatSymbolReplaceTransition()
                 .foregroundStyle(.white)
                 .frame(width: 34, height: 34)
                 .background(Circle().fill(Color.white.opacity(active ? 0.34 : 0.18)))
+                .scaleEffect(active ? 1.08 : 1)
                 .frame(width: 44, height: 44)
                 .contentShape(Circle())
                 .animation(.easeOut(duration: 0.18), value: active)
@@ -612,7 +613,7 @@ private struct BottomGlyph: View {
         WithPerceptionTracking {
             Button(action: action) {
                 Image(systemName: symbol)
-                    .font(.system(size: 21, weight: .medium))
+                    .font(.system(size: 20, weight: .medium))
                     .foregroundStyle(.white.opacity(highlighted ? 1 : 0.75))
                     .frame(width: 44, height: 44)
                     .background(Circle().fill(Color.white.opacity(highlighted ? 0.2 : 0)))
@@ -662,7 +663,7 @@ private struct PillSegment: View {
             Button(action: action) {
                 HStack(spacing: 4) {
                     Image(systemName: symbol)
-                        .font(.system(size: 19, weight: .medium))
+                        .font(.system(size: 17, weight: .semibold))
                         .compatSymbolReplaceTransition()
                     if let trailing {
                         Text(trailing).font(.footnote.weight(.bold))
@@ -720,10 +721,10 @@ struct PlayerOutputCaption: View {
             Button(action: action) {
                 Group {
                     if !party.inParty && shines {
-                        PlayerShimmerText(text: outputName, font: Theme.micro)
+                        PlayerShimmerText(text: outputName, font: .footnote.weight(.semibold))
                     } else {
                         Text(party.inParty ? party.jamName : outputName)
-                            .font(.caption2)
+                            .font(.footnote)
                             .foregroundStyle(.white.opacity(0.55))
                     }
                 }

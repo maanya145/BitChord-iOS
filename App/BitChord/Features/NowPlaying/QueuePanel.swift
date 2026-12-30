@@ -26,12 +26,12 @@ struct QueuePanel: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text(L10n.queue)
-                        .font(.title2.weight(.bold))
+                        .font(.title3.weight(.bold))
                         .foregroundStyle(.white)
                         .accessibilityAddTraits(.isHeader)
                     Spacer()
                     if sections.canClearUserQueue {
-                        ClearQueueButton(locked: locked, font: .headline) { clear() }
+                        ClearQueueButton(locked: locked, font: .subheadline.weight(.semibold)) { clear() }
                     }
                 }
                 ScrollViewReader { proxy in
@@ -44,8 +44,8 @@ struct QueuePanel: View {
                             if !sections.history.isEmpty {
                                 Section {
                                     QueueHeading(title: L10n.previouslyPlayed)
-                                        .padding(.top, 12)
-                                        .padding(.bottom, 6)
+                                        .padding(.top, 14)
+                                        .padding(.bottom, 4)
                                         .queueHeadingRow()
                                     ForEach(sections.history) { row in
                                         QueueRowView(row: row, isCurrent: false, locked: locked, draggable: false,
@@ -57,8 +57,8 @@ struct QueuePanel: View {
                             if let now = sections.nowPlaying {
                                 Section {
                                     QueueHeading(title: L10n.nowPlaying)
-                                        .padding(.top, 12)
-                                        .padding(.bottom, 6)
+                                        .padding(.top, 14)
+                                        .padding(.bottom, 4)
                                         .queueHeadingRow()
                                         .id(QueueListAnchor.top)
                                     QueueRowView(row: now, isCurrent: true, locked: locked, onJump: { jump(now) }, onRemove: { remove(now) })
@@ -68,10 +68,10 @@ struct QueuePanel: View {
                             if !sections.user.isEmpty {
                                 Section {
                                     QueueHeading(title: L10n.nextInQueue) {
-                                        ClearQueueButton(locked: locked, font: .subheadline.weight(.semibold)) { clear() }
+                                        ClearQueueButton(locked: locked, font: .footnote.weight(.semibold)) { clear() }
                                     }
-                                    .padding(.top, 16)
-                                    .padding(.bottom, 6)
+                                    .padding(.top, 14)
+                                    .padding(.bottom, 4)
                                     .queueHeadingRow()
                                     rows(sections.user, section: .user, locked: locked)
                                 }
@@ -79,8 +79,8 @@ struct QueuePanel: View {
                             if !sections.context.isEmpty {
                                 Section {
                                     QueueHeading(title: sections.contextTitle.map(L10n.nextFrom) ?? L10n.queue)
-                                        .padding(.top, 16)
-                                        .padding(.bottom, 6)
+                                        .padding(.top, 14)
+                                        .padding(.bottom, 4)
                                         .queueHeadingRow()
                                     rows(sections.context, section: .context, locked: locked)
                                 }
@@ -196,26 +196,26 @@ private struct QueueRowView: View {
 
     var body: some View {
         WithPerceptionTracking {
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 if !isCurrent && !locked && draggable {
                     // The handle says the row can be moved; the List's reorder drag starts on a
                     // long press anywhere on the row, the handle included.
                     Image(systemName: "line.3.horizontal")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.white.opacity(0.4))
-                        .frame(width: 20)
-                        .padding(.leading, -4)
+                        .frame(width: 16, height: 44)
+                        .contentShape(Rectangle())
                         .accessibilityHidden(true)
                 }
-                // Clipped to its 44pt square as Android's AsyncImage is: ArtworkImage lays out at the
+                // Clipped to its 42pt square as Android's AsyncImage is: ArtworkImage lays out at the
                 // filled image's own aspect ratio, so wide (video) art otherwise spills over the title.
-                ArtworkImage(song: row.song, pixels: ArtworkSize.row, cornerRadius: 6)
-                    .frame(width: 44, height: 44)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                VStack(alignment: .leading, spacing: 2) {
-                    ExplicitSongTitle(song: row.song, font: .body.weight(.semibold), color: .white.opacity(isCurrent ? 1 : 0.92))
+                ArtworkImage(song: row.song, pixels: ArtworkSize.row, cornerRadius: 7)
+                    .frame(width: 42, height: 42)
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                VStack(alignment: .leading, spacing: 1) {
+                    ExplicitSongTitle(song: row.song, font: .subheadline.weight(.semibold), color: .white.opacity(isCurrent ? 1 : 0.92))
                     Text(row.song.artist)
-                        .font(.subheadline)
+                        .font(.footnote)
                         .foregroundStyle(.white.opacity(0.55))
                         .lineLimit(1)
                 }
@@ -231,7 +231,7 @@ private struct QueueRowView: View {
                         Image(systemName: "xmark")
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(.white.opacity(0.55))
-                            .frame(width: 32, height: 32)
+                            .frame(width: 28, height: 28)
                             .contentShape(Circle())
                     }
                     .buttonStyle(.borderless)
@@ -243,7 +243,7 @@ private struct QueueRowView: View {
             .onTapGesture { if !locked { onJump() } }
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+            .listRowInsets(EdgeInsets(top: 5, leading: 0, bottom: 5, trailing: 0))
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction(named: Text(L10n.removeFromQueue)) { if !locked { onRemove() } }
@@ -261,7 +261,7 @@ private struct QueueHeading<Trailing: View>: View {
         WithPerceptionTracking {
             HStack {
                 Text(title)
-                    .font(.headline)
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white.opacity(0.75))
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
@@ -313,7 +313,7 @@ struct AutoplayHeading: View {
 
 private struct ClearQueueButton: View {
     let locked: Bool
-    var font: Font = .headline
+    var font: Font = .subheadline.weight(.semibold)
     let action: () -> Void
 
     var body: some View {

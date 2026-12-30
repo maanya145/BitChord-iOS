@@ -359,32 +359,32 @@ struct PlayerLayoutMetrics: Equatable {
 extension PlayerLayoutMetrics {
     static let regular = PlayerLayoutMetrics(
         style: .regular,
-        gutter: 30,
-        topStripHeight: 34,
-        topCaptionInset: 15,
+        gutter: 22,
+        topStripHeight: 30,
+        topCaptionInset: 12,
         creditsHeight: 60,
-        thumbSize: 54,
-        artTitleGap: 20,
+        thumbSize: 50,
+        artTitleGap: 16,
         panelHeaderTopPadding: 8,
-        deckTopPadding: 8,
-        bottomPaddingMin: 12,
-        bottomPaddingExtra: 4,
+        deckTopPadding: 6,
+        bottomPaddingMin: 10,
+        bottomPaddingExtra: 2,
         lyricStripHeight: 26,
         lyricStripOffset: 6,
-        scrubberIdleHeight: 7,
-        scrubberActiveHeight: 12,
-        scrubberFrameHeight: 34,
-        scrubberLabelOffset: -9,
-        deckTopSpacer: 8,
-        deckBottomSpacer: 12,
-        deckActionSpacer: 6,
-        actionSpacing: 12,
+        scrubberIdleHeight: 6,
+        scrubberActiveHeight: 11,
+        scrubberFrameHeight: 30,
+        scrubberLabelOffset: -7,
+        deckTopSpacer: 6,
+        deckBottomSpacer: 10,
+        deckActionSpacer: 4,
+        actionSpacing: 8,
         transportCompact: false,
-        volumeHeight: 32,
+        volumeHeight: 30,
         actionRowSpacing: 8,
-        queueSegmentWidth: 52,
-        outputSegmentWidth: 64,
-        outputCaptionMinHeight: 20,
+        queueSegmentWidth: 48,
+        outputSegmentWidth: 60,
+        outputCaptionMinHeight: 18,
         denseCredits: false,
         maxSpread: 48,
         landscapeTopPadding: 24,
@@ -395,12 +395,12 @@ extension PlayerLayoutMetrics {
 
     static let compactPortrait = PlayerLayoutMetrics(
         style: .compactPortrait,
-        gutter: 16,
-        topStripHeight: 30,
-        topCaptionInset: 12,
+        gutter: 14,
+        topStripHeight: 28,
+        topCaptionInset: 10,
         creditsHeight: 48,
-        thumbSize: 44,
-        artTitleGap: 12,
+        thumbSize: 42,
+        artTitleGap: 10,
         panelHeaderTopPadding: 6,
         deckTopPadding: 4,
         bottomPaddingMin: 8,
@@ -409,10 +409,10 @@ extension PlayerLayoutMetrics {
         lyricStripOffset: 4,
         scrubberIdleHeight: 6,
         scrubberActiveHeight: 10,
-        scrubberFrameHeight: 30,
-        scrubberLabelOffset: -8,
-        deckTopSpacer: 4,
-        deckBottomSpacer: 8,
+        scrubberFrameHeight: 26,
+        scrubberLabelOffset: -6,
+        deckTopSpacer: 2,
+        deckBottomSpacer: 6,
         deckActionSpacer: 4,
         actionSpacing: 4,
         transportCompact: true,
@@ -429,35 +429,36 @@ extension PlayerLayoutMetrics {
         mainPaneSpacing: 2
     )
 
-    /// The existing compact landscape layout for regular-height phones; kept as it was.
+    /// The existing compact landscape layout for regular-height phones, with the deck tightened
+    /// to match the portrait tuning.
     static let compactLandscape = PlayerLayoutMetrics(
         style: .compactLandscape,
         gutter: 20,
-        topStripHeight: 34,
-        topCaptionInset: 15,
+        topStripHeight: 30,
+        topCaptionInset: 12,
         creditsHeight: 60,
-        thumbSize: 54,
-        artTitleGap: 20,
+        thumbSize: 50,
+        artTitleGap: 16,
         panelHeaderTopPadding: 8,
-        deckTopPadding: 8,
-        bottomPaddingMin: 12,
-        bottomPaddingExtra: 4,
+        deckTopPadding: 6,
+        bottomPaddingMin: 10,
+        bottomPaddingExtra: 2,
         lyricStripHeight: 26,
         lyricStripOffset: 6,
-        scrubberIdleHeight: 7,
-        scrubberActiveHeight: 12,
-        scrubberFrameHeight: 34,
-        scrubberLabelOffset: -9,
+        scrubberIdleHeight: 6,
+        scrubberActiveHeight: 11,
+        scrubberFrameHeight: 30,
+        scrubberLabelOffset: -7,
         deckTopSpacer: 0,
         deckBottomSpacer: 0,
-        deckActionSpacer: 6,
-        actionSpacing: 12,
+        deckActionSpacer: 4,
+        actionSpacing: 8,
         transportCompact: true,
-        volumeHeight: 32,
+        volumeHeight: 30,
         actionRowSpacing: 8,
-        queueSegmentWidth: 52,
-        outputSegmentWidth: 64,
-        outputCaptionMinHeight: 20,
+        queueSegmentWidth: 48,
+        outputSegmentWidth: 60,
+        outputCaptionMinHeight: 18,
         denseCredits: false,
         maxSpread: 48,
         landscapeTopPadding: 24,
@@ -471,11 +472,11 @@ extension PlayerLayoutMetrics {
     static let shortLandscape = PlayerLayoutMetrics(
         style: .shortLandscape,
         gutter: 16,
-        topStripHeight: 30,
-        topCaptionInset: 12,
+        topStripHeight: 28,
+        topCaptionInset: 10,
         creditsHeight: 48,
-        thumbSize: 44,
-        artTitleGap: 12,
+        thumbSize: 42,
+        artTitleGap: 10,
         panelHeaderTopPadding: 6,
         deckTopPadding: 4,
         bottomPaddingMin: 8,
@@ -484,8 +485,8 @@ extension PlayerLayoutMetrics {
         lyricStripOffset: 4,
         scrubberIdleHeight: 6,
         scrubberActiveHeight: 10,
-        scrubberFrameHeight: 30,
-        scrubberLabelOffset: -8,
+        scrubberFrameHeight: 26,
+        scrubberLabelOffset: -6,
         deckTopSpacer: 0,
         deckBottomSpacer: 0,
         deckActionSpacer: 4,
@@ -520,7 +521,7 @@ extension EnvironmentValues {
 
 enum NowPlayingLayout {
     /// The player's side margin (Android's `PLAYER_GUTTER`).
-    static let gutter: CGFloat = 30
+    static let gutter: CGFloat = 22
     /// The widest the player's column gets on a big window.
     static let maxWidth: CGFloat = 560
     /// The least a landscape window has to offer before the player splits into two columns.
@@ -533,9 +534,9 @@ enum NowPlayingLayout {
     static let compactPortraitMaxWidth: CGFloat = 340
     static let compactPortraitMaxHeight: CGFloat = 600
     /// The collapsed sleeve over the lyrics and the queue.
-    static let thumbSize: CGFloat = 54
+    static let thumbSize: CGFloat = 50
     static let headerHeight: CGFloat = 60
-    static let artTitleGap: CGFloat = 20
+    static let artTitleGap: CGFloat = 16
     /// Share of the full-bleed banner's height given over to its dissolve.
     static let heroFadeFraction: CGFloat = 0.42
 

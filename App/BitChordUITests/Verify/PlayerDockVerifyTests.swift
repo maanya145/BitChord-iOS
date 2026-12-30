@@ -111,7 +111,7 @@ final class PlayerDockVerifyTests: XCTestCase {
         Thread.sleep(forTimeInterval: 3)
         app.buttons["nowPlaying.close"].firstMatch.tap()
         XCTAssertTrue(waitForProbe(app, "presented=0", timeout: 30), "the handle did not close the player: \(probe(app))")
-        XCTAssertEqual(landing[2], 54, accuracy: 3, "the artwork did not land on the 54 pt thumb: \(landing)")
+        XCTAssertEqual(landing[2], 50, accuracy: 3, "the artwork did not land on the 50 pt thumb: \(landing)")
     }
 
     func testTheFullBleedBannerFliesEdgeToEdgeToTheMiniCover() throws {

@@ -84,8 +84,8 @@ struct LandscapePlayer: View {
                     router.nowPlaying.close()
                 } label: {
                     Capsule()
-                        .fill(Color.white.opacity(0.7))
-                        .frame(width: 38, height: 5)
+                        .fill(Color.white.opacity(0.55))
+                        .frame(width: 34, height: 4)
                         .frame(width: 88, height: 20)
                         .contentShape(Rectangle())
                 }
@@ -203,7 +203,7 @@ struct LandscapePlayer: View {
                             pausedForTransition: router.nowPlaying.isMoving,
                             onCanvasRendered: { model.canvas.rendered = $0 }
                         )
-                        .docked(open: rect, shape: ArtworkShape(corner: 10, castsShadow: image != nil), pose: pose)
+                        .docked(open: rect, shape: ArtworkShape(corner: 12, castsShadow: image != nil), pose: pose)
                         .animation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.5), value: player.playWhenReady)
                         .animation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.5), value: model.scrub.scrubbing)
                         if settings.showNerdStats && !model.panes.panelOpen {

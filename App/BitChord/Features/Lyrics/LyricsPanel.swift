@@ -283,12 +283,18 @@ struct LyricsPanelContent: View {
                 LyricsSkeleton()
                     .accessibilityHidden(true)
             } else {
-                Text(L10n.noLyricsForTrack)
-                    .font(.headline)
-                    .foregroundStyle(.white.opacity(0.6))
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityIdentifier("lyrics.empty")
+                VStack(spacing: 8) {
+                    Image(systemName: AppSymbol.lyrics)
+                        .font(.system(size: 24))
+                        .foregroundStyle(.white.opacity(0.5))
+                        .accessibilityHidden(true)
+                    Text(L10n.noLyricsForTrack)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.6))
+                        .multilineTextAlignment(.center)
+                        .accessibilityIdentifier("lyrics.empty")
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -1156,7 +1162,7 @@ struct LyricsTranslationDisc: View {
                             .tint(.white.opacity(tint))
                     } else {
                         Image(systemName: kind.symbol)
-                            .font(.system(size: 16, weight: .semibold))
+                            .font(.system(size: 17, weight: .semibold))
                             .foregroundStyle(.white.opacity(tint))
                     }
                 }

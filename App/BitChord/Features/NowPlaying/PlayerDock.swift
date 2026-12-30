@@ -73,7 +73,7 @@ struct DockFrame: Equatable {
 
 /// The artwork's resting look on one surface.
 struct ArtworkShape: Equatable {
-    /// 8 on the card, 6 on the collapsed thumb, 10 in landscape. The banner computes its own.
+    /// 12 on the card, 8 on the collapsed thumb, 12 in landscape. The banner computes its own.
     var corner: CGFloat
     /// A picture is showing: the placeholder tile casts no shadow.
     var castsShadow: Bool
@@ -97,7 +97,7 @@ struct ArtworkPlacement: Equatable {
     /// Window points.
     var rect: CGRect
     var corner: CGFloat
-    /// Share of the rest shadow (0.35 / r14 / y8).
+    /// Share of the rest shadow (0.28 / r14 / y8).
     var shadow: CGFloat
     /// Share of the banner's gradient foot; 0 is a hard edge.
     var dissolve: CGFloat
@@ -121,7 +121,7 @@ enum PlayerDockMotion {
     static let pullTopMargin: CGFloat = 100
     /// Under Reduce animation the same spring runs this much faster, landing near the old 0.2 s ease.
     static let reducedPace: Double = 3.5
-    static let cardCorner: CGFloat = 8
+    static let cardCorner: CGFloat = 12
     /// The dissolving band along the moving sheet's top edge at full strength: a fifth of the
     /// window's height (180 pt on a 6.1" phone, 250 on a 12.9" iPad), kept between a landscape
     /// phone's 96 and 260 so a short window still shows the content under the band.
@@ -716,7 +716,7 @@ private struct Docked: ViewModifier {
                     #endif
                     .modifier(BannerDissolve(share: shape.dissolves ? placed.dissolve : nil))
                     .clipShape(RoundedRectangle(cornerRadius: placed.corner, style: .continuous))
-                    .shadow(color: .black.opacity(0.35 * placed.shadow), radius: 14 * placed.shadow, y: 8 * placed.shadow)
+                    .shadow(color: .black.opacity(0.28 * placed.shadow), radius: 14 * placed.shadow, y: 8 * placed.shadow)
                     .animation(.easeOut(duration: 0.25), value: shape.castsShadow)
                     .scaleEffect(placed.scale)
                     .offset(placed.offset)

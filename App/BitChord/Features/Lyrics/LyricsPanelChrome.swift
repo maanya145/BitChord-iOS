@@ -38,7 +38,7 @@ extension EnvironmentValues {
 /// The panel's fixed metrics (PlayerLyrics.kt constants).
 enum LyricsPanelMetrics {
     /// PLAYER_GUTTER.
-    static let gutter: CGFloat = 30
+    static let gutter: CGFloat = 22
     /// GLOW_ROOM: room inside each lead line for the bloom.
     static let glowRoom: CGFloat = 10
     /// The list's top padding before the glow room is taken back (40 dp).

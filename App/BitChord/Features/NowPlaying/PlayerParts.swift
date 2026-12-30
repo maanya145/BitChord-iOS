@@ -36,8 +36,8 @@ struct PlayerTopStrip: View {
             ZStack(alignment: .top) {
                 Button(action: onClose) {
                     Capsule()
-                        .fill(Color.white.opacity(0.7))
-                        .frame(width: 38, height: 5)
+                        .fill(Color.white.opacity(0.55))
+                        .frame(width: 34, height: 4)
                         .shadow(color: .black.opacity(0.25), radius: 2)
                         .frame(width: 88, height: 18)
                         .contentShape(Rectangle())
@@ -104,9 +104,9 @@ struct PlayerCredits: View {
     var body: some View {
         WithPerceptionTracking {
             let dense = layout.denseCredits
-            let titleFont: Font = dense ? Theme.title : (compact ? .headline : .title3.weight(.bold))
-            let artistFont: Font = dense ? Theme.body : (compact ? .subheadline.weight(.medium) : .title3.weight(.medium))
-            HStack(spacing: dense ? 6 : 8) {
+            let titleFont: Font = dense ? .title3.weight(.bold) : (compact ? .headline : .title2.weight(.bold))
+            let artistFont: Font = dense ? .subheadline.weight(.medium) : (compact ? .subheadline.weight(.medium) : .callout.weight(.medium))
+            HStack(spacing: dense || compact ? 8 : 10) {
                 VStack(alignment: .leading, spacing: (compact || dense) ? 0 : 1) {
                     HStack(spacing: 6) {
                         PlayerMarqueeText(text: song.title, font: titleFont, enabled: !compact,

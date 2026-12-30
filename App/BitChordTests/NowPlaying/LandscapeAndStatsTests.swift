@@ -41,9 +41,9 @@ final class LandscapeLayoutTests: XCTestCase {
 
         let compact = NowPlayingLayout.portraitMetrics(for: CGSize(width: 320, height: 568))
         XCTAssertEqual(compact, .compactPortrait)
-        XCTAssertEqual(compact.gutter, 16)
+        XCTAssertEqual(compact.gutter, 14)
         XCTAssertEqual(compact.creditsHeight, 48)
-        XCTAssertEqual(compact.thumbSize, 44)
+        XCTAssertEqual(compact.thumbSize, 42)
         XCTAssertTrue(compact.transportCompact)
         XCTAssertTrue(compact.denseCredits)
         XCTAssertEqual(compact.maxSpread, 0)
@@ -52,13 +52,13 @@ final class LandscapeLayoutTests: XCTestCase {
 
         let regular = NowPlayingLayout.portraitMetrics(for: CGSize(width: 393, height: 852))
         XCTAssertEqual(regular, .regular)
-        XCTAssertEqual(regular.gutter, 30)
+        XCTAssertEqual(regular.gutter, 22)
         XCTAssertEqual(regular.creditsHeight, 60)
-        XCTAssertEqual(regular.thumbSize, 54)
+        XCTAssertEqual(regular.thumbSize, 50)
         XCTAssertFalse(regular.transportCompact)
         XCTAssertFalse(regular.denseCredits)
         XCTAssertEqual(regular.maxSpread, 48)
-        XCTAssertEqual(regular.bottomPadding(for: 34), 38)
+        XCTAssertEqual(regular.bottomPadding(for: 34), 36)
 
         let short = NowPlayingLayout.landscapeMetrics(for: CGSize(width: 568, height: 320))
         XCTAssertEqual(short, .shortLandscape)
@@ -75,7 +75,7 @@ final class LandscapeLayoutTests: XCTestCase {
 
         let regularLandscape = NowPlayingLayout.landscapeMetrics(for: CGSize(width: 1194, height: 834))
         XCTAssertEqual(regularLandscape, .regular)
-        XCTAssertEqual(regularLandscape.gutter, 30)
+        XCTAssertEqual(regularLandscape.gutter, 22)
         XCTAssertEqual(regularLandscape.sleeveActionGap, 22)
         XCTAssertEqual(regularLandscape.mainPaneSpacing, 8)
     }
