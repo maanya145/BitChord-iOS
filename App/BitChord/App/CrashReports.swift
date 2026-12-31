@@ -116,8 +116,8 @@ final class CrashReports {
 
         /// Called off the main thread. Hangs and disk-write reports arrive here too; only crashes count.
         func didReceive(_ payloads: [MXDiagnosticPayload]) {
-            guard let crash = payloads.last(where: { $0.crashDiagnostics?.isEmpty == false }) else { return }
-            let report = crash.jsonRepresentation()
+            guard let report = payloads.reversed().lazy.compactMap({ CrashReporter.own(systemReport: $0.jsonRepresentation()) }).first
+            else { return }
             Task { @MainActor [onCrash] in onCrash(report) }
         }
 

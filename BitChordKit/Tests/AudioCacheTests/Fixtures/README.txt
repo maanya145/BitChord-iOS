@@ -7,3 +7,9 @@ itag140_init_segment.mp4            The first 1,019 bytes of dQw4w9WgXcQ itag 14
                                     no samples), as recorded by StreamResolutionTests on 2026-09-26. Its moov
                                     declares 213.08 s in mvhd/tkhd/mdhd, which AVFoundation adds to the
                                     fragments' own length.
+
+opus_45s.webm
+  A generated 45 s tone (no recording): WebM Opus in 10 s clusters with its Cues in front, the shape
+  YouTube serves as itag 251.
+  ffmpeg -f lavfi -i "sine=f=330:d=45:r=48000" -ac 1 -c:a libopus -b:a 8k -cluster_time_limit 10000 \
+    -cues_to_front 1 -map_metadata -1 -fflags +bitexact opus_45s.webm

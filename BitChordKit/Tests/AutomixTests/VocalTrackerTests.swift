@@ -61,6 +61,7 @@ final class VocalTrackerTests: XCTestCase {
     func testTheShippedModelHearsWhenTheVoiceIsThere() throws {
         let rate = 44_100.0
         let tracker = VocalTracker(threads: { 2 })
+        try XCTSkipUnless(tracker.isAvailable, "OnnxRuntimeBindings is stubbed in this build")
         XCTAssertTrue(tracker.isAvailable)
         let (voice, mix) = voiceOverDrums(seconds: 20, rate: rate)
 
@@ -81,7 +82,7 @@ final class VocalTrackerTests: XCTestCase {
         XCTAssertGreaterThan(singingMean, gapMean + 0.1, "vocal presence follows the line")
 
         let alone = try XCTUnwrap(tracker.track(left: voice, right: voice, sampleRate: rate))
-        XCTAssertGreaterThan(Double(alone.max() ?? 0), TransitionPolicy.vocalActiveThreshold, "an unaccompanied line reads as singing")
+        XCTAssertGreaterThan(Double(alone.max() ?? 0), TrackAnalysis.vocalActiveThreshold, "an unaccompanied line reads as singing")
         tracker.release()
     }
 

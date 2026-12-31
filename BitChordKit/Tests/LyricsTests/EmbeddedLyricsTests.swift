@@ -33,6 +33,19 @@ final class EmbeddedLyricsTests: XCTestCase {
         XCTAssertEqual(EmbeddedLyrics.fromBytes(TestTagger.mp4(lyrics: lrc, cover: Data(repeating: 0x7F, count: 64))), lrc)
     }
 
+    func testPrivateLyricsKeepLiteralEntitiesAndSingerPrefixesAcrossVersions() throws {
+        let old = "[00:01.00]<R>V2: A &amp; B\n[00:02.00]<00:02.00>&lt;<00:03.00>"
+        let original = try XCTUnwrap(EmbeddedLyrics.lines(old))
+        XCTAssertEqual(original.map(\.text), ["V2: A &amp; B", "&lt;"])
+        XCTAssertEqual(original.last?.words.first?.text, "&lt;")
+        XCTAssertEqual(original.first?.alignment, .end)
+
+        let lines = original + [LyricLine(timeMs: 3_000, text: "V2: <00:04.00> &amp;")]
+        XCTAssertEqual(EmbeddedLyrics.lines(LRCFormat.enhancedLRC(from: lines)), lines)
+        let plain = [LyricLine(timeMs: 1_000, text: "<R> V2: &amp; <00:02.00>")]
+        XCTAssertEqual(EmbeddedLyrics.lines(LRCFormat.enhancedLRC(from: plain)), plain)
+    }
+
     /// The whole point of the second field: a word-synced download has to come back
     /// word-synced, in all three containers.
     func testWordTimingsSurviveTheWriteAndTheReadInAllThreeContainers() throws {
@@ -96,6 +109,14 @@ final class EmbeddedLyricsTests: XCTestCase {
         XCTAssertEqual(EmbeddedLyrics.fromBytes(TestTagger.id3(major: 3, encoding: 1, lyrics: words, description: "описание")), words)
     }
 
+    func testStandardUSLTPreservesDuetAlignment() async throws {
+        let file = try packageDirectory([:]).appendingPathComponent("duet.mp3")
+        try TestTagger.id3(lyrics: "[00:01.00]v1:First\n[00:02.00]v2:Second").write(to: file)
+        let lines = try await XCTUnwrapAsync(await EmbeddedLyrics.lyrics(forFileAt: file))
+        XCTAssertEqual(lines.map(\.text), ["First", "Second"])
+        XCTAssertEqual(lines.map(\.alignment), [.start, .end])
+    }
+
     func testAnImportedMP3sTimedLyricsAreShownTimed() async throws {
         let file = try packageDirectory([:]).appendingPathComponent("song.mp3")
         try TestTagger.id3(lyrics: lrc).write(to: file)
@@ -123,15 +144,16 @@ final class EmbeddedLyricsTests: XCTestCase {
         XCTAssertNil(lines)
     }
 
-    /// A compressed, encrypted, grouped or (v2.4) unsynchronised frame's bytes are not its text:
-    /// it is passed over for a plain one after it, and alone it is no lyrics.
+    /// A compressed, encrypted or grouped frame's bytes are not its text: it is passed over for a
+    /// plain one after it, and alone it is no lyrics. A v2.4 unsynchronised one is undone and read.
     func testAnMP3sPackedLyricsFrameIsPassedOver() {
-        let cases: [(major: UInt8, flags: UInt8)] = [(3, 0x80), (3, 0x40), (3, 0x20), (4, 0x40), (4, 0x08), (4, 0x04), (4, 0x02), (4, 0x01)]
+        let cases: [(major: UInt8, flags: UInt8)] = [(3, 0x80), (3, 0x40), (3, 0x20), (4, 0x40), (4, 0x08), (4, 0x04), (4, 0x01)]
         for (major, flags) in cases {
             let packed = (formatFlags: flags, lyrics: "packed bytes")
             XCTAssertEqual(EmbeddedLyrics.fromBytes(TestTagger.id3(major: major, lyrics: lrc, packedBefore: packed)), lrc, "v2.\(major) flags \(flags)")
             XCTAssertNil(EmbeddedLyrics.fromBytes(TestTagger.id3(major: major, lyrics: nil, packedBefore: packed)), "v2.\(major) flags \(flags) alone")
         }
+        XCTAssertEqual(EmbeddedLyrics.fromBytes(TestTagger.id3(major: 4, lyrics: nil, packedBefore: (formatFlags: 0x02, lyrics: "plain words"))), "plain words")
     }
 
     func testAnMP3WithNoLyricsFrameReadsAsNothing() {

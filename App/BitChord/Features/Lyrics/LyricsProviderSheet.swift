@@ -23,6 +23,9 @@ struct LyricsProviderRowState: Equatable {
     /// miss can't be picked.
     var enabled: Bool { !(current && chosen) && state != .notFound }
 
+    /// A miss offers a fresh lookup in place of a pick.
+    var retryable: Bool { state == .notFound && !current }
+
     var status: String {
         if current { return chosen ? L10n.lyricsProviderChosen : L10n.lyricsProviderCurrent }
         switch state {
@@ -44,7 +47,7 @@ struct LyricsProviderRowState: Equatable {
 /// The picker behind "Change" on the lyrics status line (ports ui/player/LyricsProviderSheet.kt):
 /// every provider with where it stands for this track. A provider the automatic lookup already
 /// found switches at once and closes the sheet; one not yet asked is asked now, and the sheet
-/// closes when its lyrics arrive; a miss can't be asked twice. A pick is remembered for the song,
+/// closes when its lyrics arrive; a miss can be retried. A pick is remembered for the song,
 /// and while one is, "Automatic" heads the list to forget it.
 ///
 /// A player drawer on Android, so dark over the player whatever the app theme; the system sheet
@@ -57,6 +60,7 @@ struct LyricsProviderSheet: View {
     /// fetched" and taps are inert, since there is no track to look up.
     @State private var detachedSession = LyricsSession()
     @State private var requested: LyricsSource?
+    @State private var connecting = false
     /// 19 sp on Android, so it grows with the reader's text size like the rows under it.
     @ScaledMetric(relativeTo: .title3) private var titleSize: CGFloat = 19
 
@@ -74,7 +78,7 @@ struct LyricsProviderSheet: View {
                 .accessibilityAddTraits(.isHeader)
             ScrollView {
                 VStack(spacing: 6) {
-                    if session.chosenSource != nil {
+                    if session.canReturnToAutomatic {
                         LyricsProviderRow(title: L10n.lyricsProviderAutomatic, status: L10n.lyricsProviderAutomaticSubtitle,
                                           mark: .automatic, current: false, enabled: true, identifier: "lyricsProvider.automatic") {
                             session.forgetChoice()
@@ -88,7 +92,13 @@ struct LyricsProviderSheet: View {
                             current: source == session.source,
                             chosen: source == session.chosenSource
                         )
-                        LyricsProviderRow(row: row) { select(row) }
+                        LyricsProviderRow(row: row) {
+                            if source == .spicyLyrics && !BetterLyricsConnection.shared.isConnected {
+                                connecting = true
+                            } else {
+                                select(row)
+                            }
+                        }
                     }
                 }
                 .padding(.horizontal, 16)
@@ -100,6 +110,12 @@ struct LyricsProviderSheet: View {
         .environment(\.colorScheme, .dark)
         .presentationDragIndicator(.visible)
         .presentationBackground { PlayerDrawerBackground() }
+        .sheet(isPresented: $connecting, onDismiss: {
+            guard BetterLyricsConnection.shared.isConnected else { return }
+            requested = .spicyLyrics
+            session.selectProvider(.spicyLyrics)
+            if session.source == .spicyLyrics { dismiss() }
+        }) { BetterLyricsVerification() }
         .onChange(of: session.source) { _, source in
             if let requested, source == requested { dismiss() }
         }
@@ -169,6 +185,12 @@ private struct LyricsProviderRow: View {
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                if mark == .cross {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.45))
+                        .accessibilityHidden(true)
+                }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
@@ -185,7 +207,15 @@ private struct LyricsProviderRow: View {
 
 extension LyricsProviderRow {
     init(row: LyricsProviderRowState, action: @escaping () -> Void) {
-        self.init(title: row.source.label, status: row.status, mark: row.mark, current: row.current, enabled: row.enabled,
-                  identifier: "lyricsProvider.\(row.source.rawValue)", action: action)
+        if row.source == .spicyLyrics && !BetterLyricsConnection.shared.isConnected {
+            self.init(title: row.source.label, status: L10n.betterLyricsConnect, mark: .search, current: false,
+                      enabled: true, identifier: "lyricsProvider.\(row.source.rawValue)", action: action)
+        } else if row.retryable {
+            self.init(title: row.source.label, status: row.status + " · " + L10n.retry, mark: .cross, current: false,
+                      enabled: true, identifier: "lyricsProvider.\(row.source.rawValue)", action: action)
+        } else {
+            self.init(title: row.source.label, status: row.status, mark: row.mark, current: row.current, enabled: row.enabled,
+                      identifier: "lyricsProvider.\(row.source.rawValue)", action: action)
+        }
     }
 }

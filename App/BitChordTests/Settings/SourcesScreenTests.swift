@@ -180,18 +180,22 @@ final class SourcesScreenModelTests: XCTestCase {
     // MARK: Rendering
 
     /// Rows only drag in edit mode; a list that never enters it has an onMove nothing can fire.
-    func testTheAddonsListIsInEditModeSoItsRowsCanBeDragged() throws {
+    func testEditEnablesDraggingTheAddons() async throws {
+        await enableAccessibilityTree()
         let app = makeSettingsTestApp(settings: makeSettingsTestSettings())
         let registry = makeSettingsTestRegistry([
             SourceConfig(id: "a", kind: .addon, label: "A", baseUrl: "https://a.test"),
             SourceConfig(id: "b", kind: .addon, label: "B", baseUrl: "https://b.test"),
         ])
-        let host = settingsHostAndLayOut(NavigationStack {
-            SourcesList(model: SourcesModel(registry: registry), metered: false, editing: .constant(nil),
-                        editingLibrary: .constant(nil), confirmJioSaavn: .constant(false), tester: { _, _ in })
-        }.settingsTestEnvironment(app))
+        let sources = SourcesList(model: SourcesModel(registry: registry), metered: false, editing: .constant(nil),
+                                  editingLibrary: .constant(nil), confirmJioSaavn: .constant(false), tester: { _, _ in })
+        let host = await host(sources, model: app, inScene: true)
         let list = try XCTUnwrap(host.view.allSubviews.compactMap { $0 as? UICollectionView }.first, "the sources are a List")
-        XCTAssertTrue(list.isEditing)
+        XCTAssertFalse(list.isEditing)
+        let bar = try XCTUnwrap(host.view.allSubviews.compactMap { $0 as? UINavigationBar }.first)
+        let edit = try XCTUnwrap(bar.renderedElement { $0.accessibilityLabel == L10n.edit && $0.accessibilityTraits.contains(.button) })
+        XCTAssertTrue(edit.accessibilityActivate())
+        await waitUntil("Edit enables reordering") { list.isEditing }
     }
 
     func testTheScreenAndItsEditorsRender() {

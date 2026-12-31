@@ -1130,7 +1130,7 @@ private final class StallWindows: @unchecked Sendable {
 }
 
 /// A CDN behind a session, answering as the test's script says, up to hanging mid-body.
-private final class ScriptedCDN: URLProtocol, @unchecked Sendable {
+private final class ScriptedCDN: URLProtocol {
     struct Answer: Sendable {
         var status: Int
         var headers: [String: String]

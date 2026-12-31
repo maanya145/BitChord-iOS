@@ -106,7 +106,8 @@ struct ReplayWalletCard: View {
                     .tracking(1.4)
                     .foregroundStyle(.white.opacity(0.72))
                     .frame(maxWidth: .infinity, alignment: .leading)
-                ReplayLogo(height: 22)
+                WaveMark(height: 22)
+                    .fixedSize()
             }
             Spacer(minLength: 0)
             Text(card.value)
@@ -146,21 +147,6 @@ struct ReplayWalletCard: View {
         .padding(.horizontal, 18)
         .padding(.vertical, 16)
     }
-}
-
-/// The BitChord mark as the app draws it on iOS (no vector logo ships in the asset catalog).
-struct ReplayLogo: View {
-    var height: CGFloat
-
-    var body: some View {
-        Image(systemName: ReplayLogo.symbol)
-            .font(.system(size: height * 0.9, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(height: height)
-            .accessibilityHidden(true)
-    }
-
-    nonisolated static let symbol = "waveform.circle.fill"
 }
 
 /// The fill on every raised line: bright along the top edge, cooler below.

@@ -26,9 +26,9 @@ final class SearchTypingUITests: XCTestCase {
         tapSearchTab()
 
         XCTAssertTrue(waitForKeyboard(), "tapping the Search tab did not focus the field")
-        let field = app.textFields["search.field"]
+        let field = app.searchFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 10),
-                      "search.field is not reachable under the screen.search identifier")
+                      "the search field is not on the Search page")
         field.typeText("daft punk")
         XCTAssertEqual(field.value as? String, "daft punk", "the focused field did not take the query")
     }
@@ -38,9 +38,9 @@ final class SearchTypingUITests: XCTestCase {
     func testTypingDaftPunkKeepsFocusAndUpdatesTheField() {
         tapSearchTab()
 
-        let field = app.textFields["search.field"]
+        let field = app.searchFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 10),
-                      "search.field is not reachable under the screen.search identifier")
+                      "the search field is not on the Search page")
         field.tap()
 
         field.typeText("daft punk")
@@ -57,7 +57,7 @@ final class SearchTypingUITests: XCTestCase {
     // MARK: - Helpers
 
     private func tapSearchTab() {
-        let searchTab = app.tabBars.buttons.element(boundBy: 3)
+        let searchTab = app.tabBars.buttons["Search"]
         XCTAssertTrue(searchTab.waitForExistence(timeout: 15))
         searchTab.tap()
     }

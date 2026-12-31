@@ -318,7 +318,7 @@ final class PoTokenWebSession: NSObject, WKNavigationDelegate {
         request.setValue("application/json+protobuf", forHTTPHeaderField: "Content-Type")
         request.setValue(PoTokenChallenge.googleAPIKey, forHTTPHeaderField: "x-goog-api-key")
         request.setValue("grpc-web-javascript/0.1", forHTTPHeaderField: "x-user-agent")
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.musicSession().data(for: request)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         // An empty 200 is a failure too, or it fails later with a murkier parse error.
         guard code == 200, !data.isEmpty else {

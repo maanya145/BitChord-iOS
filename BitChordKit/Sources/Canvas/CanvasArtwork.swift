@@ -22,6 +22,28 @@ public enum CanvasSource: String, Codable, Hashable, Sendable {
 /// Mount `playbackURLs[0]` in an `AVPlayerLayer` and loop it (`AVPlayerLooper` for MP4, or a
 /// boundary-time observer seeking back to zero for HLS); fall to `playbackURLs[1]` on error.
 public struct CanvasArtwork: Codable, Hashable, Sendable {
+    /// Companion clip from a secondary provider when a track has both a Spotify Canvas and an
+    /// animated square/tall cover (e.g. Apple Music / Tidal), so Lock Screen 1x1 + 3x4 and
+    /// Fullscreen Lyrics can use both simultaneously.
+    public struct Companion: Codable, Hashable, Sendable {
+        public var url: String
+        public var fallbackUrl: String?
+        public var tallUrl: String?
+        public var source: CanvasSource
+
+        public init(
+            url: String,
+            fallbackUrl: String? = nil,
+            tallUrl: String? = nil,
+            source: CanvasSource = .other
+        ) {
+            self.url = url
+            self.fallbackUrl = fallbackUrl
+            self.tallUrl = tallUrl
+            self.source = source
+        }
+    }
+
     public var url: String
     public var fallbackUrl: String?
     /// The 3:4 tall rendition, when the provider has one beside the square (Apple's motion
@@ -32,6 +54,7 @@ public struct CanvasArtwork: Codable, Hashable, Sendable {
     public var artist: String?
     public var album: String?
     public var source: CanvasSource
+    public var companion: Companion?
 
     public init(
         url: String,
@@ -40,7 +63,8 @@ public struct CanvasArtwork: Codable, Hashable, Sendable {
         title: String? = nil,
         artist: String? = nil,
         album: String? = nil,
-        source: CanvasSource = .other
+        source: CanvasSource = .other,
+        companion: Companion? = nil
     ) {
         self.url = url
         self.fallbackUrl = fallbackUrl
@@ -49,6 +73,37 @@ public struct CanvasArtwork: Codable, Hashable, Sendable {
         self.artist = artist
         self.album = album
         self.source = source
+        self.companion = companion
+    }
+
+    /// Reconstructs the companion as a full ``CanvasArtwork`` carrying this track's metadata.
+    public var companionArtwork: CanvasArtwork? {
+        guard let companion else { return nil }
+        return CanvasArtwork(
+            url: companion.url,
+            fallbackUrl: companion.fallbackUrl,
+            tallUrl: companion.tallUrl,
+            title: title,
+            artist: artist,
+            album: album,
+            source: companion.source
+        )
+    }
+
+    /// Preferred clip for the fullscreen lyrics backdrop: favors the portrait Spotify Canvas when
+    /// available so square cover animations stay dedicated to the cover sleeve.
+    public var lyricsBackdropCanvas: CanvasArtwork {
+        if source == .spotify { return self }
+        if let companion = companionArtwork, companion.source == .spotify { return companion }
+        return self
+    }
+
+    /// Animated square/album cover clip when one exists alongside (or instead of) a vertical
+    /// Spotify Canvas.
+    public var squareCoverArtwork: CanvasArtwork? {
+        if source != .spotify { return self }
+        if let companion = companionArtwork, companion.source != .spotify { return companion }
+        return nil
     }
 
     /// Whether this clip really belongs to the track we asked about.

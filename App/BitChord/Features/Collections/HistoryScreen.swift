@@ -15,30 +15,53 @@ struct HistoryScreen: View {
 
     var body: some View {
         let store = store
-        ScrollView {
-            LazyVStack(spacing: 0) {
-                switch store.history {
-                case .loading:
-                    ForEach(0..<10, id: \.self) { _ in SongRowSkeleton() }
-                case .error(let message):
-                    MessageState(message: message, actionLabel: L10n.tryAgain) {
-                        Task { await store.loadHistory() }
+        List {
+            switch store.history {
+            case .loading:
+                ForEach(0..<10, id: \.self) { _ in SongRowSkeleton() }
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+            case .error(let message):
+                MessageState(message: message, actionLabel: L10n.tryAgain) {
+                    Task { await store.loadHistory() }
+                }
+                .listRowSeparator(.hidden)
+            case .success(let songs):
+                let current = PlayingMatch.index(in: songs, current: player.currentSong)
+                // History is deduplicated by video ID. Keep row identity stable across removals.
+                ForEach(Array(songs.enumerated()), id: \.element.videoId) { index, song in
+                    CollectionsSongRow(song: song, isCurrent: current == index, swipeToQueue: false) {
+                        player.play(songs, startAt: index, source: QueueSource(title: L10n.history, type: .history))
+                    } onMore: {
+                        model.router.present(.songActions(song))
                     }
-                case .success(let songs):
-                    // Keyed by position as well: the feed is deduplicated, but a list keyed on
-                    // something that could repeat is one bad response from a crash.
-                    ForEach(Array(songs.enumerated()), id: \.offset) { index, song in
-                        CollectionsSongRow(song: song) {
-                            player.play(songs, startAt: index, source: QueueSource(title: L10n.history, type: .history))
-                        } onMore: {
-                            model.router.present(.songActions(song))
+                    .buttonStyle(.plain)
+                    .listRowInsets(EdgeInsets())
+                    .prefetchingCovers(after: index, in: songs) { [$0.thumbnailUrl] }
+                    .swipeActions(edge: .leading) {
+                        Button {
+                            player.queueFromSwipe(song)
+                        } label: {
+                            let next = player.settings.swipeToPlayNext
+                            Label(next ? L10n.playNext : L10n.addToQueue,
+                                  systemImage: next ? AppSymbol.playNext : AppSymbol.addToQueue)
                         }
-                        .prefetchingCovers(after: index, in: songs) { [$0.thumbnailUrl] }
-                        if index < songs.count - 1 { RowDivider(color: Color(.separator).opacity(0.5)) }
+                        .tint(.blue)
+                    }
+                    .swipeActions(edge: .trailing) {
+                        if store.canRemoveFromHistory(song) {
+                            Button(role: .destructive) {
+                                store.removeFromHistory(song)
+                            } label: {
+                                Label(L10n.removeFromHistory, systemImage: "trash")
+                            }
+                        }
                     }
                 }
             }
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
         .collectionsListBottomInset()
         .navigationTitle(L10n.history)
         .navigationBarTitleDisplayMode(.inline)

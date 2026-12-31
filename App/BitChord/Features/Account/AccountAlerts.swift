@@ -326,8 +326,9 @@ final class LastfmSignIn {
     private(set) var error: String?
     /// A token is out and its approval is being waited for.
     private(set) var waiting = false
+    /// The token is being asked for, before the page can open.
+    private(set) var starting = false
 
-    private var starting = false
     private var token: String?
     private var attempt = 0
     private var task: Task<Void, Never>?
@@ -387,6 +388,14 @@ final class LastfmSignIn {
         }
     }
 
+    func reset() {
+        close()
+        starting = false
+        waiting = false
+        token = nil
+        error = nil
+    }
+
     /// The alert closing: the waiting and the page both stop, and an answer still in the air
     /// belongs to nobody.
     func close() {
@@ -403,6 +412,12 @@ final class LastfmSignIn {
 /// again. No username or password passes through the app.
 struct LastfmLoginAlert: View {
     let onDismiss: () -> Void
+    @Environment(AppSettings.self) private var settings
+    @State private var showAPIFields = false
+    @State private var apiKey = ""
+    @State private var secret = ""
+    @State private var endpoint = ""
+    @State private var configurationError: String?
     @State private var signIn: LastfmSignIn
 
     init(onDismiss: @escaping () -> Void, makeSignIn: () -> LastfmSignIn) {
@@ -418,12 +433,47 @@ struct LastfmLoginAlert: View {
                     message: signIn.error ?? (signIn.waiting ? L10n.lastfmWaitingForApproval : L10n.lastfmLoginDescription),
                     isError: signIn.error != nil
                 )
+                if showAPIFields {
+                    VStack(spacing: 8) {
+                        AlertTextField(placeholder: L10n.lastfmApiKey, text: $apiKey)
+                        AlertTextField(placeholder: L10n.lastfmSharedSecret, text: $secret, isSecure: true)
+                        AlertTextField(placeholder: L10n.lastfmEndpointOptional, text: $endpoint)
+                        if let configurationError {
+                            Text(configurationError).font(.caption).foregroundStyle(.red)
+                        }
+                        Button(L10n.save, action: saveConfiguration)
+                            .buttonStyle(.bordered)
+                    }
+                    .padding(.top, 8)
+                }
+                Button(showAPIFields ? L10n.lastfmHideApiSettings : L10n.lastfmShowApiSettings) {
+                    if !showAPIFields {
+                        apiKey = settings.lastfmApiKey
+                        secret = settings.lastfmSecret
+                        endpoint = settings.lastfmEndpoint
+                    }
+                    showAPIFields.toggle()
+                }
+                .font(.caption.weight(.medium))
+                .padding(.top, 8)
             }
             AlertRule()
-            AlertAction(label: signIn.waiting ? L10n.lastfmOpenAgain : L10n.lastfmContinueInBrowser,
-                        emphasised: true, action: signIn.signIn)
+            AlertAction(label: signIn.starting ? L10n.signingIn
+                            : signIn.waiting ? L10n.lastfmOpenAgain : L10n.lastfmContinueInBrowser,
+                        emphasised: true, enabled: !signIn.starting, action: signIn.signIn)
             AlertRule()
             AlertAction(label: L10n.cancel, action: dismiss)
+        }
+    }
+
+    private func saveConfiguration() {
+        do {
+            try AccountScrobbling.saveLastfmConfig(apiKey: apiKey, secret: secret, endpoint: endpoint, settings: settings)
+            configurationError = nil
+            signIn.reset()
+            showAPIFields = false
+        } catch {
+            configurationError = AccountScrobbling.loginErrorMessage(error)
         }
     }
 

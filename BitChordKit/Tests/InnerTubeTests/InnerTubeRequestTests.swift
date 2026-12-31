@@ -91,6 +91,16 @@ final class InnerTubeRequestTests: XCTestCase {
         }
     }
 
+    func testSearchUsesEnglishForAnUnsupportedLanguage() async throws {
+        stub.on("search", "{}")
+        let client = stub.makeClient()
+        for (locale, language) in [("nn-NO", "en"), ("yue-Hant-HK", "en"), ("pt-BR", "pt"), ("zh-Hant-TW", "zh-TW")] {
+            _ = try await client.search("hello", language: locale)
+            let request = try XCTUnwrap(stub.requests(to: "search").last)
+            XCTAssertEqual(InnerTubeStub.body(of: request).o("context").o("client").s("hl"), language, locale)
+        }
+    }
+
     func testContinuationsCarryTheTokenInTheBodyAndTheQuery() async throws {
         stub.on("search", "{}")
         let client = stub.makeClient()
@@ -138,7 +148,7 @@ final class InnerTubeRequestTests: XCTestCase {
         }
         let body = InnerTubeStub.body(of: request)
         XCTAssertNil(body.o("context").o("user").s("onBehalfOfUser"))
-        XCTAssertEqual(body.o("context").o("client").s("hl"), "en", "anonymous lookups are asked in English, as on Android")
+        XCTAssertEqual(body.o("context").o("client").s("hl"), "de", "anonymous typeahead keeps the configured search language")
         XCTAssertEqual(body.s("query"), "perf")
         XCTAssertTrue(stub.stub.requests(toPath: "/").isEmpty, "an anonymous request has no reason to read the session's shell")
     }

@@ -12,14 +12,29 @@ extension AppSettings {
         case audioQualityCellular = "audio_quality_cellular"
         case upgradeLengthSlackSeconds = "upgrade_length_slack_seconds"
         case downloadQuality = "audio_quality_download"
+        case youtubePremiumAudio = "youtube_premium_audio"
+        case youtubeAudioCodec = "youtube_audio_codec"
         case wifiOnlyDownloads = "wifi_only_downloads"
+        case exportCompatibleDownloads = "export_downloads"
+        case downloadCanvas = "download_canvas"
+        case keepLikedDownloaded = "keep_liked_downloaded"
+        case autoSyncPlaylists = "auto_sync_playlists"
+        case syncedPlaylistIds = "synced_playlist_ids"
 
         // Playback
         case crossfadeSeconds = "crossfade_seconds"
+        case pureAudio = "pure_audio"
         case smartFadeEnabled = "smart_fade_enabled"
+        case automixSameAlbum = "automix_same_album"
+        case automixArtTransition = "automix_art_transition"
+        case automixMiniArtTransition = "automix_mini_art_transition"
         case automixPerformanceMode = "automix_performance_mode"
         case skipSilence = "skip_silence"
+        case hapticFeedbackEnabled = "haptic_feedback_enabled"
+        case sleepTimerFadeOut = "sleep_timer_fade_out"
+        case bluetoothAutoPlay = "auto_play_on_bluetooth_connection"
         case loudnessNormalization = "loudness_normalization"
+        case loudnessOffOnSpeaker = "loudness_off_on_speaker"
         case dolbyAtmos = "dolby_atmos"
         /// Android's on/off switch for "Direct source stream" (on is Always). Still written beside
         /// ``directSourceStream`` so a backup restores on Android and older builds; read only
@@ -27,6 +42,11 @@ extension AppSettings {
         case directSourceStreamLegacy = "direct_source_stream"
         case directSourceStream = "direct_source_stream_mode"
         case spatialAudio = "spatial_audio"
+        case karaokeFeature = "karaoke_feature"
+        case karaokeVocals = "karaoke_vocal_level"
+        case karaokeDrums = "karaoke_drums_level"
+        case karaokeBass = "karaoke_bass_level"
+        case karaokeInstruments = "karaoke_other_level"
         case playbackSpeed = "playback_speed"
         case autoplay = "autoplay"
         case shuffleEnabled = "shuffle_enabled"
@@ -37,6 +57,8 @@ extension AppSettings {
         case smartVersionAlignment = "smart_version_alignment"
         case showBestPart = "show_best_part"
         case audioCacheLimitBytes = "audio_cache_limit_bytes"
+        case filterNonMusicAudio = "filter_non_music_audio"
+        case showCacheFolder = "show_cache_folder"
 
         // Equalizer
         case equalizerEnabled = "equalizer_enabled"
@@ -49,25 +71,47 @@ extension AppSettings {
 
         // Appearance and player
         case themeMode = "theme_mode"
+        case playerTheme = "player_theme"
+        case showListenTogetherButton = "show_listen_together_button"
         case showNerdStats = "show_nerd_stats"
         case reduceAnimation = "reduce_animation"
         case reduceDynamicBlur = "reduce_dynamic_blur"
         case hideVolumeBar = "hide_volume_bar"
+        case hidePlayerHandle = "hide_player_handle"
+        case keepScreenOn = "keep_screen_on"
+        case hideStatusBarInPlayer = "hide_status_bar_in_player"
         case showQueueHistory = "show_queue_history"
         case hideSongStatus = "hide_song_status"
+        case hideTopPicks = "hide_top_picks"
+        case homeLayout = "home_layout"
+        case homeSpeedDial = "home_speed_dial"
+        case hideHomeChips = "hide_home_chips"
+        case hideRecents = "hide_recents"
+        case hideHomeVideos = "hide_home_videos"
+        case hideHomeMoods = "hide_home_moods"
+        case squareVideoThumbnails = "square_video_thumbnails"
         case fullBleedArtwork = "full_bleed_artwork"
+        case portraitCoverArt = "portrait_cover_art"
+        case fullBleedDetailArtwork = "full_bleed_detail_artwork"
         case legacyMeshGradient = "legacy_mesh_gradient"
+        case showTotalDuration = "show_total_duration"
         case lastPlayerScreen = "last_player_screen"
 
         // Canvas
         case animatedCanvas = "animated_canvas"
+        case disableArtistVideo = "disable_artist_video"
+        case signatureAPIEnabled = "signature_api_enabled"
+        case signatureAPIURL = "signature_api_url"
         case canvasOverCellular = "canvas_over_cellular"
         case spotifyCanvasAutoHide = "spotify_canvas_auto_hide"
         case prioritizeSpotifyCanvas = "prioritize_spotify_canvas"
+        case disableSpotifyCanvas = "disable_spotify_canvas"
 
         // Lyrics
         case syncedLyrics = "synced_lyrics"
+        case hideLyricsPreview = "hide_lyrics_preview"
         case lyricsBlur = "lyrics_blur"
+        case lyricsCanvasBlurRadius = "lyrics_canvas_blur_radius"
         case lyricsOffsetMs = "lyrics_offset_ms"
         case translationLanguage = "translation_language"
         case lyricsSources = "lyrics_sources"
@@ -79,6 +123,11 @@ extension AppSettings {
         case replayGenres = "replay_genres"
         case localMusicSort = "local_music_sort"
         case downloadedMusicSort = "downloaded_music_sort"
+        case cachedMusicSort = "cached_music_sort"
+        case cachedMusicOrder = "cached_music_order"
+        case cachedMusicViewType = "cached_music_view_type"
+        case localMusicOrder = "local_music_order"
+        case downloadedMusicOrder = "downloaded_music_order"
         case librarySort = "library_sort"
         case detailSongSorts = "detail_song_sorts"
         case localMusicViewType = "local_music_view_type"
@@ -86,6 +135,8 @@ extension AppSettings {
         case homeRecentsViewType = "home_recents_view_type"
         case pinnedPlaylists = "pinned_playlists"
         case searchHistory = "search_history"
+        case searchVideoIDs = "search_video_ids"
+        case addonSearchHistory = "addon_search_history"
 
         // Network libraries (passwords are credentials, not here)
         case webdavUrl = "webdav_url"
@@ -129,6 +180,9 @@ extension AppSettings {
         case lastVersionCode = "last_version_code"
         case keepDiagnosticLog = "keep_diagnostic_log"
         case sendCrashReports = "send_crash_reports"
+        case localMusicFolderBookmark = "local_music_folder_bookmark"
+        case localMusicFolderName = "local_music_folder_name"
+        case localMusicMediaLibraryEnabled = "local_music_media_library_enabled"
 
         enum Kind {
             case bool, int, long, float, string
@@ -137,23 +191,27 @@ extension AppSettings {
         var kind: Kind {
             switch self {
             case .upgradeLengthSlackSeconds, .crossfadeSeconds, .repeatMode, .equalizerToneX,
-                 .equalizerToneY, .lyricsOffsetMs, .scrobbleMinDuration, .scrobbleDelaySeconds,
+                 .equalizerToneY, .lyricsCanvasBlurRadius, .lyricsOffsetMs, .scrobbleMinDuration, .scrobbleDelaySeconds,
                  .lastVersionCode:
                 return .int
             case .audioCacheLimitBytes:
                 return .long
-            case .playbackSpeed, .equalizerBalance, .scrobbleDelayPercent:
+            case .karaokeVocals, .karaokeDrums, .karaokeBass, .karaokeInstruments,
+                 .playbackSpeed, .equalizerBalance, .scrobbleDelayPercent:
                 return .float
             case .audioQualityLegacy, .audioQualityWifi, .audioQualityCellular, .downloadQuality,
-                 .directSourceStream, .automixPerformanceMode, .equalizerMode, .equalizerBands, .themeMode,
+                 .youtubeAudioCodec, .directSourceStream, .automixPerformanceMode, .equalizerMode, .equalizerBands, .themeMode,
+                 .playerTheme,
                  .lastPlayerScreen, .translationLanguage, .lyricsSources, .lyricsSourcesSeen,
-                 .lyricsSourceOrder, .localMusicSort, .downloadedMusicSort, .librarySort,
+                 .lyricsSourceOrder, .localMusicSort, .downloadedMusicSort, .localMusicOrder,
+                 .downloadedMusicOrder, .cachedMusicSort, .cachedMusicOrder, .cachedMusicViewType, .librarySort,
                  .detailSongSorts, .localMusicViewType, .downloadedMusicViewType,
-                 .homeRecentsViewType, .pinnedPlaylists, .searchHistory, .webdavUrl,
+                 .homeLayout, .homeRecentsViewType, .pinnedPlaylists, .syncedPlaylistIds, .searchHistory,
+                 .searchVideoIDs, .addonSearchHistory, .webdavUrl, .signatureAPIURL,
                  .webdavUsername, .smbHost, .smbShare, .smbBasePath, .smbUsername, .lastfmUsername,
                  .lastfmEndpoint, .discordUsername, .discordName, .discordAvatar, .discordStatus,
                  .discordActivityType, .discordActivityName, .discordButton1Text,
-                 .discordButton2Text:
+                 .discordButton2Text, .localMusicFolderBookmark, .localMusicFolderName:
                 return .string
             default:
                 return .bool
@@ -162,7 +220,16 @@ extension AppSettings {
 
         /// Describes *this device* rather than the configuration, so it is neither exported nor
         /// overwritten by an import (Android's `DEVICE_LOCAL`).
-        var isDeviceLocal: Bool { self == .lastVersionCode || self == .keepDiagnosticLog || self == .sendCrashReports }
+        var isDeviceLocal: Bool {
+            switch self {
+            case .sendCrashReports,
+                 .lastVersionCode, .keepDiagnosticLog, .signatureAPIEnabled, .signatureAPIURL,
+                 .localMusicFolderBookmark, .localMusicFolderName, .localMusicMediaLibraryEnabled:
+                return true
+            default:
+                return false
+            }
+        }
     }
 
     /// Credentials: kept in the Keychain (``CredentialStoring``), never in `UserDefaults`, and so

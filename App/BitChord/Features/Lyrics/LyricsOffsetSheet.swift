@@ -58,6 +58,8 @@ struct LyricsOffsetControl {
 /// is that control on iOS, so the handle is the sheet's drag indicator. Like every player drawer
 /// it is dark whatever the app theme — it rises over the player.
 struct LyricsOffsetSheet: View {
+    var tintWash: Color? = nil
+    @State private var contentHeight: CGFloat = 360
     @Environment(AppSettings.self) private var settings
     @Environment(LyricsSession.self) private var injectedSession: LyricsSession?
     @Environment(AppModel.self) private var app: AppModel?
@@ -144,12 +146,14 @@ struct LyricsOffsetSheet: View {
             .padding(.horizontal, 16)
             .padding(.top, 22)
             .padding(.bottom, 20)
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { contentHeight = $0 }
         }
         .scrollBounceBehavior(.basedOnSize)
         .frame(maxWidth: 640)
         .environment(\.colorScheme, .dark)
         .presentationDragIndicator(.visible)
-        .presentationBackground { PlayerDrawerBackground() }
+        .presentationDetents([.height(contentHeight)])
+        .presentationBackground { PlayerDrawerBackground().overlay(tintWash?.opacity(0.18)) }
         // A container: without this the identifier lands on every child and hides theirs.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("lyrics.offsetSheet")
@@ -213,8 +217,8 @@ struct PlayerDrawerBackground: View {
             if settings.reduceDynamicBlur {
                 Color(red: 0x12 / 255, green: 0x12 / 255, blue: 0x12 / 255)
             } else {
-                Rectangle().fill(.regularMaterial)
-                Color(red: 0x12 / 255, green: 0x12 / 255, blue: 0x12 / 255).opacity(0.9)
+                ScrubbedBlurView(style: .dark, intensity: 0.48)
+                Color(red: 0x12 / 255, green: 0x12 / 255, blue: 0x12 / 255).opacity(0.72)
             }
         }
         .environment(\.colorScheme, .dark)

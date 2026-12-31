@@ -1,3 +1,8 @@
+// Swift adaptation of AndroidX Palette and Target for BitChord for iOS.
+// Copyright 2018 The Android Open Source Project
+// Licensed under the Apache License, Version 2.0. See LICENSES/Apache-2.0.txt.
+// Distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND.
+
 import CoreGraphics
 import Foundation
 

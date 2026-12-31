@@ -214,6 +214,115 @@ final class YouTubeAccountManagerTests: XCTestCase {
         XCTAssertEqual(changes.count, 2)
     }
 
+    /// The account menu lists the other login's Brand channels without anyone asking for them.
+    func testSwitchingToAnotherLoginListsItsChannelsAsThatLogin() async throws {
+        await seedTwoAccounts()
+        try stub.on("account/accounts_list", fixture: "signed_in/accounts_list.json")
+        await manager.selectProfile(accountId: "b", profileId: "SESSION_C")
+        await waitUntil { self.manager.channels.count == 2 }
+        XCTAssertEqual(stub.requests(to: "account/accounts_list").map { $0.value(forHTTPHeaderField: "Cookie") }, [Self.cookieB])
+        XCTAssertEqual(manager.listenerKey, "b:SESSION_C")
+        XCTAssertEqual(store.sessions.first { $0.accountId == "b" }?.profiles.map(\.profileId), ["SESSION_C", "SESSION_A", "113355"])
+        XCTAssertEqual(store.sessions.first { $0.accountId == "a" }?.profiles.count, 2, "the login being left keeps its own")
+    }
+
+    func testSwitchingLoginsWhileTheOldListIsOnItsWayStillListsTheNewOnes() async throws {
+        await seedTwoAccounts()
+        let list = try Fixtures.text("signed_in/accounts_list.json")
+        let held = DispatchSemaphore(value: 0)
+        stub.stub.register(host: "music.youtube.com", path: "/youtubei/v1/account/accounts_list") { request in
+            if request.value(forHTTPHeaderField: "Cookie") == Self.cookieA { _ = held.wait(timeout: .now() + 5) }
+            return .json(list)
+        }
+        let old = Task { await manager.loadChannels() }
+        await waitUntil { self.stub.requests(to: "account/accounts_list").count == 1 }
+        await manager.selectProfile(accountId: "b", profileId: "SESSION_C")
+        held.signal()
+        await old.value
+        XCTAssertEqual(stub.requests(to: "account/accounts_list").map { $0.value(forHTTPHeaderField: "Cookie") }, [Self.cookieA, Self.cookieB])
+        XCTAssertEqual(manager.channels.count, 2)
+        XCTAssertEqual(store.sessions.first { $0.accountId == "b" }?.profiles.count, 3)
+    }
+
+    /// Signs in with `cookie`, asks for the list while the account menu's answer is held back, then
+    /// lets it go. Returns whether the sign-in was accepted.
+    private func listDuringSignIn(_ cookie: String, menu: String, file: StaticString = #filePath, line: UInt = #line) async -> Bool {
+        let before = stub.requests(to: "account/accounts_list").count
+        let gate = DispatchSemaphore(value: 0)
+        stub.stub.register(host: "music.youtube.com", path: "/youtubei/v1/account/account_menu") { _ in
+            _ = gate.wait(timeout: .now() + 2)
+            return .json(menu)
+        }
+        let signIn = Task { await manager.handleWebSession(captured(cookie), mode: .signIn) }
+        await waitUntil { !self.stub.requests(to: "account/account_menu").isEmpty }
+        await manager.loadChannels()
+        XCTAssertEqual(stub.requests(to: "account/accounts_list").count, before, "nothing is listed as the candidate", file: file, line: line)
+        // Once for each try at validating, and for the details asked for after a refusal.
+        gate.signal(); gate.signal(); gate.signal()
+        return await signIn.value
+    }
+
+    func testNoListIsSavedInTheOldLoginWhileASignInIsCheckedAndRejected() async throws {
+        await seedTwoAccounts()
+        await manager.selectProfile(accountId: "b", profileId: "SESSION_C")
+        await waitUntil { !self.stub.requests(to: "account/accounts_list").isEmpty && !self.manager.channelsLoading }
+        try stub.on("account/accounts_list", fixture: "signed_in/accounts_list.json")
+
+        let accepted = await listDuringSignIn(Self.cookieA, menu: #"{"actions":[]}"#)
+        XCTAssertFalse(accepted)
+        XCTAssertEqual(manager.listenerKey, "b:SESSION_C")
+        // The login that stays gets its own list after all.
+        await waitUntil { self.manager.channels.count == 2 }
+        XCTAssertEqual(stub.requests(to: "account/accounts_list").last?.value(forHTTPHeaderField: "Cookie"), Self.cookieB)
+    }
+
+    func testTheDetailsOfASignInBeingCheckedAreNeverTheOldLogins() async throws {
+        await seedTwoAccounts()
+        let candidate = "SID=c; SAPISID=secret-c"
+        let details = try Fixtures.text("signed_in/account_menu.json")
+        let gate = DispatchSemaphore(value: 0)
+        stub.stub.register(host: "music.youtube.com", path: "/youtubei/v1/account/account_menu") { request in
+            guard request.value(forHTTPHeaderField: "Cookie") == candidate else { return .json(details) }
+            _ = gate.wait(timeout: .now() + 2)
+            return .json(#"{"actions":[]}"#)
+        }
+        let signIn = Task { await manager.handleWebSession(captured(candidate), mode: .signIn) }
+        await waitUntil { !self.stub.requests(to: "account/account_menu").isEmpty }
+        await manager.refreshAccount()
+        XCTAssertEqual(stub.requests(to: "account/account_menu").count, 1, "nothing is asked as the candidate")
+        gate.signal(); gate.signal()
+        let accepted = await signIn.value
+        XCTAssertFalse(accepted)
+        // The login that stays gets its own details after all.
+        await waitUntil { self.manager.account?.name == "Analytical Engine Radio" }
+        XCTAssertEqual(stub.requests(to: "account/account_menu").last?.value(forHTTPHeaderField: "Cookie"), Self.cookieA)
+        XCTAssertEqual(manager.listenerKey, "a:SESSION_A")
+    }
+
+    func testAnAcceptedSignInListsItsChannelsAsItselfOnly() async throws {
+        await seedTwoAccounts()
+        try stub.on("account/accounts_list", fixture: "signed_in/accounts_list.json")
+        let cookie = "SID=c; SAPISID=secret-c"
+        let accepted = await listDuringSignIn(cookie, menu: try Fixtures.text("signed_in/account_menu.json"))
+        XCTAssertTrue(accepted)
+        await waitUntil { self.manager.channels.count == 2 }
+        XCTAssertEqual(stub.requests(to: "account/accounts_list").map { $0.value(forHTTPHeaderField: "Cookie") }, [cookie])
+    }
+
+    /// Storing the list can itself select a profile; a switch made then must be able to load its own.
+    func testTheListIsNoLongerLoadingWhenItsProfilesAreStored() async throws {
+        store.replaceSessions([GoogleAccountSession(accountId: "a", cookie: Self.cookieA, profiles: [
+            YouTubeProfile(profileId: "profile:0123456789abcdef", name: "Personal"),
+        ], activeProfileId: "profile:0123456789abcdef")])
+        store.select(accountId: "a", profileId: "profile:0123456789abcdef")
+        await manager.restore()
+        try stub.on("account/accounts_list", fixture: "signed_in/accounts_list.json")
+        var loading: [Bool] = []
+        manager.onIdentityChange = { [weak self] _ in loading.append(self?.manager.channelsLoading ?? true) }
+        await manager.loadChannels()
+        XCTAssertEqual(loading, [false])
+    }
+
     func testSteppingThroughProfilesStopsAtTheEdges() async {
         await seedTwoAccounts()
         let back = await manager.stepProfile(forward: false)
@@ -275,10 +384,10 @@ final class YouTubeAccountManagerTests: XCTestCase {
         store.select(accountId: "a", profileId: "profile:0123456789abcdef")
         await manager.restore()
 
-        manager.persistDetectedProfiles([])
+        await manager.persistDetectedProfiles([])
         XCTAssertEqual(store.activeSession?.profiles.map(\.profileId), ["profile:0123456789abcdef"])
 
-        manager.persistDetectedProfiles([AccountChannel(name: "Ada", subtitle: "@ada", thumbnailUrl: nil, pageId: nil, dataSyncId: "SESSION_A", activeOnWeb: true)])
+        await manager.persistDetectedProfiles([AccountChannel(name: "Ada", subtitle: "@ada", thumbnailUrl: nil, pageId: nil, dataSyncId: "SESSION_A", activeOnWeb: true)])
         XCTAssertEqual(store.activeSession?.profiles.map(\.profileId), ["SESSION_A"])
         // The placeholder was active: the one identity Google reported takes its place.
         XCTAssertEqual(store.activeSession?.activeProfileId, "SESSION_A")
@@ -286,7 +395,7 @@ final class YouTubeAccountManagerTests: XCTestCase {
 
     func testListedChannelsKeepTheActiveIdentityEvenWhenGoogleOmitsIt() async {
         await seedTwoAccounts()
-        manager.persistDetectedProfiles([AccountChannel(name: "Other", subtitle: "", thumbnailUrl: nil, pageId: "555", dataSyncId: "555", activeOnWeb: false)])
+        await manager.persistDetectedProfiles([AccountChannel(name: "Other", subtitle: "", thumbnailUrl: nil, pageId: "555", dataSyncId: "555", activeOnWeb: false)])
         XCTAssertEqual(store.sessions.first?.profiles.map(\.profileId), ["SESSION_A", "113355", "555"])
         XCTAssertEqual(store.sessions.first?.activeProfileId, "SESSION_A")
     }

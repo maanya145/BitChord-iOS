@@ -5,6 +5,19 @@ import Foundation
 // StreamResolver.Stream, SourceStream (data/sources/MusicSource.kt), StreamRequest and
 // SourceResolver.requestForNow/requestForDownload. The app wires a concrete StreamResolving in.
 
+/// A source cannot serve the recording. Other enabled sources may still have it.
+public protocol AudioSourceUnavailable: LocalizedError {}
+
+/// The resolver exhausted the current audio choices. A fresh user request can try again.
+public struct AudioSourcesExhausted: AudioSourceUnavailable {
+    public let message: String
+    public var errorDescription: String? { message }
+
+    public init(_ message: String) {
+        self.message = message
+    }
+}
+
 /// Where a resolved stream's bytes come from.
 public enum StreamOrigin: String, Codable, Hashable, Sendable, CaseIterable {
     /// googlevideo, via the Innertube player endpoint.
@@ -143,6 +156,8 @@ public struct StreamRequest: Codable, Hashable, Sendable {
 
     public var tier: Tier
     public var purpose: Purpose
+    /// Set by download workers that can repackage YouTube Opus. Older callers expect AAC.
+    public var youtubeDownloadCodec: YouTubeAudioCodec?
     /// Which kinds of source may answer. YouTube is always permitted for playback: it is what a cap
     /// applies to, and the only source that can answer when the others are skipped.
     public var permittedSources: Set<SourceKind>

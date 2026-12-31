@@ -1,3 +1,4 @@
+import BitChordCore
 import SwiftUI
 import UIKit
 
@@ -17,6 +18,8 @@ enum Haptic: String, CaseIterable, Hashable {
     case toggleOn
     /// Switching it back off: the same pair mirrored.
     case toggleOff
+    /// A heavy story reveal landing on beat.
+    case slam
     /// Forward through the queue: an accelerating triplet.
     case skipNext
     /// Backward: the triplet reversed.
@@ -51,6 +54,7 @@ enum Haptic: String, CaseIterable, Hashable {
         case .resume: return [Beat(style: .soft, intensity: 0.5, delay: 0), Beat(style: .medium, intensity: 0.9, delay: 0.04)]
         case .pause: return [Beat(style: .medium, intensity: 0.9, delay: 0), Beat(style: .soft, intensity: 0.4, delay: 0.04)]
         case .expand: return [Beat(style: .soft, intensity: 0.6, delay: 0), Beat(style: .soft, intensity: 0.8, delay: 0.05)]
+        case .slam: return [Beat(style: .heavy, intensity: 1.0, delay: 0)]
         }
     }
 }
@@ -72,6 +76,7 @@ final class Haptics {
     private var generators: [UIImpactFeedbackGenerator.FeedbackStyle: UIImpactFeedbackGenerator] = [:]
 
     func play(_ haptic: Haptic) {
+        guard AppSettings.shared.hapticFeedbackEnabled else { return }
         played.append(haptic)
         if played.count > 32 { played.removeFirst(played.count - 32) }
         guard isMotorEnabled else { return }
@@ -83,6 +88,7 @@ final class Haptics {
                 generator.impactOccurred(intensity: beat.intensity)
             } else {
                 DispatchQueue.main.asyncAfter(deadline: .now() + at) {
+                    guard self.isMotorEnabled, AppSettings.shared.hapticFeedbackEnabled else { return }
                     generator.impactOccurred(intensity: beat.intensity)
                 }
             }
@@ -95,5 +101,14 @@ final class Haptics {
         made.prepare()
         generators[style] = made
         return made
+    }
+}
+
+extension View {
+    /// SwiftUI selection feedback bypasses the impact generators above.
+    @MainActor
+    func selectionHaptic<Trigger: Equatable>(trigger: Trigger) -> some View {
+        let enabled = AppSettings.shared.hapticFeedbackEnabled
+        return sensoryFeedback(.selection, trigger: trigger) { _, _ in enabled }
     }
 }
