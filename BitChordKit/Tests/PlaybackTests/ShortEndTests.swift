@@ -242,6 +242,53 @@ final class ShortEndTests: EngineTestCase {
         XCTAssertNil(h.engine.lastError)
     }
 
+    /// Automix cues the next song past the fragments that were in when it was opened for the queue.
+    /// With the rest on disk by then it plays from the cue: it came in silent, stuck at the last of
+    /// the fragments it knew.
+    func testABlendCuedPastWhatWasInWhenTheCopyWasOpenedPlaysFromItsCue() async throws {
+        let (second, source, firstSeconds) = try await arrivingCopy(id: "cued-past")
+        let first = try tone(60, frequency: 660, name: "cued-past-first")
+        let h = harness(queue: [first, second])
+        let planner = FixedPlanner(spec: TransitionSpec(startTime: 50, overlap: 2, incomingCueTime: 7))
+        h.engine.transitionPlanner = planner
+        h.engine.automixEnabled = true
+        h.engine.load(first, playWhenReady: true)
+        let deck = h.engine.deck(h.engine.activeDeckID)
+        await waitUntil("preloaded", timeout: 40) { deck.queued?.item.id == second.id }
+        source.openGate()
+        let asset = try XCTUnwrap(deck.queued?.asset)
+        try await AudioStreamCache.fetchAhead(of: asset, at: 0, of: 12, ahead: 12, stallLimit: .seconds(20))
+        let isWhole = await AudioStreamCache.isWhole(asset)
+        XCTAssertTrue(isWhole)
+
+        h.engine.seek(to: 45)
+        await waitUntil("the blend", timeout: 20) { h.engine.currentItem?.id == second.id }
+        XCTAssertEqual(h.delegate.changes.last?.reason, .crossfade)
+        XCTAssertGreaterThanOrEqual(h.engine.position, 6.5, "it came in at its cue, not at \(firstSeconds) s")
+        let at = h.engine.position
+        await waitUntil("playing on", timeout: 10) { h.engine.position > at + 1 }
+        XCTAssertNil(h.engine.lastError)
+    }
+
+    /// The same with the rest still on its way: no blend into silence. The song follows from its top.
+    func testABlendCuedAtAudioStillOnItsWayIsGivenUpAndTheSongFollowsFromItsTop() async throws {
+        let (second, _, firstSeconds) = try await arrivingCopy(id: "cued-missing")
+        let first = try tone(60, frequency: 660, name: "cued-missing-first")
+        let h = harness(queue: [first, second])
+        let planner = FixedPlanner(spec: TransitionSpec(startTime: 54, overlap: 2, incomingCueTime: 7))
+        h.engine.transitionPlanner = planner
+        h.engine.automixEnabled = true
+        h.engine.load(first, playWhenReady: true)
+        let deck = h.engine.deck(h.engine.activeDeckID)
+        await waitUntil("preloaded", timeout: 40) { deck.queued?.item.id == second.id }
+
+        h.engine.seek(to: 49)
+        await waitUntil("the next song", timeout: 30) { h.engine.currentItem?.id == second.id && h.engine.position > 0.3 }
+        XCTAssertEqual(h.delegate.changes.last?.reason, .ended)
+        XCTAssertLessThanOrEqual(h.engine.position, firstSeconds + 0.1)
+        XCTAssertNil(h.engine.lastError)
+    }
+
     /// Where a segment's `moof` starts: what precedes it means nothing mid-file, as in
     /// `SegmentedAudioSource`.
     private func moofOffset(in data: Data) throws -> Int {

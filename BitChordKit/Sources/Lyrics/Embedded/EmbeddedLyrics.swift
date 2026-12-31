@@ -32,7 +32,7 @@ public enum EmbeddedLyrics {
     public static func lyrics(forFileAt url: URL) async -> [LyricLine]? {
         await Task.detached(priority: .utility) {
             // A download from an earlier build may carry an instrumental's notice as its lyrics.
-            guard let raw = read(url), let found = lines(raw), !found.isInstrumentalNotice else { return nil }
+            guard let field = readField(url), let found = lines(field.text, embedded: field.isPrivate), !found.isInstrumentalNotice else { return nil }
             // The same last pass the network sources get, so a downloaded track and a
             // streamed one draw their backing vocals the same way.
             return found.withBackgroundVocals().holdingClippedLastWords()
@@ -42,8 +42,8 @@ public enum EmbeddedLyrics {
     /// `raw` as lines: LRC where it is stamped, else the words as plain untimed lines, which is
     /// how most taggers store lyrics and what an MP3's `USLT` usually holds. Nil when there is
     /// nothing to show.
-    static func lines(_ raw: String) -> [LyricLine]? {
-        let synced = LRCFormat.parse(raw)
+    static func lines(_ raw: String, embedded: Bool = true) -> [LyricLine]? {
+        let synced = LRCFormat.parse(raw, embedded: embedded)
         if synced.contains(where: { !$0.text.kIsBlank }) { return synced }
         // An LRC header with no stamped lines under it (`[ar:…]`, `[length:…]`) is metadata,
         // not words to sing.
@@ -54,23 +54,27 @@ public enum EmbeddedLyrics {
     }
 
     /// The raw LRC text for the file, preferring this app's word-timed field.
-    static func read(_ url: URL) -> String? {
+    static func read(_ url: URL) -> String? { readField(url)?.text }
+
+    private typealias Field = (text: String, isPrivate: Bool)
+
+    private static func readField(_ url: URL) -> Field? {
         guard url.isFileURL else { return nil }
-        if let sidecar = sidecar(path: url.path) { return sidecar }
+        if let sidecar = sidecar(path: url.path) { return (sidecar, true) }
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
         guard let head = try? handle.read(upToCount: maxTagBytes) else { return nil }
-        if let found = fromBytes(head) { return found }
+        if let found = field(from: head) { return found }
         // A file longer than the window can keep its tags past it: an m4a written without the
         // faststart pass has `moov` after `mdat`, and Matroska appends tags after the audio.
-        guard head.count == maxTagBytes, let found = fromBeyondHead(handle, head: head), !found.kIsBlank else { return nil }
+        guard head.count == maxTagBytes, let found = fromBeyondHead(handle, head: head), !found.text.kIsBlank else { return nil }
         return found
     }
 
     /// The lyrics when the container's tags lie past the first `maxTagBytes`: `moov` found by
     /// stepping box to box through the file, or the last `maxTagBytes` of a Matroska file.
     /// FLAC is not tried: its comment block is part of the metadata that opens the file.
-    private static func fromBeyondHead(_ handle: FileHandle, head: Data) -> String? {
+    private static func fromBeyondHead(_ handle: FileHandle, head: Data) -> Field? {
         let start = [UInt8](head.prefix(16))
         do {
             let fileSize = try handle.seekToEnd()
@@ -88,7 +92,7 @@ public enum EmbeddedLyrics {
 
     /// Walks the top-level boxes by their headers alone (the audio is never read) to `moov`,
     /// then reads that one box.
-    private static func moovBeyondHead(_ handle: FileHandle, fileSize: UInt64) throws -> String? {
+    private static func moovBeyondHead(_ handle: FileHandle, fileSize: UInt64) throws -> Field? {
         var position: UInt64 = 0
         // A real file has a handful of top-level boxes; the cap keeps a hostile one from
         // turning this into a long walk.
@@ -139,9 +143,11 @@ public enum EmbeddedLyrics {
 
     /// The raw LRC text in `head`, whichever of the four containers it is. Split out so the
     /// parsing can be tested against bytes a tagger just produced.
-    public static func fromBytes(_ head: Data) -> String? {
+    public static func fromBytes(_ head: Data) -> String? { field(from: head)?.text }
+
+    private static func field(from head: Data) -> Field? {
         let bytes = [UInt8](head)
-        let found: String?
+        let found: Field?
         if bytes.starts(with: flacMagic) {
             found = flac(bytes)
         } else if bytes.starts(with: matroskaMagic) {
@@ -149,11 +155,11 @@ public enum EmbeddedLyrics {
         } else if isMP4(bytes) {
             found = mp4(bytes)
         } else if bytes.starts(with: id3Magic) {
-            found = id3(bytes)
+            found = (ID3Lyrics.read(bytes) ?? id3(bytes)).map { ($0, false) }
         } else {
             found = nil
         }
-        guard let found, !found.kIsBlank else { return nil }
+        guard let found, !found.text.kIsBlank else { return nil }
         return found
     }
 
@@ -162,12 +168,12 @@ public enum EmbeddedLyrics {
     /// The `©lyr` atom's text, or this app's freeform one where present. The search is scoped
     /// to `moov` rather than the whole file: a four-byte pattern turns up in audio data often
     /// enough that scanning everything would eventually read a frame as a tag.
-    private static func mp4(_ bytes: [UInt8]) -> String? {
+    private static func mp4(_ bytes: [UInt8]) -> Field? {
         guard let moov = topLevelBox(bytes, type: "moov") else { return nil }
         // Exclusive, and deliberately so: the lyrics are the last item written into `ilst`,
         // so their value ends exactly on `moov`'s own end.
-        return ilstText(bytes, from: moov.lowerBound, endExclusive: moov.upperBound, freeform: true)
-            ?? ilstText(bytes, from: moov.lowerBound, endExclusive: moov.upperBound, freeform: false)
+        return ilstText(bytes, from: moov.lowerBound, endExclusive: moov.upperBound, freeform: true).map { ($0, true) }
+            ?? ilstText(bytes, from: moov.lowerBound, endExclusive: moov.upperBound, freeform: false).map { ($0, false) }
     }
 
     /// The bounds of a top-level box. `moov` may come after `mdat` in a file written without
@@ -225,7 +231,7 @@ public enum EmbeddedLyrics {
     /// The `LYRICS` (or word-lyrics) comment out of the `VORBIS_COMMENT` block. Every length
     /// in that block is **little-endian** — it reuses Ogg Vorbis' layout, the one part of
     /// FLAC that isn't big-endian.
-    private static func flac(_ bytes: [UInt8]) -> String? {
+    private static func flac(_ bytes: [UInt8]) -> Field? {
         var position = flacMagic.count
         while position + 4 <= bytes.count {
             let flags = Int(bytes[position])
@@ -239,7 +245,7 @@ public enum EmbeddedLyrics {
         return nil
     }
 
-    private static func vorbisComment(_ bytes: [UInt8], start: Int, end: Int) -> String? {
+    private static func vorbisComment(_ bytes: [UInt8], start: Int, end: Int) -> Field? {
         var position = start
         func u32() -> Int? {
             if position + 4 > end { return nil }
@@ -251,7 +257,7 @@ public enum EmbeddedLyrics {
         guard let vendor = u32(), vendor >= 0 else { return nil }
         position += vendor
         guard let count = u32() else { return nil }
-        var plain: String?
+        var plain: Field?
         for _ in 0..<max(0, min(count, 4_096)) {
             guard let length = u32(), length >= 0, position + length <= end else { return plain }
             let entry = String(decoding: bytes[position..<(position + length)], as: UTF8.self)
@@ -260,8 +266,8 @@ public enum EmbeddedLyrics {
             let value = entry.kSubstringAfter("=", missing: "")
             // This app's own field wins outright; the standard one is held in case it turns
             // out to be the only one there.
-            if name == LRCFormat.wordLyricsField && !value.kIsBlank { return value }
-            if name == "LYRICS" && plain == nil && !value.kIsBlank { plain = value }
+            if name == LRCFormat.wordLyricsField && !value.kIsBlank { return (value, true) }
+            if name == "LYRICS" && plain == nil && !value.kIsBlank { plain = (value, false) }
         }
         return plain
     }
@@ -273,8 +279,8 @@ public enum EmbeddedLyrics {
     /// mean parsing every cluster of audio. The name is matched inside a `TagName` element
     /// and the value read out of the `TagString` that follows, so this is reading tag
     /// structure rather than guessing at loose bytes.
-    private static func matroska(_ bytes: [UInt8]) -> String? {
-        var plain: String?
+    private static func matroska(_ bytes: [UInt8]) -> Field? {
+        var plain: Field?
         for name in [LRCFormat.wordLyricsField, "LYRICS"] {
             let needle = Array(name.utf8)
             var from = 0
@@ -291,8 +297,8 @@ public enum EmbeddedLyrics {
                 if size.value <= 0 || valueAt + size.value > bytes.count { continue }
                 let value = String(decoding: bytes[valueAt..<(valueAt + size.value)], as: UTF8.self)
                 if value.kIsBlank { continue }
-                if name == LRCFormat.wordLyricsField { return value }
-                if plain == nil { plain = value }
+                if name == LRCFormat.wordLyricsField { return (value, true) }
+                if plain == nil { plain = (value, false) }
             }
         }
         return plain

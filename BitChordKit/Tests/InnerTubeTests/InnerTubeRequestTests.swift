@@ -91,6 +91,31 @@ final class InnerTubeRequestTests: XCTestCase {
         }
     }
 
+    func testBrowseUsesEnglishForAnUnsupportedLanguageAndKeepsTraditionalChinese() async throws {
+        for (locale, language) in [("yue-Hant-HK", "en"), ("zh-Hant-TW", "zh")] {
+            let client = InnerTubeClient(session: stub.stub.makeSession(), language: {
+                InnerTubeLocale.language(for: locale)
+            })
+            _ = try await client.browse("FEmusic_home")
+
+            let request = try XCTUnwrap(stub.requests(to: "browse").last)
+            let url = try XCTUnwrap(request.url)
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+            XCTAssertEqual(query?.first(where: { $0.name == "hl" })?.value, language)
+            XCTAssertEqual(InnerTubeStub.body(of: request).o("context").o("client").s("hl"), language)
+        }
+    }
+
+    func testSearchUsesEnglishForAnUnsupportedLanguage() async throws {
+        stub.on("search", "{}")
+        let client = stub.makeClient()
+        for (locale, language) in [("nn-NO", "en"), ("yue-Hant-HK", "en"), ("pt-BR", "pt"), ("zh-Hant-TW", "zh-TW")] {
+            _ = try await client.search("hello", language: locale)
+            let request = try XCTUnwrap(stub.requests(to: "search").last)
+            XCTAssertEqual(InnerTubeStub.body(of: request).o("context").o("client").s("hl"), language, locale)
+        }
+    }
+
     func testContinuationsCarryTheTokenInTheBodyAndTheQuery() async throws {
         stub.on("search", "{}")
         let client = stub.makeClient()
@@ -138,7 +163,7 @@ final class InnerTubeRequestTests: XCTestCase {
         }
         let body = InnerTubeStub.body(of: request)
         XCTAssertNil(body.o("context").o("user").s("onBehalfOfUser"))
-        XCTAssertEqual(body.o("context").o("client").s("hl"), "en", "anonymous lookups are asked in English, as on Android")
+        XCTAssertEqual(body.o("context").o("client").s("hl"), "de", "anonymous typeahead keeps the configured search language")
         XCTAssertEqual(body.s("query"), "perf")
         XCTAssertTrue(stub.stub.requests(toPath: "/").isEmpty, "an anonymous request has no reason to read the session's shell")
     }

@@ -97,9 +97,17 @@ public final class NetworkMonitor: NetworkStatusProviding, Observable, @unchecke
         }
     }
 
-    /// Stops watching. The last status stays readable.
+    /// Stops watching and ends every open stream, so a task in `for await status in
+    /// statusUpdates()` finishes instead of waiting on a monitor that will never speak again. The
+    /// last status stays readable.
     public func cancel() {
         monitor.cancel()
+        let open = lock.withLock { () -> [AsyncStream<NetworkStatus>.Continuation] in
+            let values = Array(continuations.values)
+            continuations.removeAll()
+            return values
+        }
+        open.forEach { $0.finish() }
     }
 
     private func publish(_ status: NetworkStatus) {

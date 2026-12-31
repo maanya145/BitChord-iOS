@@ -38,6 +38,25 @@ final class UpgradeSwapTests: EngineTestCase {
         XCTAssertEqual(landed.skew, 0, accuracy: 0.04, "the copy began \(Int(landed.skew * 1_000)) ms off the playhead (negative: a repeat)")
     }
 
+    /// An upgrade that arrives while the song is on its way back from a blend's speed. Changing the
+    /// playing copy's speed is a hole in the sound; the better copy comes in at the right one anyway.
+    func testAnUpgradeDuringTheReturnFromABlendsSpeedLeavesThePlayingCopyAlone() async throws {
+        let current = try tone(20, frequency: 440, name: "swap-stretched")
+        let better = PlayableItem.file(try ToneFile.tone(20, frequency: 660, in: directory, name: "swap-stretched-better"), id: "swap-stretched-better")
+        let h = harness(queue: [current])
+        h.engine.load(current, playWhenReady: true)
+        await waitUntil("playing", timeout: 10) { h.engine.isPlaying && h.engine.position > 0.5 }
+        let stretched = h.engine.active
+        stretched.rate = 1.1
+        h.engine.settleRate()
+
+        h.engine.replaceCurrent(with: better)
+        XCTAssertEqual(stretched.rate, 1.1, accuracy: 0.001, "not touched while it is heard")
+        await waitUntil("the copy is swapped in", timeout: 20) { h.engine.currentItem?.id == better.id }
+        XCTAssertEqual(try XCTUnwrap(h.engine.lastSwap, "cut, not crossed over").skew, 0, accuracy: 0.04)
+        XCTAssertEqual(h.engine.active.rate, 1)
+    }
+
     /// A copy whose server never answers used to hold the standby deck, and every crossfade with
     /// it, until the open gave up on its own; and then the swap cut over to it, trading sound for
     /// silence. The open is bounded by the swap's deadline, and the playing copy carries on.

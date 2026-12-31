@@ -51,6 +51,11 @@ enum SocialDebugLaunch {
         if open.hasPrefix("shareCard:"), let n = Int(open.dropFirst(10)) { return ReplayShareRequest(page: ReplayStoryPage(rawValue: n)) }
         return nil
     }
+
+    static var yearSlideIndex: Int? {
+        guard let open, open.hasPrefix("yearStory:") else { return open == "yearStory" ? 0 : nil }
+        return Int(open.dropFirst(10))
+    }
 }
 
 // MARK: - Sample Replay
@@ -97,6 +102,30 @@ enum SocialSamples {
             busiestDay: "2026-08-14", busiestDayMs: 5_400_000,
             distinctSongs: 42, distinctArtists: 17, distinctAlbums: 23, since: "2025-03"
         )
+    }
+
+    static func yearModel() -> ReplayYearModel {
+        let sum = summary(period: .thisYear)
+        let dayMs: [String: Int64] = [
+            "2026-02-11": 1_200_000,
+            "2026-05-03": 2_400_000,
+            "2026-08-14": 5_400_000,
+            "2026-11-26": 3_100_000,
+            "2026-12-03": 1_800_000,
+        ]
+        let monthTops: [ReplayMonthTop] = [3, 6, 8, 11, 12].compactMap { m in
+            sum.songs.indices.contains(m % sum.songs.count)
+                ? ReplayMonthTop(month: ReplayMonth(year: 2026, month: m), song: sum.songs[m % sum.songs.count])
+                : nil
+        }
+        let data = ReplayYearData(
+            year: 2026,
+            summary: sum,
+            dayMs: dayMs,
+            monthTops: monthTops,
+            busiestDaySong: sum.songs.first?.song
+        )
+        return ReplayYearModel(data: data)
     }
 
     static let members = [

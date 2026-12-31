@@ -1,4 +1,5 @@
 import BitChordCore
+import Canvas
 import SwiftUI
 import Theming
 
@@ -43,6 +44,17 @@ struct PlayerMeshBackdrop: View {
             }
             .blur(radius: ArtworkMeshBackdropStyle.blurRadius(reduceDynamicBlur: reduceBlur), opaque: true)
             .overlay(PlayerScrimGradient(stops: ArtworkMeshBackdropStyle.scrimStops))
+            .overlay {
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0.45),
+                        .init(color: .black.opacity(0.24), location: 1),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .allowsHitTesting(false)
+            }
         }
         .accessibilityHidden(true)
         .onChange(of: mesh, initial: true) { _, next in
@@ -159,6 +171,40 @@ struct PlayerArtworkBlurBackdrop: View {
                   !Task.isCancelled, let made = pixels.makeCGImage() else { return }
             image = made
             shownURL = url
+        }
+    }
+}
+
+/// Full-screen looping Canvas backdrop behind fullscreen lyrics with adjustable blur and contrast scrim.
+struct PlayerCanvasBlurBackdrop: View {
+    let canvas: CanvasArtwork
+    let isPlaying: Bool
+    var pausedForTransition = false
+    var blurRadius: CGFloat
+
+    @State private var rendered = false
+
+    var body: some View {
+        GeometryReader { proxy in
+            PlayerCanvasView(
+                canvas: canvas,
+                isPlaying: isPlaying,
+                pausedForTransition: pausedForTransition,
+                contentMode: .fill,
+                blurRadius: blurRadius,
+                onRenderedChange: { rendered = $0 }
+            )
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .clipped()
+            .overlay(PlayerScrimGradient(stops: ArtworkBlur.scrimStops))
+            .opacity(rendered ? 1 : 0)
+            .animation(.easeOut(duration: 0.36), value: rendered)
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .onChange(of: canvas.url) {
+            rendered = false
         }
     }
 }

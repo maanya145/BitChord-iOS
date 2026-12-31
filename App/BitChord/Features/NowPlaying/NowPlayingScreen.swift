@@ -19,10 +19,12 @@ import Theming
 ///
 /// Swipe the artwork sideways to skip, down to close, up to open the queue.
 struct NowPlayingScreen: View {
+    var onSearch: () -> Void = {}
     @Environment(PlayerController.self) private var player
     @Environment(AppRouter.self) private var router
     @Environment(AppModel.self) private var app
     @Environment(AppSettings.self) private var settings
+    @Environment(\.scenePhase) private var scenePhase
 
     /// Handed the app's lyrics up front, so the first frame already shows what is loaded rather
     /// than a stand-in's loading state.
@@ -35,37 +37,77 @@ struct NowPlayingScreen: View {
     var body: some View {
         @Bindable var model = model
         GeometryReader { proxy in
+            let fullSize = CGSize(
+                width: proxy.size.width + proxy.safeAreaInsets.leading + proxy.safeAreaInsets.trailing,
+                height: proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
+            )
             ZStack {
-                if let song = player.currentSong {
-                    if NowPlayingLayout.isLandscape(proxy.size) {
-                        LandscapePlayer(song: song, model: model, size: proxy.size)
-                            .safeAreaPadding(proxy.safeAreaInsets)
-                    } else {
-                        PortraitPlayer(song: song, model: model, size: proxy.size, insets: proxy.safeAreaInsets)
+                ZStack {
+                    if let song = player.currentSong {
+                        if NowPlayingLayout.isLandscape(proxy.size) {
+                            LandscapePlayer(song: song, model: model, size: proxy.size)
+                                .safeAreaPadding(proxy.safeAreaInsets)
+                        } else {
+                            PortraitPlayer(song: song, model: model, size: proxy.size, insets: proxy.safeAreaInsets)
+                        }
                     }
                 }
+                // The window is claimed above the stage's offset, because SwiftUI resolves a safe area
+                // against where a view is drawn. The portrait player takes the insets as values and has
+                // no safe area below this line: ignoring one from inside the offset re-laid the player
+                // out as its sheet crossed the top inset, a one-frame jump of up to 27 pt in the artwork
+                // and 9 pt in the title, wherever the finger was (measured from a screen recording). The landscape
+                // player still reads them as padding, for now.
+                .dockStage()
+                .overlay {
+                    NowPlayingNotice(insets: proxy.safeAreaInsets, landscape: NowPlayingLayout.isLandscape(proxy.size))
+                }
+                .ignoresSafeArea()
+
+                PlayerSongMenuOverlayHost(
+                    song: player.currentSong,
+                    artworkImage: player.currentSong.flatMap { model.artwork.image ?? PlayerArtworkLoader.standIn(for: $0) },
+                    size: fullSize,
+                    insets: proxy.safeAreaInsets,
+                    isOpen: model.sheet == .songActions,
+                    onDismiss: {
+                        if model.sheet == .songActions { model.sheet = nil }
+                    },
+                    onAutomixOverview: { model.sheet = .mix }
+                )
             }
-            // The window is claimed above the stage's offset, because SwiftUI resolves a safe area
-            // against where a view is drawn. The portrait player takes the insets as values and has
-            // no safe area below this line: ignoring one from inside the offset re-laid the player
-            // out as its sheet crossed the top inset, a one-frame jump of up to 27 pt in the artwork
-            // and 9 pt in the title, wherever the finger was (measured from a screen recording). The landscape
-            // player still reads them as padding, for now.
-            .dockStage()
-            .ignoresSafeArea()
         }
         // The player has no text field of its own. Opened after a search in landscape on iPad, it
         // was still given the keyboard's inset and drew itself in the top half of the window.
         .ignoresSafeArea(.keyboard)
         .preferredColorScheme(.dark)
+        .statusBarHidden(settings.hideStatusBarInPlayer)
         // Capped where the fixed-height strips (caption, lyric line, credits) still hold their text;
         // the sheets presented from here are outside the cap and scale fully.
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         // A container: without this the screen identifier lands on every child and hides theirs.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("screen.nowPlaying")
-        .accessibilityAction(.escape) { router.nowPlaying.close() }
-        .sheet(item: $model.sheet) { sheet in
+        .modifier(PlayerShortcuts(
+            enabled: model.sheet == nil && !lyricsShare.picking,
+            search: onSearch,
+            lyrics: { withAnimation(NowPlayingMotion.collapse) { model.panes.toggleLyrics() } },
+            escape: {
+                if model.panes.panelOpen {
+                    withAnimation(NowPlayingMotion.collapse) { model.panes.showMain() }
+                } else {
+                    router.nowPlaying.close()
+                }
+            }
+        ))
+        .accessibilityAction(.escape) {
+            if model.sheet == .songActions {
+                model.sheet = nil
+            } else {
+                router.nowPlaying.close()
+            }
+        }
+        .sheet(item: modalSheetBinding) { sheet in
             sheetContent(sheet)
         }
         .environment(model.lyrics)
@@ -97,10 +139,13 @@ struct NowPlayingScreen: View {
         }
         .task(id: meshKey) {
             let url = PlayerArtworkLoader.url(for: player.currentSong)
-            if settings.legacyMeshGradient {
+            switch settings.playerTheme {
+            case .legacy:
                 await model.legacyPalette.load(url)
-            } else {
+            case .default:
                 await model.mesh.load(url, trackID: player.currentSong?.videoId, artPixels: ArtworkSize.player)
+            case .simple:
+                break
             }
             await model.tint.load(url, artPixels: ArtworkSize.player)
         }
@@ -109,6 +154,8 @@ struct NowPlayingScreen: View {
                 for: player.currentSong,
                 allowed: canvasAllowed,
                 spotifyFirst: settings.prioritizeSpotifyCanvas,
+                spotifyDisabled: settings.disableSpotifyCanvas,
+                saved: app.currentCanvas.saved.artwork(for: player.currentSong),
                 lookup: app.canvas
             )
         }
@@ -122,10 +169,7 @@ struct NowPlayingScreen: View {
             )
         }
         .task {
-            // The route half of the pipeline, for the output caption and sheet, while the player
-            // is up; and the party's badge, which changes about twice a party.
-            let follow = AudioOutputStatus.shared.followAudioSession()
-            defer { follow.cancel() }
+            // The party's badge changes about twice a party; audio route monitoring lives in AppModel.
             while !Task.isCancelled {
                 let state = await app.party.state
                 let badge = PlayerPartyBadge(
@@ -137,7 +181,7 @@ struct NowPlayingScreen: View {
                 try? await Task.sleep(for: .seconds(2))
             }
         }
-        .onChange(of: player.currentSong?.id) {
+        .onChange(of: trackIdentity) {
             model.trackDidChange()
         }
         // Initial too: opened mid-track, the stream already playing is what an upgrade is judged
@@ -145,9 +189,10 @@ struct NowPlayingScreen: View {
         .onChange(of: player.currentStream, initial: true) { _, stream in
             model.streamDidChange(stream, entry: player.currentSong?.queueEntryId)
         }
+        .onChange(of: shouldKeepScreenOn, initial: true) { _, keepOn in
+            UIApplication.shared.isIdleTimerDisabled = keepOn
+        }
         .onChange(of: model.panes.lyricsOpen, initial: true) { _, open in
-            // Lyrics are read continuously: hold off the screen timeout while they're up.
-            UIApplication.shared.isIdleTimerDisabled = open
             // A pick belongs to the panel and its bar: leaving the lyrics takes both away, and the
             // deck that stands down while picking comes back with the pane. Android gets the same
             // from its back handler, which is what a closed pane is here.
@@ -186,30 +231,41 @@ struct NowPlayingScreen: View {
         #endif
     }
 
+    private var modalSheetBinding: Binding<NowPlayingSheet?> {
+        Binding(
+            get: {
+                guard let sheet = model.sheet, sheet != .songActions else { return nil }
+                return sheet
+            },
+            set: { model.sheet = $0 }
+        )
+    }
+
     @ViewBuilder
     private func sheetContent(_ sheet: NowPlayingSheet) -> some View {
+        let washTint = model.tint.currentSeed(for: PlayerArtworkLoader.url(for: player.currentSong))?
+            .palette(dark: true)
+            .wash
+            .color
+
         switch sheet {
         case .output:
             AudioOutputSheet(
                 accountName: app.accounts.activeProfile?.name,
                 makePipeline: { AudioPipelineSheet.build(player: player, settings: settings) },
-                isPlaying: player.isPlaying
+                isPlaying: player.isPlaying,
+                tintWash: washTint
             )
-            .presentationDetents([.medium, .large])
-            .presentationBackground(.ultraThinMaterial)
+            .presentationBackground { PlayerSheetGlassBackdrop(tintWash: washTint) }
             .preferredColorScheme(.dark)
         case .pipeline:
             AudioPipelineSheet(pipeline: AudioPipelineSheet.build(player: player, settings: settings), isPlaying: player.isPlaying)
                 .presentationDetents([.large])
-                .presentationBackground(.ultraThinMaterial)
+                .presentationBackground { PlayerSheetGlassBackdrop(tintWash: washTint) }
+                .presentationCornerRadius(26)
                 .preferredColorScheme(.dark)
         case .songActions:
-            if let song = player.currentSong {
-                // The song menu knows it was opened from the player (the player is up and this is
-                // its track) and adds the player's rows: versions, sleep timer, lyrics offset, log.
-                SongActionsSheet(song: song)
-                    .presentationDetents([.medium, .large])
-            }
+            EmptyView()
         case .lyricsProvider:
             LyricsProviderSheet()
                 .environment(model.lyrics)
@@ -222,17 +278,28 @@ struct NowPlayingScreen: View {
                 LyricsShareSheet(request: request)
                     .id(request.id)
             }
+        case .mix:
+            MixView()
         case .app(let sheet):
             SheetDestination(sheet: sheet)
         }
     }
 
+    private var shouldKeepScreenOn: Bool {
+        settings.keepScreenOn && scenePhase == .active && router.nowPlaying.isPresented && player.isPlaying
+    }
+
+    private var trackIdentity: String {
+        guard let song = player.currentSong else { return "" }
+        return "\(song.id)|\(song.videoId)"
+    }
+
     private var meshKey: String {
-        "\(player.currentSong?.videoId ?? "")|\(player.currentSong?.thumbnailUrl ?? "")|\(settings.legacyMeshGradient)"
+        "\(player.currentSong?.videoId ?? "")|\(player.currentSong?.thumbnailUrl ?? "")|\(settings.playerTheme.rawValue)"
     }
 
     private var canvasAllowed: Bool {
-        CanvasPolicy.isAllowed(animatedCanvas: settings.animatedCanvas, canvasOverCellular: settings.canvasOverCellular, network: app.network.status)
+        app.network.status.isOnline && settings.animatedCanvasAllowed(on: app.network.status)
     }
 
     /// The track, whether its synced lyrics are in, and the setting: what the best part is worked out from.
@@ -240,9 +307,41 @@ struct NowPlayingScreen: View {
         "\(player.currentSong?.videoId ?? "")|\(model.lyrics.lines?.count ?? -1)|\(settings.showBestPart)"
     }
 
-    private var canvasKey: String {
+    private struct CanvasKey: Equatable {
+        let id: String?
+        let album: String?
+        let allowed: Bool
+        let spotifyFirst: Bool
+        let spotifyDisabled: Bool
+        let saved: CanvasArtwork?
+    }
+
+    private var canvasKey: CanvasKey {
         let song = player.currentSong
-        return "\(song?.videoId ?? "")|\(song?.albumName ?? "")|\(canvasAllowed)|\(settings.prioritizeSpotifyCanvas)"
+        return CanvasKey(id: song?.videoId, album: song?.albumName, allowed: canvasAllowed,
+                         spotifyFirst: settings.prioritizeSpotifyCanvas, spotifyDisabled: settings.disableSpotifyCanvas,
+                         saved: app.currentCanvas.saved.artwork(for: song))
+    }
+}
+
+/// Observe notices inside the overlay so their arrival and dismissal cannot resize the player.
+private struct NowPlayingNotice: View {
+    let insets: EdgeInsets
+    let landscape: Bool
+    @Environment(PlayerController.self) private var player
+
+    var body: some View {
+        let isError = player.notice?.symbol == AppSymbol.error
+        // In portrait the 32-point volume row sits directly above the bottom actions.
+        let clearance: CGFloat = landscape ? 78 : 78 + 32
+        Color.clear
+            .overlay(alignment: isError ? .top : .bottom) {
+                QueueNoticeOverlay(bottomPadding: 0)
+                    .padding(.top, isError ? insets.top + 42 : 0)
+                    .padding(.bottom, isError ? 0 : max(insets.bottom, 12) + clearance)
+                    .opacity(isError && player.playbackRestriction == player.notice?.message ? 0 : 1)
+            }
+            .allowsHitTesting(false)
     }
 }
 
@@ -280,26 +379,37 @@ private struct PortraitPlayer: View {
     var body: some View {
         let main = model.panes.pane == .main
         let moving = router.nowPlaying.isMoving
-        let hero = router.nowPlaying.isBanner(live: heroMode)
+        let hero = fillsWindow && router.nowPlaying.isBanner(live: heroMode)
         let bannerHeight = sleeveFrame == .zero ? 0 : sleeveFrame.maxY + NowPlayingLayout.artTitleGap / 2
+        // Android labels this 4:3 but draws a portrait frame, four units high for three wide.
+        // Keep the deck anchored to the original sleeve and wait for a clip's decoded aspect.
+        let portrait = hero && settings.fullBleedArtwork && settings.portraitCoverArt && !song.isVideo &&
+            (model.canvas.canvas == nil || (model.canvas.aspect > 0 && model.canvas.aspect < 1))
+        let heroHeight = portrait ? max(bannerHeight, min(size.height, size.width * 4 / 3)) : bannerHeight
+        let resize: Animation? = reduceAnimation ? nil : .timingCurve(0.4, 0, 0.2, 1, duration: 0.42)
         let spread = self.spread
         let deckShown = model.panes.deckShown(picking: lyricsShare?.picking ?? false)
         ZStack(alignment: .top) {
-            backdrop(main: main, seam: hero ? bannerHeight : 0)
+            backdrop(main: main, seam: hero ? heroHeight : 0)
+                .animation(resize, value: portrait)
                 .dockFade()
             if hero, bannerHeight > 0 {
                 PlayerHeroBanner(
                     image: artworkImage,
+                    extendsBehindTitle: heroHeight > bannerHeight,
                     canvas: main ? model.canvas.canvas : nil,
                     isPlaying: player.isPlaying,
-                    pausedForTransition: moving,
+                    pausedForTransition: moving || model.sheet != nil,
                     onCanvasRendered: { model.canvas.rendered = $0 },
+                    onCanvasAspect: { model.canvas.aspect = $0 },
                     onCanvasFrame: canvasFrameHandler(main: main)
                 )
                 .docked(
-                    open: CGRect(x: 0, y: 0, width: size.width, height: bannerHeight),
-                    shape: ArtworkShape(corner: 0, castsShadow: false, dissolves: true)
+                    open: CGRect(x: 0, y: 0, width: size.width, height: heroHeight),
+                    shape: ArtworkShape(corner: 0, castsShadow: false, dissolves: true,
+                                        fadeFraction: NowPlayingLayout.heroFadeFraction * bannerHeight / heroHeight)
                 )
+                .animation(resize, value: portrait)
                 .opacity(main ? 1 : 0)
                 .animation(NowPlayingMotion.collapse, value: main)
                 // Under the handle and the scrim until the player has faded out, then over it: raised
@@ -326,7 +436,7 @@ private struct PortraitPlayer: View {
                         panelBlock
                     }
                 }
-                .frame(maxWidth: NowPlayingLayout.maxWidth)
+                .frame(maxWidth: columnWidth)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.horizontal, NowPlayingLayout.gutter)
                 // Away while the lyrics are being read (``PlayerPaneState/deckShown(picking:)``).
@@ -334,8 +444,8 @@ private struct PortraitPlayer: View {
                 // scroll that would reveal it is refused (see the panel's lower-half tap), so
                 // nothing brings the player back under somebody choosing lines.
                 if deckShown || deckMounted {
-                    PlayerDeck(song: song, model: model, spread: spread)
-                        .frame(maxWidth: NowPlayingLayout.maxWidth)
+                    PlayerDeck(song: song, model: model, spread: spread, wideArtwork: wideArtwork)
+                        .frame(maxWidth: columnWidth)
                         .padding(.horizontal, NowPlayingLayout.gutter)
                         .padding(.top, 8)
                         // The lyrics run on under it: a tap in a gap must not seek a row out of sight.
@@ -415,13 +525,24 @@ private struct PortraitPlayer: View {
 
     // MARK: Geometry
 
+    private var fillsWindow: Bool { NowPlayingLayout.fillsWindow(width: size.width) }
+
+    // Keep the full-bleed cutoff independent of the room available for tablet artwork.
+    private var artworkWidth: CGFloat {
+        UIDevice.current.userInterfaceIdiom == .pad ? 680 : NowPlayingLayout.maxWidth
+    }
+
+    private var columnWidth: CGFloat {
+        model.panes.queueOpen && UIDevice.current.userInterfaceIdiom == .pad ? 720 : artworkWidth
+    }
+
     /// Full-bleed is a phone idiom: on by setting, and only while the player fills its window.
     /// The banner also stays once it has settled for this track, so a clip dropping out does not
     /// flip the screen between the banner and the sleeve (NowPlayingScreen.kt's `heroT`).
     private var heroMode: Bool {
         model.hero.isHero(
-            fullBleedArtwork: settings.fullBleedArtwork,
-            fillsWindow: NowPlayingLayout.fillsWindow(width: size.width),
+            fullBleedArtwork: settings.fullBleedArtwork && !song.isVideo,
+            fillsWindow: fillsWindow,
             // The mini player's cover counts: the banner draws it until the player's own arrives.
             // A fresh player waiting on its own took a pull's first frame for a sleeve, flew the
             // square and swapped to the banner on landing.
@@ -430,12 +551,24 @@ private struct PortraitPlayer: View {
         )
     }
 
-    /// Height the artwork block doesn't need, handed to the two gaps around the transport, where a
-    /// tall screen should do its breathing — at most 48 pt, the rest back to the artwork.
+    private var artworkAspect: CGFloat {
+        settings.thumbnailAspect(isVideo: song.isVideo)
+    }
+
+    private var wideArtwork: Bool {
+        model.panes.pane == .main && artworkAspect > 1
+    }
+
+    /// Wide thumbnails leave extra room. Keep space above the picture and share
+    /// the remainder across the deck instead of centering the credits in a void.
     private var spread: CGFloat {
-        let width = min(size.width - NowPlayingLayout.gutter * 2, NowPlayingLayout.maxWidth)
+        let width = min(size.width - NowPlayingLayout.gutter * 2, artworkWidth)
         let middle = size.height - Self.topStrip - deckBase - 8 - max(insets.bottom, 12) - 4 + insets.bottom
         let block = NowPlayingLayout.artTitleGap + NowPlayingLayout.headerHeight
+        if wideArtwork {
+            let spare = middle - width / artworkAspect - block
+            return min(132, max(0, spare - 60)).rounded(.down)
+        }
         let wantArt = min(width, middle - block)
         let slack = max(middle - wantArt - block, 0)
         return (min(slack, 48) / 2).rounded(.down) * 2
@@ -448,21 +581,35 @@ private struct PortraitPlayer: View {
         let url = PlayerArtworkLoader.url(for: song)
         ZStack {
             ArtworkMeshBackdropStyle.fallback.color
-            if settings.legacyMeshGradient {
-                PlayerLegacyMeshBackdrop(palette: model.legacyPalette.palette, trackKey: song.videoId, reduceMotion: reduceAnimation)
-            } else {
-                PlayerMeshBackdrop(
-                    mesh: model.mesh.currentMesh(for: url),
-                    seam: seam,
-                    reduceBlur: settings.reduceDynamicBlur,
-                    reduceMotion: reduceAnimation
-                )
+            if fillsWindow {
+                switch settings.playerTheme {
+                case .legacy:
+                    PlayerLegacyMeshBackdrop(palette: model.legacyPalette.palette, trackKey: song.videoId, reduceMotion: reduceAnimation)
+                case .default:
+                    PlayerMeshBackdrop(
+                        mesh: model.mesh.currentMesh(for: url),
+                        seam: seam,
+                        reduceBlur: settings.reduceDynamicBlur,
+                        reduceMotion: reduceAnimation
+                    )
+                case .simple:
+                    EmptyView()
+                }
             }
-            // The lyrics and the queue have no artwork edge to continue from, so they stand on
-            // one blurred copy of the cover instead. Kept mounted; only its opacity changes.
+            // Wide portrait windows keep the same blur behind the centered sleeve, lyrics and queue.
             PlayerArtworkBlurBackdrop(url: url, palettes: app.palettes)
-                .opacity(main ? 0 : 1)
+                .opacity(main && fillsWindow && settings.playerTheme != .simple ? 0 : 1)
                 .animation(.easeInOut(duration: 0.36), value: main)
+
+            if !main, model.panes.lyricsOpen, let canvas = model.canvas.canvas, !settings.reduceDynamicBlur {
+                PlayerCanvasBlurBackdrop(
+                    canvas: canvas.lyricsBackdropCanvas,
+                    isPlaying: player.isPlaying,
+                    pausedForTransition: router.nowPlaying.isMoving || model.sheet != nil,
+                    blurRadius: CGFloat(settings.lyricsCanvasBlurRadius)
+                )
+                .transition(.opacity.animation(.easeInOut(duration: 0.36)))
+            }
         }
     }
 
@@ -489,7 +636,7 @@ private struct PortraitPlayer: View {
 
     private func mainBlock() -> some View {
         GeometryReader { geo in
-            let side = NowPlayingLayout.sleeveSide(width: geo.size.width, height: geo.size.height)
+            let side = NowPlayingLayout.sleeveSide(width: geo.size.width, height: geo.size.height, aspect: artworkAspect)
             VStack(spacing: 0) {
                 Spacer(minLength: 0)
                 sleeve(side: side)
@@ -497,6 +644,7 @@ private struct PortraitPlayer: View {
                 PlayerCredits(song: song, model: model)
                     .matchedGeometryEffect(id: "credits", in: namespace)
                 Spacer(minLength: 0)
+                    .frame(maxHeight: wideArtwork ? 16 : nil)
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }
@@ -508,7 +656,7 @@ private struct PortraitPlayer: View {
     /// The card's place in the layout. The artwork itself is drawn by ``artworkOverlay``.
     private func sleeve(side: CGFloat) -> some View {
         Color.clear
-            .frame(width: side, height: side)
+            .frame(width: side, height: side / artworkAspect)
             .artworkSlot(.card)
             .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(Self.space)) }) { frame in
                 if frame != sleeveFrame { sleeveFrame = frame }
@@ -535,13 +683,16 @@ private struct PortraitPlayer: View {
                 ) : .rest
                 ZStack {
                     if !(main && hero) {
+                        let sleeveCanvas = main
+                            ? model.canvas.canvas
+                            : (model.panes.lyricsOpen ? model.canvas.canvas?.squareCoverArtwork : nil)
                         PlayerSleeve(
                             image: image,
-                            canvas: main ? model.canvas.canvas : nil,
+                            canvas: sleeveCanvas,
                             isPlaying: player.isPlaying,
-                            pausedForTransition: router.nowPlaying.isMoving,
+                            pausedForTransition: router.nowPlaying.isMoving || model.sheet != nil,
                             onCanvasRendered: { model.canvas.rendered = $0 },
-                            onCanvasFrame: canvasFrameHandler(main: true)
+                            onCanvasFrame: canvasFrameHandler(main: main)
                         )
                         .docked(open: rect, shape: ArtworkShape(corner: main ? 8 : 6, castsShadow: image != nil), pose: pose)
                         .animation(reduceAnimation ? nil : .spring(response: 0.55, dampingFraction: 0.62), value: player.playWhenReady)
@@ -578,7 +729,7 @@ private struct PortraitPlayer: View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Color.clear
-                    .frame(width: NowPlayingLayout.thumbSize, height: NowPlayingLayout.thumbSize)
+                    .trackThumbnailFrame(isVideo: song.isVideo, height: NowPlayingLayout.thumbSize)
                     .artworkSlot(.thumb)
                     .contentShape(Rectangle())
                     .onTapGesture { withAnimation(NowPlayingMotion.collapse) { model.panes.showMain() } }
@@ -741,7 +892,7 @@ private struct PortraitPlayer: View {
 
     /// Frames off a playing clip re-tint the mesh, while the mesh is what's on screen.
     private func canvasFrameHandler(main: Bool) -> ((ArtworkPixels) -> Void)? {
-        guard main, !settings.legacyMeshGradient else { return nil }
+        guard main, fillsWindow, settings.playerTheme == .default else { return nil }
         let mesh = model.mesh
         return { frame in Task { await mesh.receiveCanvasFrame(frame) } }
     }

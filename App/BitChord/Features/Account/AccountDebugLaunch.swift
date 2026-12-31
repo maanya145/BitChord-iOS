@@ -6,15 +6,15 @@ import InnerTube
 /// Debug-build launch arguments that open the account screens for screenshots and manual checks.
 /// Release builds ignore them.
 ///
-/// - `-accountOpen account | discord | profiles | signIn | discordLogin | listenBrainzToken |
-///   lastfmLogin | discordToken | discordStatus | library` opens that screen (alerts on top of their
+/// - `-accountOpen account | discord | signIn | discordLogin | listenBrainzToken |
+///   lastfmLogin | discordToken | discordStatus | spotify | spotifyImport | library` opens that screen (alerts on top of their
 ///   page; `library` is the Library tab, for its top bar).
 /// - `-accountDemo` draws the screens for a demo listener with two Google accounts (one with a
 ///   Brand profile). Nothing is stored and nothing is signed in: taps that would act on an account
 ///   find none.
 enum AccountDebugLaunch {
     enum Target: String {
-        case account, discord, profiles, signIn, discordLogin, library
+        case account, discord, signIn, discordLogin, library, spotify, spotifyImport
         case listenBrainzToken, lastfmLogin, discordToken, discordStatus
     }
 

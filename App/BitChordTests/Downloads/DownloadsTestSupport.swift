@@ -15,6 +15,7 @@ import XCTest
 final class FakeDownloadsService: DownloadsService {
     let library: DownloadLibrary
     let session = DownloadSession()
+    var importFolders: [String: String] = [:]
     var remote: [NetworkLibraryKind: LoadState<[Song]>] = [:]
     var webDAVConfigured = true
     var conflictOnUpload = false
@@ -38,6 +39,7 @@ final class FakeDownloadsService: DownloadsService {
 
     func songs(in folder: LocalFolder) -> [Song] {
         folderReads.append(folder)
+        // The tests put their songs on disk through the importer, so Downloads lists those too.
         return library.songs(includeImported: true)
     }
     func collections(among songs: [Song]) -> [DownloadedCollection] { library.collectionsAmong(songs) }

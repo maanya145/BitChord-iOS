@@ -80,15 +80,4 @@ enum AnalysisFixtures {
             vocalProbability: vocalProbability
         )
     }
-
-    static func info(_ analysis: TrackAnalysis, title: String = "Song", artist: String = "Artist", album: String = "", albumId: String = "") -> TransitionTrackInfo {
-        TransitionTrackInfo(
-            id: analysis.trackId,
-            durationMs: Int64(analysis.duration * 1000),
-            title: title,
-            artist: artist,
-            album: album,
-            albumId: albumId
-        )
-    }
 }

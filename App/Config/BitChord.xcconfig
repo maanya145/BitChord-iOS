@@ -1,0 +1,7 @@
+// Shared Xcode build configuration that optionally loads untracked Local.xcconfig overrides.
+BETTER_LYRICS_HOST = lyrics.api.dacubeking.com
+// Set GOOGLE_DRIVE_CLIENT_ID in Local.xcconfig to turn on Google Drive backup.
+GOOGLE_DRIVE_CALLBACK_SCHEME = $(PRODUCT_BUNDLE_IDENTIFIER).drive
+KARAOKE_MODEL_HOST = github.com
+KARAOKE_MODEL_PATH = /kushagrasinghx/BitChord/releases/download/v1.11.1/model_stems_scnet_q8.onnx
+#include? "../../Local.xcconfig"

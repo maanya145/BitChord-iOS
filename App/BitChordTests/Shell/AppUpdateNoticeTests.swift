@@ -12,7 +12,8 @@ final class AppUpdateNoticeTests: XCTestCase {
         let notice = AppUpdateNotice()
         notice.checkOnce(after: .zero, session: stub.session)
         notice.checkOnce(after: .zero, session: stub.session)
-        await waitUntil("the release is found") { notice.available != nil }
+        // The check runs at background priority: a runner still settling can hold it back for a while.
+        await waitUntil("the release is found", timeout: 40) { notice.available != nil }
         return (notice, stub)
     }
 

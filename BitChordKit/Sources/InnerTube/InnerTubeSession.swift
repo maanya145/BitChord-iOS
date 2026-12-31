@@ -206,14 +206,47 @@ public enum SAPISIDAuth {
 
 /// The language Innertube is asked in (`hl`), and the header that goes with it.
 public enum InnerTubeLocale {
+    /// Android's ytSearchGl lets YouTube rank by connection region. Only Chinese
+    /// needs a specific catalogue to distinguish Traditional and Simplified results.
+    struct Search: Sendable {
+        let language: String
+        let region: String?
+
+        init(_ identifier: String) {
+            let locale = Locale.Language(identifier: identifier)
+            let code = locale.languageCode?.identifier ?? "en"
+            if code == "zh" {
+                let script = locale.script?.identifier
+                let traditional = script == "Hant" || (script == nil && ["TW", "HK", "MO"].contains(locale.region?.identifier ?? ""))
+                language = traditional ? "zh-TW" : "zh-CN"
+                region = traditional ? "TW" : "SG"
+            } else {
+                language = InnerTubeLocale.language(for: identifier)
+                region = nil
+            }
+        }
+    }
+
     /// The app's current language code, with Java's legacy ISO codes mapped to the ones Google
     /// expects (`iw`→`he`, `in`→`id`, `ji`→`yi`). iOS reports the per-app language chosen in
     /// Settings through `Locale.preferredLanguages`.
     public static func currentLanguage() -> String {
-        let identifier = Locale.preferredLanguages.first ?? Locale.current.identifier
-        let code = Locale(identifier: identifier).language.languageCode?.identifier ?? ""
-        return normalize(code.isEmpty ? "en" : code)
+        language(for: Locale.preferredLanguages.first ?? Locale.current.identifier)
     }
+
+    static func language(for localeIdentifier: String) -> String {
+        let code = normalize(Locale(identifier: localeIdentifier).language.languageCode?.identifier ?? "")
+        return supportedLanguages.contains(code) ? code : "en"
+    }
+
+    // Browse, search and its suggestions answer any other code with HTTP 400, whatever the region.
+    private static let supportedLanguages: Set<String> = [
+        "af", "am", "ar", "as", "az", "be", "bg", "bn", "bs", "ca", "cs", "da", "de", "el", "en",
+        "es", "et", "eu", "fa", "fi", "fil", "fr", "gl", "gu", "he", "hi", "hr", "hu", "hy", "id",
+        "is", "it", "ja", "ka", "kk", "km", "kn", "ko", "ky", "lo", "lt", "lv", "mk", "ml", "mn",
+        "mr", "ms", "my", "nb", "ne", "nl", "no", "or", "pa", "pl", "pt", "ro", "ru", "si", "sk",
+        "sl", "sq", "sr", "sv", "sw", "ta", "te", "th", "tr", "uk", "ur", "uz", "vi", "zh", "zu",
+    ]
 
     static func normalize(_ raw: String) -> String {
         switch raw.lowercased() {
@@ -226,6 +259,11 @@ public enum InnerTubeLocale {
 
     /// `Accept-Language` for `language`.
     public static func acceptLanguage(for language: String) -> String {
-        language == "en" ? "en-US,en;q=0.9" : "\(language),en-US;q=0.8,en;q=0.7"
+        switch language {
+        case "zh-TW": return "zh-TW,zh-Hant;q=0.9,zh;q=0.8,en-US;q=0.7,en;q=0.6"
+        case "zh-CN": return "zh-CN,zh-Hans;q=0.9,zh;q=0.8,en-US;q=0.7,en;q=0.6"
+        case "en": return "en-US,en;q=0.9"
+        default: return "\(language),en-US;q=0.8,en;q=0.7"
+        }
     }
 }

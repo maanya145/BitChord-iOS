@@ -23,6 +23,8 @@ struct AlbumPlaylistScreen: View {
     @Environment(PlayerController.self) private var player
     @Environment(AppSettings.self) private var settings
     @State private var opened = false
+    @State private var loadedListener: String?
+    @State private var failedCover: String?
     @State private var searching = false
     @State private var query = ""
     /// Whether the header's title has gone under the bar, read only by ``DetailBar``.
@@ -47,8 +49,15 @@ struct AlbumPlaylistScreen: View {
         let page = page
         ArtworkPaletteReader(artwork: page.headerArtwork(wide: false)) { palette in
             GeometryReader { proxy in
-                content(page: page, palette: palette, size: proxy.size, topInset: proxy.safeAreaInsets.top,
-                        bottomInset: proxy.safeAreaInsets.bottom)
+                if model.router.detailReorderingBrowseId == browseId {
+                    PlaylistReorderView(page: page, palette: palette,
+                                        bottomInset: detailBottomInset(bottomInset: proxy.safeAreaInsets.bottom,
+                                                                      isPlaying: player.currentSong != nil))
+                        .toolbar(.hidden, for: .navigationBar)
+                } else {
+                    content(page: page, palette: palette, size: proxy.size, topInset: proxy.safeAreaInsets.top,
+                            bottomInset: proxy.safeAreaInsets.bottom)
+                }
             }
             // Named outside the scroll view, on a view that keeps the safe area: its origin is the
             // bar's bottom edge, where the header's title hands over (DetailTitleHandOff).
@@ -58,17 +67,23 @@ struct AlbumPlaylistScreen: View {
         }
         .modifier(DetailBar(state: bar, title: page.title))
         .navigationBarTitleDisplayMode(.inline)
-        .task {
+        .onChange(of: page.headerArtwork(wide: false)) { failedCover = nil }
+        .task(id: store.service.listenerKey) {
+            let listener = store.service.listenerKey
             // Shown again after being left: a Spotify page goes on matching the rows it hadn't.
             if opened {
-                await store.resumeSpotifyPage(browseId)
-                return
+                if loadedListener == listener, store.page(browseId)?.songs.value != nil,
+                   !store.incompletePages.contains(browseId) {
+                    await store.resumeSpotifyPage(browseId)
+                    return
+                }
             }
             opened = true
+            loadedListener = listener
             await store.openPage(browseId, seed: seed, type: type)
         }
         .task(id: CanvasQuery(type: page.type, title: page.title, credit: credit(of: page), enabled: canvasAllowed,
-                              spotifyFirst: settings.prioritizeSpotifyCanvas)) {
+                              spotifyFirst: settings.prioritizeSpotifyCanvas, spotifyDisabled: settings.disableSpotifyCanvas)) {
             await loadCanvas(page: page)
         }
         .accessibilityElement(children: .contain)
@@ -79,7 +94,10 @@ struct AlbumPlaylistScreen: View {
 
     @ViewBuilder
     private func content(page: DetailPage, palette: ArtworkPalette, size: CGSize, topInset: CGFloat, bottomInset: CGFloat) -> some View {
-        let artHeight = detailArtHeight(size: size, topInset: topInset, isArtist: false)
+        let cover = page.headerArtwork(wide: false)
+        let fullBleed = settings.fullBleedDetailArtwork && size.width <= (size.height + topInset + bottomInset) * 0.62
+            && cover?.isEmpty == false && cover != failedCover
+        let artHeight = fullBleed ? size.width : detailArtHeight(size: size, topInset: topInset, isArtist: false)
         let tracks = trackList.value(for: DetailTrackList.Input(songs: page.songs.value ?? [], suggested: page.suggestedSongs,
                                                                 sort: settings.detailSongSort(for: browseId), query: query),
                                      DetailTrackList.init)
@@ -108,8 +126,9 @@ struct AlbumPlaylistScreen: View {
                     trackRows(page: page, palette: palette, queue: tracks.rows, numbers: tracks.numbers, downloadedTint: downloadedTint)
                     if !suggested.isEmpty {
                         DetailSectionHeading(title: L10n.suggested, palette: palette)
+                        let current = PlayingMatch.index(in: suggested, current: player.currentSong)
                         ForEach(Array(suggested.enumerated()), id: \.element.videoId) { index, song in
-                            SuggestedSongRow(song: song, palette: palette) {
+                            SuggestedSongRow(song: song, isCurrent: current == index, palette: palette) {
                                 player.play(suggested, startAt: index, source: source(page))
                             } onMore: {
                                 openSongMenu(song, page: page)
@@ -154,7 +173,8 @@ struct AlbumPlaylistScreen: View {
                                           // Their faces sit in the upper half.
                                           cropAnchor: page.hasHeaderPicture ? .top : .center,
                                           palette: palette, artHeight: artHeight,
-                                          reduceBlur: settings.reduceDynamicBlur, canvas: canvas)
+                                          reduceBlur: settings.reduceDynamicBlur, canvas: canvas,
+                                          onLoadFailure: { failedCover = page.headerArtwork(wide: wide) })
             VStack(spacing: 0) {
                 Text(page.title)
                     .font(CollectionsType.headline)
@@ -249,6 +269,8 @@ struct AlbumPlaylistScreen: View {
             let matching = store.isMatchingSpotifyPage(browseId)
             // Every row on an album carries the same sleeve, so an album numbers its rows instead.
             let numbered = page.type == .album
+            let current = PlayingMatch.index(in: queue, current: player.currentSong,
+                                            preferredIndex: player.currentSong?.playbackSourceId == browseId ? player.currentIndex : nil)
             if queue.isEmpty && !all.isEmpty {
                 MessageState(message: L10n.nothingMatches(query), textColor: palette.onBackgroundVariantColor)
             }
@@ -256,13 +278,15 @@ struct AlbumPlaylistScreen: View {
                 let song = queue[position]
                 CollectionsSongRow(
                     song: numbered ? song : song.withFallbackArtwork(page.thumbnailUrl),
+                    isCurrent: current == position,
                     // The track's place on the release, not in what a filter or sort left.
                     trackNumber: numbered ? numbers[song.videoId] : nil,
                     subtitleColor: palette.onBackgroundVariantColor,
                     titleColor: palette.onBackgroundColor,
                     downloadedTint: downloadedTint,
                     activeTint: palette.accentColor,
-                    matching: matching
+                    matching: matching,
+                    menuSong: withAlbum(song, page: page)
                 ) {
                     player.play(queue, startAt: position, source: source(page))
                 } onMore: {
@@ -285,6 +309,7 @@ struct AlbumPlaylistScreen: View {
         let credit: String
         let enabled: Bool
         let spotifyFirst: Bool
+        let spotifyDisabled: Bool
     }
 
     /// The animated-canvas switch, with the player's Wi-Fi-only rule (Settings' "over cellular"
@@ -304,6 +329,7 @@ struct AlbumPlaylistScreen: View {
     /// playlist's artwork is a collage, and nobody publishes a clip for one. Runs again when the
     /// credit fills in with the tracks, keeping a clip already playing if that pass finds nothing.
     private func loadCanvas(page: DetailPage) async {
+        if settings.disableSpotifyCanvas, canvas?.source == .spotify { canvas = nil }
         guard canvasAllowed, page.type == .album else {
             canvas = nil
             return
@@ -312,6 +338,7 @@ struct AlbumPlaylistScreen: View {
         // Nothing to search by until the header or the tracks have said whose album this is.
         guard !page.title.isEmpty, !credit.isEmpty else { return }
         let found = await store.service.albumCanvas(page.title, artist: credit, spotifyFirst: settings.prioritizeSpotifyCanvas)
+        guard !Task.isCancelled else { return }
         if let found { canvas = found }
     }
 

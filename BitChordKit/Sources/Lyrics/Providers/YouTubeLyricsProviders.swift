@@ -12,8 +12,16 @@ public protocol LyricsInnerTubeClient: Sendable {
     func next(videoId: String) async throws -> Data
     /// `browse` for an id and optional params.
     func browse(browseId: String, params: String?) async throws -> Data
+    /// `browse` as the Android Music mobile client so YouTube returns `timedLyricsData`.
+    func browseMobile(browseId: String, params: String?) async throws -> Data
     /// `get_transcript` for the video.
     func transcript(videoId: String) async throws -> Data
+}
+
+extension LyricsInnerTubeClient {
+    public func browseMobile(browseId: String, params: String?) async throws -> Data {
+        try await browse(browseId: browseId, params: params)
+    }
 }
 
 /// A minimal anonymous YouTube Music (`WEB_REMIX`) client for the lyric sources.
@@ -26,6 +34,8 @@ public actor LyricsWebRemixClient: LyricsInnerTubeClient {
     private static let origin = "https://music.youtube.com"
     /// Android's fallback `WEB_REMIX` version; accepted as of September 2026.
     public static let defaultClientVersion = "1.20250101.01.00"
+    private static let androidMusicClientId = "21"
+    private static let androidMusicVersion = "7.21.50"
 
     private let http: LyricsHTTP
     private let clientVersion: String
@@ -48,6 +58,18 @@ public actor LyricsWebRemixClient: LyricsInnerTubeClient {
         return try await post("browse", body)
     }
 
+    public func browseMobile(browseId: String, params: String?) async throws -> Data {
+        var body: [String: LyricsJSON] = ["browseId": .string(browseId)]
+        if let params { body["params"] = .string(params) }
+        return try await post(
+            "browse",
+            body,
+            clientName: "ANDROID_MUSIC",
+            clientId: Self.androidMusicClientId,
+            clientVersionOverride: Self.androidMusicVersion
+        )
+    }
+
     public func transcript(videoId: String) async throws -> Data {
         try await post("get_transcript", ["params": .string(Self.transcriptParams(videoId))])
     }
@@ -58,10 +80,17 @@ public actor LyricsWebRemixClient: LyricsInnerTubeClient {
         return Data([10, UInt8(truncatingIfNeeded: id.count)] + id).base64EncodedString()
     }
 
-    private func post(_ endpoint: String, _ extras: [String: LyricsJSON]) async throws -> Data {
+    private func post(
+        _ endpoint: String,
+        _ extras: [String: LyricsJSON],
+        clientName: String = "WEB_REMIX",
+        clientId: String = "67",
+        clientVersionOverride: String? = nil
+    ) async throws -> Data {
+        let resolvedVersion = clientVersionOverride ?? clientVersion
         var client = LyricsJSONObject()
-        client["clientName"] = .string("WEB_REMIX")
-        client["clientVersion"] = .string(clientVersion)
+        client["clientName"] = .string(clientName)
+        client["clientVersion"] = .string(resolvedVersion)
         client["hl"] = .string(language)
         client["gl"] = .string("US")
         if let visitorData { client["visitorData"] = .string(visitorData) }
@@ -81,8 +110,8 @@ public actor LyricsWebRemixClient: LyricsInnerTubeClient {
             "X-Origin": Self.origin,
             "Origin": Self.origin,
             "Referer": Self.origin + "/",
-            "X-YouTube-Client-Name": "67",
-            "X-YouTube-Client-Version": clientVersion,
+            "X-YouTube-Client-Name": clientId,
+            "X-YouTube-Client-Version": resolvedVersion,
             "Accept-Language": language == "en" ? "en-US,en;q=0.9" : "\(language),en-US;q=0.8,en;q=0.7",
         ]
         if let visitorData { headers["X-Goog-Visitor-Id"] = visitorData }
@@ -97,7 +126,10 @@ public actor LyricsWebRemixClient: LyricsInnerTubeClient {
 
 // MARK: - YouTube Music's Lyrics tab
 
-/// Lyrics exposed by YouTube Music's Lyrics tab for the exact playing video (plain text).
+/// Lyrics exposed by YouTube Music's Lyrics tab for the exact playing video.
+///
+/// Asks via the Android Music mobile client first so timed lyrics (`timedLyricsData`) are
+/// returned when YouTube has them, falling back to plain description shelf lyrics.
 public struct YouTubeMusicLyricsProvider: LyricsProvider {
     private let client: any LyricsInnerTubeClient
 
@@ -112,9 +144,15 @@ public struct YouTubeMusicLyricsProvider: LyricsProvider {
     public func lyrics(videoId: String) async -> [LyricLine]? {
         guard youTubeID.matches(videoId),
               let next = try? await client.next(videoId: videoId),
-              let endpoint = Self.lyricsBrowseEndpoint(inNext: LyricsYouTubeJSON.decode(next)),
-              let page = try? await client.browse(browseId: endpoint.browseId, params: endpoint.params)
+              let endpoint = Self.lyricsBrowseEndpoint(inNext: LyricsYouTubeJSON.decode(next))
         else { return nil }
+
+        if let mobile = try? await client.browseMobile(browseId: endpoint.browseId, params: endpoint.params) {
+            let page = LyricsYouTubeJSON.decode(mobile)
+            if let timed = Self.timedLines(inBrowse: page) { return timed }
+            if let plain = Self.lines(inBrowse: page) { return plain }
+        }
+        guard let page = try? await client.browse(browseId: endpoint.browseId, params: endpoint.params) else { return nil }
         return Self.lines(inBrowse: LyricsYouTubeJSON.decode(page))
     }
 
@@ -128,6 +166,21 @@ public struct YouTubeMusicLyricsProvider: LyricsProvider {
             ?? tabs.dropFirst().lazy.compactMap { $0.objects(named: "browseEndpoint").first }.first
         guard let endpoint, let browseId = endpoint["browseId"]?.primitiveContent else { return nil }
         return (browseId, endpoint["params"]?.primitiveContent)
+    }
+
+    /// Line-synced lyrics returned by `ANDROID_MUSIC` (`timedLyricsData`), when published for the track.
+    static func timedLines(inBrowse page: LyricsJSON?) -> [LyricLine]? {
+        guard let data = page?.arrays(named: "timedLyricsData").first else { return nil }
+        let parsed = data.compactMap { element -> LyricLine? in
+            guard let line = element.object,
+                  let text = line["lyricLine"]?.primitiveContent?.kTrimmed, !text.isEmpty,
+                  let cue = line["cueRange"]?.object,
+                  let start = cue["startTimeMilliseconds"]?.primitiveLong
+            else { return nil }
+            let end = cue["endTimeMilliseconds"]?.primitiveLong
+            return LyricLine(timeMs: start, text: text, sungUntilMs: end)
+        }
+        return parsed.kSortedBy(\.timeMs).withInstrumentalGaps().nonEmpty
     }
 
     static func lines(inBrowse page: LyricsJSON?) -> [LyricLine]? {
@@ -189,6 +242,26 @@ extension LyricsJSON {
             case .object(let object):
                 for (key, value) in object.entries {
                     if key == name, value.object != nil { found.append(value) }
+                    walk(value)
+                }
+            case .array(let values):
+                values.forEach(walk)
+            default:
+                break
+            }
+        }
+        walk(self)
+        return found
+    }
+
+    /// Every array stored under `name`, at any depth, in document order.
+    func arrays(named name: String) -> [[LyricsJSON]] {
+        var found = [[LyricsJSON]]()
+        func walk(_ element: LyricsJSON) {
+            switch element {
+            case .object(let object):
+                for (key, value) in object.entries {
+                    if key == name, let list = value.array { found.append(list) }
                     walk(value)
                 }
             case .array(let values):

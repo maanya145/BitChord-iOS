@@ -171,11 +171,12 @@ public final class VersionAudioAligner: @unchecked Sendable {
     public func statusUpdates() -> AsyncStream<AlignmentStatus?> {
         AsyncStream { continuation in
             let id = UUID()
-            let current = withLock { () -> AlignmentStatus? in
+            // Registered and seeded under the same lock every publish takes, so a publish landing
+            // now cannot be delivered before this first value.
+            lock.withLock {
                 observers[id] = continuation
-                return currentStatus
+                continuation.yield(currentStatus)
             }
-            continuation.yield(current)
             continuation.onTermination = { [weak self] _ in
                 guard let self else { return }
                 _ = self.withLock { self.observers.removeValue(forKey: id) }
@@ -183,12 +184,11 @@ public final class VersionAudioAligner: @unchecked Sendable {
         }
     }
 
-    private func publish(_ status: AlignmentStatus?) {
-        let targets = withLock { () -> [AsyncStream<AlignmentStatus?>.Continuation] in
-            currentStatus = status
-            return Array(observers.values)
-        }
-        for observer in targets { observer.yield(status) }
+    /// Publishes with the lock held, which is what orders every status change against the next
+    /// one: a stale attempt can never land its value after a newer attempt's.
+    private func publishLocked(_ status: AlignmentStatus?) {
+        currentStatus = status
+        for observer in observers.values { observer.yield(status) }
     }
 
     /// Opens a switch's status at fetching and returns the token later phases must present.
@@ -196,25 +196,23 @@ public final class VersionAudioAligner: @unchecked Sendable {
     /// A switch is only cancelled at its next suspension point, so the pass that already lost can
     /// still publish; the token is what stops it describing the replacement's switch.
     public func beginAttempt(sourceId: String, targetId: String) -> Int64 {
-        let token = withLock { () -> Int64 in
+        withLock { () -> Int64 in
             attempt += 1
+            publishLocked(AlignmentStatus(sourceId: sourceId, targetId: targetId, phase: .fetching))
             return attempt
         }
-        publish(AlignmentStatus(sourceId: sourceId, targetId: targetId, phase: .fetching))
-        return token
     }
 
     /// Moves the attempt named by `token` on to `phase`; does nothing if a later attempt has
     /// taken over since. Non-suspending, so a cancelled task can still record its outcome.
     public func publishPhase(_ token: Int64, phase: CutPhase, offsetMs: Int64? = nil, fromCache: Bool = false) {
-        let next = withLock { () -> AlignmentStatus? in
-            guard attempt == token, var status = currentStatus else { return nil }
+        withLock {
+            guard attempt == token, var status = currentStatus else { return }
             status.phase = phase
             status.offsetMs = offsetMs
             status.fromCache = fromCache
-            return status
+            publishLocked(status)
         }
-        if let next { publish(next) }
     }
 
     // MARK: - Offsets

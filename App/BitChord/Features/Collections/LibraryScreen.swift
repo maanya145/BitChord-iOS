@@ -19,52 +19,21 @@ struct LibraryScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(AppSettings.self) private var settings
     @State private var importingSpotify = false
+    @State private var query = ""
 
     private var store: CollectionsStore { CollectionsStore.shared(for: model) }
 
     var body: some View {
-        let store = store
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                ReplayEntry(cards: store.replayCards, holder: store.service.accountName,
-                            memberSince: store.replayMemberSince) { _ in
-                    // Android opens Replay at the tapped card's chart (the banner: the intro). The
-                    // shell's route carries no landing page yet — requested change in the
-                    // Collections report: `.replay(landing: page)`.
-                    model.router.open(.replay)
-                }
-                if let spotify = LibraryShelves.spotifyLink(settings: settings) {
-                    LibraryLinkRow(item: spotify, logo: "SpotifyLogo") { open(spotify) }
-                }
-                let onDevice = LibraryShelves.onDevice(settings: settings, downloadedPlaylists: store.service.downloadedPlaylists,
-                                                       devicePlaylists: store.devicePlaylists.playlists)
-                LibraryGridShelf(shelf: onDevice, onOpen: open) {
-                    showAll(onDevice)
-                }
-                if !store.service.isSignedIn {
-                    // As LibraryScreen.kt, the Playlists shelf still leads. Unlike Android it holds
-                    // the playlists an import saved on this device: the On device row's five fixed
-                    // tiles leave them no room. Its Show all lists them alone.
-                    playlistShelf(HomeShelf(title: YTMusicRepository.playlistsShelfTitle,
-                                            items: LibraryShelves.cards(store.devicePlaylists.playlists)),
-                                  pinned: [])
-                    MessageState(message: L10n.librarySignInDescription, actionLabel: L10n.signIn) {
-                        model.router.present(.googleSignIn)
-                    }
+                if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    filteredLibrary
                 } else {
-                    switch store.library {
-                    case .loading:
-                        ForEach(0..<3, id: \.self) { _ in ShelfSkeleton().padding(.bottom, 26) }
-                    case .error(let message):
-                        MessageState(message: message, actionLabel: L10n.retry) {
-                            Task { await store.loadLibrary() }
-                        }
-                    case .success(let page):
-                        accountShelves(page)
-                    }
+                    library
                 }
             }
         }
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: L10n.searchLibraryHint)
         .collectionsListBottomInset()
         .navigationTitle(L10n.library)
         .navigationBarTitleDisplayMode(.large)
@@ -78,11 +47,106 @@ struct LibraryScreen: View {
             await store.libraryShown()
         }
         .task { await store.loadReplay() }
+        #if DEBUG
+        .task {
+            if AccountDebugLaunch.take(.spotifyImport) != nil { importingSpotify = true }
+        }
+        #endif
         .sheet(isPresented: $importingSpotify) {
             SpotifyImportSheet().inAppLayoutDirection()
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("screen.library")
+    }
+
+    @ViewBuilder
+    private var library: some View {
+        let store = store
+        ReplayEntry(cards: store.replayCards, holder: store.service.accountName,
+                    memberSince: store.replayMemberSince) { _ in
+            // Android opens Replay at the tapped card's chart (the banner: the intro). The
+            // shell's route carries no landing page yet — requested change in the
+            // Collections report: `.replay(landing: page)`.
+            model.router.open(.replay)
+        }
+        if let spotify = LibraryShelves.spotifyLink(settings: settings) {
+            LibraryLinkRow(item: spotify, logo: "SpotifyLogo") { open(spotify) }
+        }
+        let onDevice = LibraryShelves.onDevice(settings: settings, downloadedPlaylists: store.service.downloadedPlaylists,
+                                               devicePlaylists: store.devicePlaylists.playlists)
+        LibraryGridShelf(shelf: onDevice, onOpen: open) {
+            showAll(onDevice)
+        }
+        if !store.service.isSignedIn {
+            // As LibraryScreen.kt, the Playlists shelf still leads. Unlike Android it holds
+            // the playlists an import saved on this device: the On device row's five fixed
+            // tiles leave them no room. Its Show all lists them alone.
+            playlistShelf(HomeShelf(title: YTMusicRepository.playlistsShelfTitle,
+                                    items: LibraryShelves.cards(store.devicePlaylists.playlists)),
+                          pinned: [])
+            MessageState(message: L10n.librarySignInDescription, actionLabel: L10n.signIn) {
+                model.router.present(.googleSignIn)
+            }
+        } else {
+            switch store.library {
+            case .loading:
+                ForEach(0..<3, id: \.self) { _ in ShelfSkeleton().padding(.bottom, 26) }
+            case .error(let message):
+                MessageState(message: message, actionLabel: L10n.retry) {
+                    Task { await store.loadLibrary() }
+                }
+            case .success(let page):
+                accountShelves(page)
+            }
+        }
+        if !store.service.localPlaylists.isEmpty {
+            let imported = LibraryShelves.localPlaylists(store.service.localPlaylists)
+            LibraryGridShelf(shelf: imported, onOpen: open) { showAll(imported) }
+        }
+    }
+
+    @ViewBuilder
+    private var filteredLibrary: some View {
+        let local = LibraryShelves.onDevice(settings: settings, downloadedPlaylists: store.service.downloadedPlaylists,
+                                            devicePlaylists: store.devicePlaylists.playlists)
+        let account = store.library.value?.shelves.flatMap(\.items) ?? []
+        let imported = LibraryShelves.localPlaylists(store.service.localPlaylists).items
+        var seen = Set<ShelfItem>()
+        let terms = query.split(whereSeparator: \.isWhitespace)
+        let results = (local.items + imported + account).filter { item in
+            terms.allSatisfy { term in
+                item.title.localizedStandardContains(String(term)) || item.subtitle.localizedStandardContains(String(term))
+            } && seen.insert(item).inserted
+        }
+        if store.service.isSignedIn {
+            switch store.library {
+            case .error(let message):
+                MessageState(message: message, actionLabel: L10n.retry) {
+                    Task { await store.loadLibrary() }
+                }
+            case .loading: ProgressView()
+            case .success: EmptyView()
+            }
+        }
+        if results.isEmpty && (!store.service.isSignedIn || store.library.value != nil) {
+            Text(L10n.searchLibraryNoResults(query))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, CollectionsMetrics.gutter)
+                .padding(.vertical, 16)
+        } else if !results.isEmpty {
+            let playing = PlayingMatch.shelf(results, current: model.player.currentSong)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 138), spacing: CollectionsMetrics.gridSpacing)], spacing: 20) {
+                ForEach(Array(results.enumerated()), id: \.offset) { index, item in
+                    LibraryShelfCard(item: item, isCurrent: playing.contains(index), width: nil,
+                                     isPinned: item.browseId.map(settings.pinnedPlaylists.contains) ?? false)
+                        .onTapGesture { open(item) }
+                        .shelfCardContextMenu(item)
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityIdentifier("libraryCard")
+                }
+            }
+            .padding(.horizontal, CollectionsMetrics.gutter)
+        }
     }
 
     @ViewBuilder
@@ -146,6 +210,28 @@ enum LibraryShelves {
     /// SPOTIFY_BROWSE_ID); `AppRoute.browse` maps it to `.spotify`, not a browse page.
     static let spotifyBrowseID = "app:spotify"
 
+    @MainActor
+    static func localPlaylists(_ playlists: [LocalPlaylistStore.LocalPlaylist]) -> HomeShelf {
+        let items = playlists.map { playlist in
+            ShelfItem(
+                title: playlist.title,
+                subtitle: playlist.songs.isEmpty ? L10n.savedToDevice : L10n.songCountPlural(playlist.songs.count),
+                thumbnailUrl: playlist.thumbnailUrl ?? playlist.songs.first?.thumbnailUrl,
+                videoId: nil,
+                browseId: playlist.browseId
+            )
+        }
+        return HomeShelf(title: L10n.importedPlaylists, items: items)
+    }
+
+    static func downloadedPlaylists(_ downloadedPlaylists: [SavedCollection]) -> HomeShelf {
+        let playlists = downloadedPlaylists.map { playlist in
+            ShelfItem(title: playlist.title, subtitle: playlist.subtitle.isEmpty ? L10n.downloadedPlaylist : playlist.subtitle,
+                      thumbnailUrl: playlist.thumbnailUrl, videoId: nil, browseId: LocalBrowseID.playlistPrefix + playlist.id)
+        }
+        return HomeShelf(title: L10n.downloadedPlaylist, items: playlists)
+    }
+
     /// Android's Spotify link under Replay (LibraryPhoneParts.kt), only while signed in to Spotify.
     @MainActor
     static func spotifyLink(settings: AppSettings) -> ShelfItem? {
@@ -174,12 +260,15 @@ enum LibraryShelves {
             ShelfItem(title: playlist.title, subtitle: playlist.subtitle.isEmpty ? L10n.downloadedPlaylist : playlist.subtitle,
                       thumbnailUrl: playlist.thumbnailUrl, videoId: nil, browseId: LocalBrowseID.playlistPrefix + playlist.id)
         }
-        return HomeShelf(title: L10n.onDevice, items: [
+        var items: [ShelfItem] = [
             ShelfItem(title: L10n.downloads, subtitle: L10n.downloadedSongs, thumbnailUrl: nil, videoId: nil, browseId: LocalBrowseID.downloads),
             ShelfItem(title: L10n.localMusic, subtitle: L10n.audioFilesOnDevice, thumbnailUrl: nil, videoId: nil, browseId: LocalBrowseID.all),
-            ShelfItem(title: DownloadsText.offlineBackup, subtitle: DownloadsText.offlineBackupSubtitle, thumbnailUrl: nil, videoId: nil,
-                      browseId: LocalBrowseID.offlineBackup),
-        ] + remotes + playlists + cards(devicePlaylists))
+        ]
+        if settings.showCacheFolder {
+            items.append(ShelfItem(title: DownloadsText.offlineBackup, subtitle: DownloadsText.offlineBackupSubtitle, thumbnailUrl: nil,
+                                   videoId: nil, browseId: LocalBrowseID.offlineBackup))
+        }
+        return HomeShelf(title: L10n.onDevice, items: items + remotes + playlists + cards(devicePlaylists))
     }
 
     /// A card for each playlist kept on this device, in the store's order: newest first.
@@ -194,6 +283,7 @@ enum LibraryShelves {
 /// than five slots' worth is there, and a sideways row of at most five cards — a slot of tiles
 /// counting against the cap.
 struct LibraryGridShelf<Cards: View>: View {
+    @Environment(PlayerController.self) private var player
     let shelf: HomeShelf
     var pinned: [String] = []
     let onOpen: (ShelfItem) -> Void
@@ -214,14 +304,15 @@ struct LibraryGridShelf<Cards: View>: View {
 
     var body: some View {
         let row = shelf.libraryRow(hasLeadingCard: cards != nil)
+        let playing = PlayingMatch.shelf(row.items, current: player.currentSong)
         VStack(alignment: .leading, spacing: 0) {
             CollectionsSectionHeader(title: localizedLibraryShelfTitle(shelf.title), subtitle: shelf.subtitle,
                                      onShowAll: row.showsShowAll ? onShowAll : nil)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: CollectionsMetrics.gridSpacing) {
                     if cardsPlacement == .leading, let cards { cards }
-                    ForEach(Array(row.items.enumerated()), id: \.offset) { _, item in
-                        LibraryShelfCard(item: item, isPinned: item.browseId.map(pinned.contains) ?? false)
+                    ForEach(Array(row.items.enumerated()), id: \.offset) { index, item in
+                        LibraryShelfCard(item: item, isCurrent: playing.contains(index), isPinned: item.browseId.map(pinned.contains) ?? false)
                             .onTapGesture { onOpen(item) }
                             .shelfCardContextMenu(item)
                             .accessibilityAddTraits(.isButton)

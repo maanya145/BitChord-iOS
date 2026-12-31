@@ -14,7 +14,7 @@ import PackageDescription
 //   AudioCache        playback/{AudioCache,ChunkedDataSource,DynamicLruCacheEvictor}.kt
 //   PlaybackPolicy    playback/{QualityUpgrade,StreamChoice,StreamContainer,PlaybackFallback,OriginalVersion,AudioOutputStatus,AudioRouting}.kt, data/NerdStats.kt
 //   Playback          playback/{PlaybackService,PlayerConnection,CrossfadeController,SleepTimer,...}.kt (AVPlayer engine)
-//   Automix           playback/smart/*, native/analyzer/* (C++ in AutomixAnalyzer), app/src/main/assets/*.onnx
+//   Automix           playback/smart/* (the planner is in shared/), native/analyzer/* (C++ in AutomixAnalyzer), app/src/main/assets/*.onnx
 //   Lyrics            data/lyrics/*
 //   Downloads         download/*
 //   Sources           data/sources/*, data/jiosaavn/*
@@ -62,6 +62,7 @@ let modules: [(name: String, dependencies: [Target.Dependency])] = [
 /// alone isn't enough: a sibling's module is built either way).
 let extraTestDependencies: [String: [String]] = [
     "AudioCache": ["StreamResolution"],
+    "Automix": ["AudioDSP"],
     "Downloads": ["StreamResolution"],
     // The Playback tests name AudioDSP's LoudnessReadout directly (the processor protocol hands one
     // to the engine); declaring it keeps that a contract rather than a transitive accident.
@@ -70,7 +71,7 @@ let extraTestDependencies: [String: [String]] = [
 
 // Resources a module ships, keyed by module name.
 let moduleResources: [String: [Resource]] = [
-    // beat_this_int8.onnx and vocals_umxhq_int8.onnx, copied from app/src/main/assets.
+    // beat_this_final0_q8.onnx and vocals_umxhq_int8.onnx, copied from app/src/main/assets.
     "Automix": [.copy("Models")],
 ]
 
@@ -95,7 +96,7 @@ let package = Package(
         // Always optimized, as the Android CMake build does: at -O0 every std::complex
         // multiply is an out-of-line call and one track's analysis takes ten times longer.
         // Never -ffast-math: the analyzer is tuned against exact IEEE behaviour.
-        .target(name: "AutomixAnalyzer", cxxSettings: [.unsafeFlags(["-O3"])]),
+        .target(name: "AutomixAnalyzer", cxxSettings: [.unsafeFlags(["-O3"])], linkerSettings: [.linkedFramework("Accelerate")]),
         .target(name: "CrashReporting", dependencies: ["Sentry"], linkerSettings: [.linkedLibrary("c++")]),
         // Sentry's own package makes every build download all seven of its variants (915 MB); this
         // is the one it calls Sentry. URL and checksum are from its Package.swift at 9.37.0.

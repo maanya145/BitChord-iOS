@@ -41,6 +41,7 @@ actor BestPartStore {
 
     private var loaded = false
     private var entries: [String: StoredHeat] = [:]
+    private var resolvedStarts: [String: BestPartStart] = [:]
     private var inFlight: [String: Task<HeatmapFetchResult, Never>] = [:]
     nonisolated let cacheURL: URL
     private let fetch: @Sendable (String) async throws -> InnerTubeJSON
@@ -93,6 +94,90 @@ actor BestPartStore {
         } catch {
             bestPartLog.error("Failed resolving Best Part for \(song.videoId, privacy: .public): \(error.localizedDescription, privacy: .public)")
             return nil
+        }
+    }
+
+    /// Returns cached in-memory Best Part start without launching any network call.
+    func cachedStart(for videoId: String) -> BestPartStart? {
+        resolvedStarts[videoId]
+    }
+
+    /// Resolves a song's Best Part start (YouTube heatmap -> synced lyric chorus -> fallback) for Replay stories.
+    func startForStory(
+        _ song: Song,
+        lyrics repository: LyricsRepository,
+        preferences: LyricsPreferences,
+        localFileURL: URL?
+    ) async -> BestPartStart {
+        if let cached = resolvedStarts[song.videoId] {
+            return cached
+        }
+        do {
+            try Task.checkCancellation()
+            ensureLoaded()
+            let heat = try await heatmap(for: song)
+            try Task.checkCancellation()
+            let songDurationMs = Int64(song.durationMillis)
+            let resolvedDurationMs = songDurationMs > 0 ? songDurationMs : (heat?.durationMs ?? 0)
+
+            var timedLines: [BestPartTimedLine] = []
+            if preferences.syncedLyricsEnabled && (localFileURL != nil || resolvedDurationMs > 0) {
+                let lines: [LyricLine]? = await Self.withTimeoutNoThrow(.seconds(5)) {
+                    if let localFileURL, let embedded = await EmbeddedLyrics.lyrics(forFileAt: localFileURL),
+                       embedded.contains(where: { $0.timeMs > 0 }) {
+                        return embedded
+                    }
+                    guard !Task.isCancelled, !preferences.activeSources.isEmpty else { return nil }
+                    let result = await repository.lyrics(
+                        for: LyricsTrack(
+                            videoId: song.videoId,
+                            title: song.title,
+                            artist: song.artist,
+                            album: song.albumName,
+                            durationMs: Int(resolvedDurationMs),
+                            localFileURL: localFileURL
+                        ),
+                        preferences: preferences
+                    )
+                    return result?.isTimed == true ? result?.lines : nil
+                }
+                if let lines {
+                    timedLines = lines.compactMap { line in
+                        guard line.timeMs >= 0 else { return nil }
+                        return BestPartTimedLine(timeMs: Int64(line.timeMs), text: line.text, isGap: line.isGap)
+                    }
+                }
+            }
+            let picked = BestPartAnalyzer.pick(heat: heat, lines: timedLines, durationMs: resolvedDurationMs)
+            if picked.source != .fallback {
+                resolvedStarts[song.videoId] = picked
+            }
+            return picked
+        } catch is CancellationError {
+            return BestPartStart(startMs: BestPartAnalyzer.fallbackMs(durationMs: Int64(song.durationMillis)), source: .fallback)
+        } catch {
+            bestPartLog.error("Failed resolving story Best Part for \(song.videoId, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            return BestPartStart(startMs: BestPartAnalyzer.fallbackMs(durationMs: Int64(song.durationMillis)), source: .fallback)
+        }
+    }
+
+    private static func withTimeoutNoThrow<T: Sendable>(
+        _ duration: Duration,
+        operation: @escaping @Sendable () async -> T?
+    ) async -> T? {
+        await withTaskGroup(of: T?.self) { group in
+            group.addTask { await operation() }
+            group.addTask {
+                do {
+                    try await Task.sleep(for: duration)
+                } catch {
+                    return nil
+                }
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
         }
     }
 

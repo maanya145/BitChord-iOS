@@ -397,7 +397,7 @@ final class LyricLineUIView: UIView, LyricClockListener {
 }
 
 /// The line being sung, as layers. Each word, and each letter of a held note, is drawn once and
-/// moved by its layer's transform; the sweep is a gradient mask on each row's lit copy; a held
+/// moved by its layer's transform; the sweep is a gradient mask on each directional run’s lit copy; a held
 /// note's bloom is each letter blurred once and faded by opacity. Redrawn through Core Graphics
 /// on every frame instead, the line being sung was about half of the lyrics' CPU time.
 private final class LyricLiveLine {
@@ -443,23 +443,27 @@ private final class LyricLiveLine {
         var drawn: [Drawn] = []
         let fontSize = layout.typeface.size
         let spans = line.wordSpans
-        for (rowIndex, row) in layout.rows.enumerated() {
-            let pad = fontSize * 0.3
-            func add(from: CGFloat, to: CGFloat, word: Int?, glyphs: NSRange) {
-                let frame = CGRect(x: from + origin.x - pad, y: row.top + origin.y - pad,
-                                   width: to - from + pad * 2, height: row.bottom - row.top + pad * 2).integral
-                guard let image = image(frame, scale: scale, draw: { layout.draw(glyphs, at: origin) }) else { return }
-                drawn.append(Drawn(row: rowIndex, word: word, image: image, frame: frame))
+        for (rowIndex, row) in layout.sweepRuns.enumerated() {
+            func frame(for glyphs: NSRange) -> CGRect {
+                var ink = layout.layoutManager.boundingRect(forGlyphRange: glyphs, in: layout.container)
+                if row.truncatedFrom != nil {
+                    // Bound hidden text by the strip, leaving room for overhanging marks.
+                    ink = CGRect(x: -fontSize, y: ink.minY, width: layout.container.size.width + 2 * fontSize, height: ink.height)
+                }
+                let pad = fontSize * 0.3
+                return ink.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -pad, dy: -pad).integral
             }
             func add(_ characters: Range<Int>, word: Int?) {
                 guard !characters.isEmpty else { return }
-                let (from, to) = layout.span(characters, row: rowIndex)
-                add(from: from, to: to, word: word, glyphs: layout.glyphs(for: characters))
+                let glyphs = layout.glyphs(for: characters)
+                let box = frame(for: glyphs)
+                guard let image = image(box, scale: scale, draw: { layout.draw(glyphs, at: origin) }) else { return }
+                drawn.append(Drawn(row: rowIndex, word: word, image: image, frame: box))
             }
-            // Nothing on the row moves: one piece, drawn the way a line at rest is, so a row cut
-            // for an ellipsis keeps it and never shows the words it hides.
-            guard rises, row.truncatedFrom == nil else {
-                add(from: row.left, to: row.right, word: nil, glyphs: row.glyphs)
+            // Syllable timings can divide a joined word or a single shaped cluster. Keep
+            // those glyphs together while the mask still follows every timed syllable.
+            guard rises, row.truncatedFrom == nil, layout.canLiftWords(in: row, spans: spans) else {
+                add(row.characters, word: nil)
                 continue
             }
 
@@ -471,8 +475,8 @@ private final class LyricLiveLine {
                 guard start < end else { continue }
                 add(at..<start, word: nil)
                 at = end
-                guard rises, let held = line.growingAt(index) else {
-                    add(start..<end, word: rises ? index : nil)
+                guard let held = line.growingAt(index), layout.canSeparateLetters(start..<end) else {
+                    add(start..<end, word: index)
                     continue
                 }
                 // Letter by letter, each about its own centre, drawn at the screen's resolution like
@@ -481,9 +485,9 @@ private final class LyricLiveLine {
                 for char in start..<end {
                     let (from, to) = layout.span(char..<(char + 1), row: rowIndex)
                     let center = CGPoint(x: (from + to) / 2 + origin.x, y: (row.top + row.bottom) / 2 + origin.y)
-                    let half = CGSize(width: (to - from) / 2 + fontSize * 0.4, height: (row.bottom - row.top) / 2 + fontSize * 0.3)
-                    let frame = CGRect(x: center.x - half.width, y: center.y - half.height, width: half.width * 2, height: half.height * 2).integral
-                    let letter = { layout.draw(layout.glyphs(for: char..<(char + 1)), at: origin) }
+                    let glyphs = layout.glyphs(for: char..<(char + 1))
+                    let frame = frame(for: glyphs)
+                    let letter = { layout.draw(glyphs, at: origin) }
                     guard let image = image(frame, scale: scale, draw: letter) else { continue }
                     let room = ceil(glowSigma * 3 / scale)
                     let glowFrame = frame.insetBy(dx: -room, dy: -room)
@@ -503,7 +507,7 @@ private final class LyricLiveLine {
         self.origin = origin
         fontSize = layout.typeface.size
         for root in [dimRoot, litRoot, glowRoot] { root.frame = CGRect(origin: .zero, size: bounds.size) }
-        let rows: [CALayer] = layout.rows.map { _ in
+        let rows: [CALayer] = layout.sweepRuns.map { row in
             let lit = CALayer()
             lit.frame = CGRect(origin: .zero, size: bounds.size)
             let mask = CAGradientLayer()
@@ -512,7 +516,7 @@ private final class LyricLiveLine {
             mask.startPoint = CGPoint(x: 0, y: 0.5)
             mask.endPoint = CGPoint(x: 1, y: 0.5)
             let white = UIColor.white.cgColor, clear = UIColor.white.withAlphaComponent(0).cgColor
-            mask.colors = layout.rightToLeftText ? [clear, clear, white, white] : [white, white, clear, clear]
+            mask.colors = row.rightToLeft ? [clear, clear, white, white] : [white, white, clear, clear]
             lit.mask = mask
             litRoot.addSublayer(lit)
             masks.append(mask)
@@ -582,14 +586,14 @@ private final class LyricLiveLine {
         let revealed: Float = position >= line.endMs ? Float(layout.length) : (position <= line.timeMs ? 0 : line.revealedChars(position))
         let width = bounds.width * 3
         func at(_ x: CGFloat) -> NSNumber { NSNumber(value: Double(min(max((x + bounds.width) / width, 0), 1))) }
-        for (index, row) in layout.rows.enumerated() {
+        for (index, row) in layout.sweepRuns.enumerated() {
             let mask = masks[index]
-            let rightToLeft = layout.rightToLeftText
+            let rightToLeft = row.rightToLeft
             if revealed <= Float(row.characters.lowerBound) {
                 mask.locations = rightToLeft ? [0, 1, 1, 1] : [0, 0, 0, 1]
                 continue
             }
-            if revealed >= Float(row.characters.upperBound) {
+            if revealed >= Float(row.truncatedFrom ?? row.characters.upperBound) {
                 mask.locations = rightToLeft ? [0, 0, 0, 1] : [0, 1, 1, 1]
                 continue
             }

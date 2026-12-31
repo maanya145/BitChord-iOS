@@ -116,6 +116,7 @@ public final class URLSessionDownloadTransport: NSObject, DownloadTransport, URL
         // days by default: a download on a dead connection sat on "running" for a week.
         // An hour is ample for one transfer (a 1 MB range, or a whole 200 MB file at ~450 kbps);
         // past it the downloader's own retries, then a visible failure, take over.
+        configuration.timeoutIntervalForRequest = BitChordHTTP.requestTimeout
         configuration.timeoutIntervalForResource = 60 * 60
         // Relaunch the app in the background when transfers finish, so the queue can append the
         // chunk, start the next one and tag the finished file without the user opening it.
@@ -299,6 +300,14 @@ public final class URLSessionDownloadTransport: NSObject, DownloadTransport, URL
             return waiters.removeValue(forKey: key)
         }
         if let error {
+            let host = task.currentRequest?.url?.host() ?? task.originalRequest?.url?.host() ?? "unknown"
+            let urlError = error as? URLError
+            if urlError?.code != .cancelled {
+                let cause = error as NSError
+                let underlying = (cause.userInfo[NSUnderlyingErrorKey] as? NSError).map { "\($0.domain):\($0.code)" } ?? "none"
+                let status = (task.response as? HTTPURLResponse).map { String($0.statusCode) } ?? "none"
+                DebugLog.w("Downloads", "transfer \(key) failed on \(host) (code \(cause.code), HTTP \(status), \(task.countOfBytesReceived) bytes in, underlying \(underlying))", error: error)
+            }
             // A failed transfer leaves nothing worth keeping; the next attempt asks again.
             try? FileManager.default.removeItem(at: bodyURL(key))
             try? FileManager.default.removeItem(at: metaURL(key))

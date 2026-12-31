@@ -70,7 +70,7 @@ struct HeldItemCard: View {
                             Image(systemName: AppSymbol.explicit)
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
-                                .accessibilityLabel("Explicit")
+                                .accessibilityLabel(L10n.explicit)
                         }
                     }
                     // By position: a self-titled album repeats the artist's name.

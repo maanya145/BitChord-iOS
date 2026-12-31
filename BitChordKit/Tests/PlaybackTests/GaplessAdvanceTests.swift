@@ -20,6 +20,9 @@ final class GaplessAdvanceTests: EngineTestCase {
         XCTAssertLessThan(h.engine.position, 1.0)
 
         await waitUntil("advanced", timeout: 5) { h.engine.currentItem?.id == second.id }
+        // What is saved for the next launch: this song's position, not the end of the one before.
+        XCTAssertEqual(h.delegate.checkpoints.last?.itemID, second.id)
+        XCTAssertLessThan(h.delegate.checkpoints.last?.position ?? 9, 0.6)
         XCTAssertEqual(h.delegate.changes.map(\.reason), [.requested, .ended])
         XCTAssertEqual(h.engine.activeDeckID, deckID, "a gapless advance stays on the same player")
         XCTAssertTrue(h.engine.playWhenReady)

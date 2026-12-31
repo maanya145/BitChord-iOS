@@ -1,5 +1,25 @@
+import BitChordCore
+import Canvas
 import SwiftUI
 import UIKit
+
+extension PlayerTheme {
+    var settingsLabel: String {
+        switch self {
+        case .default: L10n.playerThemeDefault
+        case .legacy: L10n.playerThemeLegacy
+        case .simple: L10n.playerThemeSimple
+        }
+    }
+
+    var settingsDetail: String {
+        switch self {
+        case .default: L10n.playerThemeDefaultSubtitle
+        case .legacy: L10n.playerThemeLegacySubtitle
+        case .simple: L10n.playerThemeSimpleSubtitle
+        }
+    }
+}
 
 // Ports the building blocks at the foot of ui/screens/SettingsSheet.kt (SettingsGroup, SettingsRow,
 // SettingsSubRow, SliderRow, Badge, Chevron, SegmentedControl, DestructiveRow) and the three
@@ -18,10 +38,11 @@ enum SettingsMetrics {
     static let textInset: CGFloat = iconSize + iconGap
 }
 
-/// The row glyph: an SF Symbol in the label colour, the Material rounded icon's stand-in.
+/// A settings row glyph in the label colour.
 struct SettingsIcon: View {
     /// An SF Symbol, or an image in the asset catalog when it starts with `asset:` (Android's own
     /// drawables, such as Dolby's mark), drawn `glyph` wide.
+    static let bluetoothBroadcast = "bc_bluetooth_broadcast"
     let symbol: String
     // Scaled with the text beside it, so a glyph doesn't shrink to a speck next to an
     // accessibility-size title.
@@ -35,6 +56,23 @@ struct SettingsIcon: View {
                     .resizable()
                     .scaledToFit()
                     .frame(width: glyph)
+            } else if symbol == Self.bluetoothBroadcast {
+                // Match Android's BluetoothBroadcast glyph on its 24-point grid.
+                Path { path in
+                    path.move(to: CGPoint(x: 7, y: 8))
+                    path.addLine(to: CGPoint(x: 17, y: 16))
+                    path.addLine(to: CGPoint(x: 12, y: 21))
+                    path.addLine(to: CGPoint(x: 12, y: 3))
+                    path.addLine(to: CGPoint(x: 17, y: 8))
+                    path.addLine(to: CGPoint(x: 7, y: 16))
+                    path.move(to: CGPoint(x: 4, y: 8))
+                    path.addCurve(to: CGPoint(x: 4, y: 16), control1: CGPoint(x: 1.2, y: 10), control2: CGPoint(x: 1.2, y: 14))
+                    path.move(to: CGPoint(x: 20, y: 8))
+                    path.addCurve(to: CGPoint(x: 20, y: 16), control1: CGPoint(x: 22.8, y: 10), control2: CGPoint(x: 22.8, y: 14))
+                }
+                .stroke(style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+                .frame(width: 24, height: 24)
+                .scaleEffect(box / 24)
             } else {
                 Image(systemName: symbol)
                     .font(.system(size: glyph, weight: .regular))
@@ -69,6 +107,7 @@ struct SettingsRowText: View {
     let title: String
     var subtitle: String?
     var badge: String?
+    var titleLineLimit = 2
     var subtitleColor: Color = .secondary
     /// At accessibility text sizes the row's value moves under the text rather than squeezing
     /// the title to an ellipsis beside it.
@@ -92,7 +131,7 @@ struct SettingsRowText: View {
                     Text(title)
                         .font(.body)
                         .foregroundStyle(.primary)
-                        .lineLimit(1)
+                        .lineLimit(titleLineLimit)
                     if let badge { SettingsBadge(text: badge) }
                 }
             }
@@ -114,10 +153,25 @@ struct SettingsRowText: View {
     }
 }
 
-/// The standard row: glyph, title, optional subtitle, and on the trailing edge either `trailing`
-/// (a switch) or the current `value` followed by a chevron when the row opens something.
+/// A user's circular avatar inside a Settings row, matching ``SettingsIcon`` width so text aligns.
+private struct SettingsAvatarIcon: View {
+    let rawURL: String
+    @ScaledMetric(relativeTo: .body) private var box: CGFloat = SettingsMetrics.iconSize
+
+    var body: some View {
+        ArtworkImage(rawURL, pixels: 72, cornerRadius: box / 2, placeholderSymbol: AppSymbol.account)
+            .frame(width: box, height: box)
+            .clipShape(Circle())
+            .accessibilityHidden(true)
+    }
+}
+
+/// The standard row: glyph (or circular avatar), title, optional subtitle, and on the trailing edge
+/// either `trailing` (a switch) or the current `value` followed by a chevron when the row opens
+/// something.
 struct SettingsRow<Trailing: View>: View {
     var symbol: String?
+    var avatarURL: String? = nil
     let title: String
     var subtitle: String?
     var value: String?
@@ -130,7 +184,10 @@ struct SettingsRow<Trailing: View>: View {
     var body: some View {
         let stacked = typeSize.isAccessibilitySize
         let content = HStack(spacing: 0) {
-            if let symbol {
+            if let avatarURL, !avatarURL.isEmpty {
+                SettingsAvatarIcon(rawURL: avatarURL)
+                Spacer().frame(width: SettingsMetrics.iconGap)
+            } else if let symbol {
                 SettingsIcon(symbol: symbol)
                 Spacer().frame(width: SettingsMetrics.iconGap)
             }
@@ -164,9 +221,10 @@ struct SettingsRow<Trailing: View>: View {
 }
 
 extension SettingsRow where Trailing == EmptyView {
-    init(symbol: String? = nil, title: String, subtitle: String? = nil, value: String? = nil, badge: String? = nil,
-         enabled: Bool = true, action: (() -> Void)? = nil) {
+    init(symbol: String? = nil, avatarURL: String? = nil, title: String, subtitle: String? = nil,
+         value: String? = nil, badge: String? = nil, enabled: Bool = true, action: (() -> Void)? = nil) {
         self.symbol = symbol
+        self.avatarURL = avatarURL
         self.title = title
         self.subtitle = subtitle
         self.value = value
@@ -184,6 +242,7 @@ struct SettingsToggleRow: View {
     let title: String
     var subtitle: String?
     var badge: String?
+    var titleLineLimit = 2
     var enabled = true
     @Binding var isOn: Bool
 
@@ -194,14 +253,14 @@ struct SettingsToggleRow: View {
                     SettingsIcon(symbol: symbol)
                     Spacer().frame(width: SettingsMetrics.iconGap)
                 }
-                SettingsRowText(title: title, subtitle: subtitle, badge: badge)
+                SettingsRowText(title: title, subtitle: subtitle, badge: badge, titleLineLimit: titleLineLimit)
             }
         }
-        .tint(Color.accentColor)
+        .tint(AppTheme.switchTint)
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.45)
         .frame(minHeight: 28)
-        .sensoryFeedback(.selection, trigger: isOn)
+        .selectionHaptic(trigger: isOn)
     }
 }
 
@@ -217,9 +276,9 @@ struct SettingsSubToggleRow: View {
         Toggle(isOn: $isOn) {
             SettingsRowText(title: title, subtitle: subtitle, badge: badge)
         }
-        .tint(Color.accentColor)
+        .tint(AppTheme.switchTint)
         .padding(.leading, SettingsMetrics.textInset)
-        .sensoryFeedback(.selection, trigger: isOn)
+        .selectionHaptic(trigger: isOn)
         // Pulled up against its parent: no top padding, 10 below (Android SettingsSubRow).
         .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 10, trailing: 16))
     }
@@ -255,7 +314,7 @@ struct SettingsSliderRow: View {
             }
             .padding(.leading, SettingsMetrics.textInset)
             .accessibilityValue(value)
-            .sensoryFeedback(.selection, trigger: sliderValue)
+            .selectionHaptic(trigger: sliderValue)
         }
         .padding(.vertical, 4)
     }
@@ -476,6 +535,210 @@ struct SearchFieldRedraw: UIViewControllerRepresentable {
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
             SearchFieldRedraw.redraw(in: navigationController)
+        }
+    }
+}
+
+/// A successful health check applies only to the exact address submitted for verification.
+struct SignatureAPIEditor: View {
+    @Environment(AppSettings.self) private var settings
+    @Environment(\.dismiss) private var dismiss
+    @State var address: String
+    @State private var request: Action?
+    @State private var connected: Bool?
+    @FocusState private var focused: Bool
+
+    private enum Action { case test, save, remove }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    Text(L10n.tr("artist_signatures_subtitle"))
+                        .foregroundStyle(.secondary)
+                    TextField(L10n.tr("artist_signatures_url"), text: $address)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .focused($focused)
+                        .submitLabel(.done)
+                        .onSubmit { focused = false }
+                        .padding(14)
+                        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14))
+                        .disabled(request != nil)
+                        .onChange(of: address) { _, _ in connected = nil }
+                        .accessibilityIdentifier("signatures.address")
+                    if request != nil {
+                        ProgressView(L10n.testing)
+                    } else if let connected {
+                        Label(connected ? L10n.connected : L10n.tr("artist_signatures_test_failed"),
+                              systemImage: connected ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                            .foregroundStyle(connected ? Color.green : Color.red)
+                            .font(.subheadline)
+                    }
+                    VStack(spacing: 12) {
+                        Button {
+                            request = .test
+                        } label: {
+                            Text(L10n.tr("artist_signatures_test")).frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        Button {
+                            request = .save
+                        } label: {
+                            Text(L10n.save)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(Color(uiColor: .systemBackground))
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    .tint(Color.primary)
+                    .controlSize(.large)
+                    .disabled(!canSubmit)
+                    if !settings.signatureAPIURL.isEmpty {
+                        Button(role: .destructive) { request = .remove } label: {
+                            Text(L10n.remove).frame(maxWidth: .infinity)
+                        }
+                        .disabled(request != nil)
+                    }
+                }
+                .padding(22)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollDismissesKeyboard(.interactively)
+            .navigationTitle(L10n.tr("artist_signatures_url"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(L10n.cancel) { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(.ultraThinMaterial)
+        .task(id: request) {
+            guard let action = request else { return }
+            focused = false
+            defer { request = nil }
+            do {
+                var verified = ""
+                if action != .remove {
+                    guard let base = ArtistSignatures.baseURL(address),
+                          await ArtistSignatures.shared.checkHealth(base) else {
+                        connected = false
+                        return
+                    }
+                    try Task.checkCancellation()
+                    connected = true
+                    if action == .test { return }
+                    verified = base.absoluteString
+                }
+                await ArtistSignatures.shared.clear()
+                try Task.checkCancellation()
+                settings.signatureAPIURL = verified
+                dismiss()
+            } catch {
+                if !Task.isCancelled {
+                    connected = false
+                    DebugLog.w("SignatureAPIEditor", "Unable to update the signature server", error: error)
+                }
+            }
+        }
+    }
+
+    private var canSubmit: Bool {
+        request == nil && !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
+/// A live editor for the main Home feed. Changes are saved as each switch or drag completes.
+struct HomeLayoutSheet: View {
+    @Environment(AppModel.self) private var app
+    @Environment(AppSettings.self) private var settings
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        let sections = HomeFeedSections(feed: app.homeFeed, settings: settings, editing: true)
+        let rows = sections.rows
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(rows) { row in
+                        Toggle(isOn: Binding(
+                            get: { row.visible && !settings.homeSectionHiddenBySwitch(row.key) },
+                            set: { visible in
+                                var updated = rows
+                                guard let index = updated.firstIndex(where: { $0.key == row.key }) else { return }
+                                updated[index].visible = visible
+                                settings.homeLayout = HomeLayout(sections: updated)
+                                if visible { settings.showHomeSection(row.key) }
+                            }
+                        )) {
+                            Label(row.title, systemImage: symbol(for: row.key, dial: sections.speedDialKey))
+                                .lineLimit(2)
+                        }
+                        .toggleStyle(.switch)
+                        .frame(minHeight: 44)
+                        .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 12))
+                        .listRowBackground(Color.primary.opacity(0.06))
+                    }
+                    .onMove { offsets, destination in
+                        var updated = rows
+                        updated.move(fromOffsets: offsets, toOffset: destination)
+                        settings.homeLayout = HomeLayout(sections: updated)
+                    }
+                } header: {
+                    Text(L10n.customizeHomeSubtitle)
+                        .font(.subheadline)
+                        .textCase(nil)
+                        .padding(.bottom, 6)
+                }
+                Section {
+                    Button {
+                        settings.homeLayout = HomeLayout()
+                    } label: {
+                        Label(L10n.resetToDefault, systemImage: "arrow.counterclockwise")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .disabled(settings.homeLayout.sections.isEmpty)
+                    .foregroundStyle(settings.homeLayout.sections.isEmpty ? Color.secondary : Color.primary)
+                    .listRowBackground(Color.primary.opacity(0.06))
+                }
+            }
+            .environment(\.editMode, .constant(.active))
+            .scrollContentBackground(.hidden)
+            .navigationTitle(L10n.customizeHome)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L10n.done) { dismiss() }
+                }
+            }
+        }
+        .presentationDragIndicator(.visible)
+        .presentationCornerRadius(26)
+        .presentationBackground {
+            if colorScheme == .dark {
+                PlayerSheetGlassBackdrop()
+            } else if reduceTransparency || settings.reduceDynamicBlur {
+                Color(.systemBackground)
+            } else {
+                Rectangle().fill(.thinMaterial)
+            }
+        }
+    }
+
+    private func symbol(for key: String, dial: String?) -> String {
+        if key == dial { return "square.grid.3x3.fill" }
+        switch key {
+        case HomeLayout.topPicks: return "sparkles.rectangle.stack"
+        case HomeLayout.recents: return "clock.arrow.circlepath"
+        case HomeLayout.moods: return "face.smiling"
+        default: return "music.note.list"
         }
     }
 }

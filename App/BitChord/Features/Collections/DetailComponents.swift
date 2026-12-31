@@ -92,6 +92,114 @@ struct ArtworkWash: View {
     }
 }
 
+/// Soft ambient blurred artwork backdrop for framed album/playlist detail pages: radiates the
+/// cover's own tones behind the sleeve and dissolves smoothly into a deep dark floor behind the
+/// track list (reusing `ArtworkPaletteCache.shared.blurredArtwork`).
+struct ReleaseBlurBackdrop: View {
+    let artwork: String?
+    let palette: ArtworkPalette
+    let reduceBlur: Bool
+
+    @State private var image: CGImage?
+    @State private var shownURL: URL?
+
+    private var url: URL? {
+        Artwork.resized(artwork, to: ArtworkSize.player).flatMap(URL.init(string:))
+    }
+
+    init(artwork: String?, palette: ArtworkPalette, reduceBlur: Bool) {
+        self.artwork = artwork
+        self.palette = palette
+        self.reduceBlur = reduceBlur
+        let initialURL = Artwork.resized(artwork, to: ArtworkSize.player).flatMap(URL.init(string:))
+        let cached = initialURL.flatMap(ArtworkPaletteCache.shared.cachedBlurredArtwork(for:))?.makeCGImage()
+        _image = State(initialValue: cached)
+        _shownURL = State(initialValue: cached == nil ? nil : initialURL)
+    }
+
+    var body: some View {
+        let dark = palette.background.luminance < 0.5
+        let floorColor = dark ? Color(red: 0.04, green: 0.04, blue: 0.05) : palette.backgroundColor
+
+        GeometryReader { proxy in
+            let glowHeight = max(420, proxy.size.height * 0.68)
+            ZStack(alignment: .top) {
+                floorColor
+
+                if let image, !reduceBlur {
+                    Image(decorative: image, scale: 1)
+                        .resizable()
+                        .interpolation(.medium)
+                        .scaledToFill()
+                        .frame(width: proxy.size.width, height: glowHeight)
+                        .scaleEffect(1.18)
+                        .saturation(1.35)
+                        .blur(radius: 22, opaque: true)
+                        .clipped()
+                        .mask(
+                            LinearGradient(stops: [
+                                .init(color: .black, location: 0),
+                                .init(color: .black.opacity(0.86), location: 0.42),
+                                .init(color: .black.opacity(0.30), location: 0.78),
+                                .init(color: .clear, location: 1),
+                            ], startPoint: .top, endPoint: .bottom)
+                        )
+                        .overlay {
+                            LinearGradient(
+                                stops: dark ? [
+                                    .init(color: Color.black.opacity(0.18), location: 0),
+                                    .init(color: Color.black.opacity(0.10), location: 0.36),
+                                    .init(color: floorColor.opacity(0.70), location: 0.82),
+                                    .init(color: floorColor, location: 1),
+                                ] : [
+                                    .init(color: Color.white.opacity(0.28), location: 0),
+                                    .init(color: Color.white.opacity(0.16), location: 0.40),
+                                    .init(color: floorColor.opacity(0.78), location: 0.85),
+                                    .init(color: floorColor, location: 1),
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        }
+                        .transition(.opacity)
+                        .id(shownURL)
+                } else {
+                    LinearGradient(
+                        stops: [
+                            .init(color: palette.washColor.opacity(dark ? 0.55 : 0.78), location: 0),
+                            .init(color: floorColor.opacity(0.92), location: 0.48),
+                            .init(color: floorColor, location: 1),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(width: proxy.size.width, height: glowHeight)
+                }
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
+        }
+        .ignoresSafeArea()
+        .accessibilityHidden(true)
+        .animation(.easeOut(duration: 0.35), value: shownURL)
+        .task(id: url) {
+            guard let url else {
+                image = nil
+                shownURL = nil
+                return
+            }
+            if let cached = ArtworkPaletteCache.shared.cachedBlurredArtwork(for: url)?.makeCGImage() {
+                image = cached
+                shownURL = url
+                return
+            }
+            guard let pixels = await ArtworkPaletteCache.shared.blurredArtwork(for: url, artPixels: ArtworkSize.player),
+                  !Task.isCancelled, let made = pixels.makeCGImage() else { return }
+            image = made
+            shownURL = url
+        }
+    }
+}
+
 /// The artwork across the top of the page, settled onto the wash at its foot, with one pane of
 /// glass laid across the join (DetailScreen.kt's PageBackground + MergeBand). The blur samples both
 /// sides of the join so the sleeve and the page read as one surface; with "Reduce dynamic blur" on,
@@ -103,10 +211,11 @@ struct DetailArtworkHeaderBackground: View {
     let palette: ArtworkPalette
     let artHeight: CGFloat
     let reduceBlur: Bool
-    /// An album's looping clip: above the still art, below the gradient that settles it onto the
-    /// page. Always running — there is no transport here to follow, and the page is only up while
-    /// it is being read.
+    /// Loop over the still image while the header is visible, underneath the page gradient.
     var canvas: CanvasArtwork?
+    var canvasPlaying = true
+    var onCanvasRendered: (Bool) -> Void = { _ in }
+    var onLoadFailure: (() -> Void)?
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -114,7 +223,7 @@ struct DetailArtworkHeaderBackground: View {
                 .frame(height: artHeight)
                 .overlay {
                     if let canvas {
-                        PlayerCanvasView(canvas: canvas, isPlaying: true)
+                        PlayerCanvasView(canvas: canvas, isPlaying: canvasPlaying, onRenderedChange: onCanvasRendered)
                             .accessibilityIdentifier("detail.canvas")
                     }
                 }
@@ -158,7 +267,7 @@ struct DetailArtworkHeaderBackground: View {
 
     private var art: some View {
         GeometryReader { proxy in
-            ArtworkImage(artwork, pixels: pixels, cornerRadius: 0, cropAnchor: cropAnchor)
+            ArtworkImage(artwork, pixels: pixels, cornerRadius: 0, cropAnchor: cropAnchor, onLoadFailure: onLoadFailure)
                 .frame(width: proxy.size.width, height: proxy.size.height)
                 .clipped()
                 .background(palette.elevatedColor)
@@ -226,35 +335,46 @@ struct CircleIconButton: View {
     let label: String
     var size: CGFloat = 50
     var haptic: Haptic = .tap
+    var enabled: Bool = true
     var identifier: String?
     let action: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
+        let dark = colorScheme == .dark
+        let fill = dark ? Color.white.opacity(0.11) : Color.black.opacity(0.06)
+        let stroke = dark ? Color.white.opacity(0.18) : Color.black.opacity(0.12)
         Button {
             Haptics.shared.play(haptic)
             action()
         } label: {
             Image(systemName: symbol)
                 .font(.system(size: size * 0.38, weight: .semibold))
-                .foregroundStyle(.primary)
+                .foregroundStyle(Color.primary.opacity(enabled ? 1 : 0.42))
                 .frame(width: size, height: size)
-                .background(.ultraThinMaterial, in: Circle())
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5))
+                .background(fill, in: Circle())
+                .overlay(Circle().strokeBorder(stroke, lineWidth: 0.75))
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        .disabled(!enabled)
         .accessibilityLabel(label)
         .accessibilityIdentifier(identifier ?? "")
     }
 }
 
-/// The Play control (DetailScreen.kt's PlayPill): a fixed white surface with black content so the
-/// primary action survives every palette. Releases use the icon-only circle; the artist keeps the
-/// labelled pill.
+/// The Play capsule defaults to white. Artist headers can provide an editorial fill.
 struct PlayPill: View {
     var iconOnly = false
+    var expanded = false
     var size: CGFloat = 50
+    var fill: ThemeColor = .white
     let action: () -> Void
+
+    private var ink: Color {
+        ThemeColor.black.contrastRatio(over: fill) >= ThemeColor.white.contrastRatio(over: fill) ? .black : .white
+    }
 
     var body: some View {
         Button {
@@ -268,15 +388,52 @@ struct PlayPill: View {
                     Text(L10n.play).font(CollectionsType.title)
                 }
             }
-            .foregroundStyle(.black)
+            .foregroundStyle(ink)
             .frame(width: iconOnly ? size : nil, height: size)
-            .padding(.horizontal, iconOnly ? 0 : 32)
-            .background(Color.white, in: Capsule())
+            .frame(maxWidth: expanded ? .infinity : nil)
+            .padding(.horizontal, iconOnly ? 0 : (expanded ? 20 : 32))
+            .background(fill.color, in: Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(L10n.play)
         .accessibilityIdentifier("detail.play")
+    }
+}
+
+/// Translucent Liquid Glass secondary action pill for on-device releases (`Play` white pill alongside `Shuffle` pill).
+struct DetailSecondaryPill: View {
+    let symbol: String
+    let label: String
+    var size: CGFloat = 50
+    var haptic: Haptic = .resume
+    var identifier: String?
+    let action: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let dark = colorScheme == .dark
+        let tint = dark ? Color(white: 0.09).opacity(0.78) : Color.black.opacity(0.05)
+        Button {
+            Haptics.shared.play(haptic)
+            action()
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: symbol)
+                    .font(.system(size: 16, weight: .semibold))
+                Text(label).font(CollectionsType.title)
+            }
+            .foregroundStyle(.primary)
+            .frame(height: size)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 18)
+            .liquidGlassSurface(in: Capsule(style: .continuous), interactive: true, tint: tint)
+            .contentShape(Capsule(style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(identifier ?? "")
     }
 }
 
@@ -387,6 +544,7 @@ struct AboutSection: View {
 /// has a menu, a swipe or a tap.
 struct CollectionsSongRow: View {
     let song: Song
+    let isCurrent: Bool
     var trackNumber: Int?
     var subtitleColor: Color = .secondary
     var titleColor: Color = .primary
@@ -396,13 +554,14 @@ struct CollectionsSongRow: View {
     var swipeToQueue = true
     /// Whether the Spotify page this row is on is being matched: a pending row spins only then.
     var matching = true
+    /// The track as the menu gets it, where the page knows more than the row draws (its album).
+    var menuSong: Song?
     let onTap: () -> Void
     let onMore: () -> Void
 
     @Environment(PlayerController.self) private var player
 
     var body: some View {
-        let isCurrent = player.currentSong?.isSameTrackAs(song) == true
         let isPlaying = isCurrent && player.isPlaying
         let actionable = !song.isUnresolvedSpotify
         let spinning = song.isSpotifyPending && matching
@@ -462,11 +621,7 @@ struct CollectionsSongRow: View {
         }
         .contentShape(Rectangle())
         .onTapGesture { if actionable { onTap() } }
-        .onLongPressGesture(minimumDuration: 0.4) {
-            guard actionable else { return }
-            Haptics.shared.play(.tap)
-            onMore()
-        }
+        .heldContextMenu(actionable ? .song(menuSong ?? song) : nil)
         .modifier(SwipeToQueue(enabled: swipeToQueue && actionable, playNext: player.settings.swipeToPlayNext) {
             player.queueFromSwipe(song)
         })
@@ -483,8 +638,8 @@ struct CollectionsSongRow: View {
     private func leading(isCurrent: Bool, isPlaying: Bool) -> some View {
         if let trackNumber {
             ZStack {
-                if isCurrent {
-                    nowPlayingGlyph(isPlaying: isPlaying, size: 22)
+                if isPlaying {
+                    PlayingBars()
                 } else {
                     Text("\(trackNumber)")
                         .font(CollectionsType.body.monospacedDigit())
@@ -494,16 +649,9 @@ struct CollectionsSongRow: View {
             .frame(width: 52, height: 52)
         } else {
             ArtworkImage(song: song, pixels: ArtworkSize.row, cornerRadius: AppTheme.artCorner)
-                .artworkFrame(52, cornerRadius: AppTheme.artCorner)
+                .trackThumbnailFrame(isVideo: song.isVideo, height: 52)
+                .playingOverlay(isCurrent)
         }
-    }
-
-    private func nowPlayingGlyph(isPlaying: Bool, size: CGFloat) -> some View {
-        Image(systemName: isPlaying ? "waveform" : AppSymbol.play)
-            .font(.system(size: size, weight: .semibold))
-            .foregroundStyle(activeTint)
-            .symbolEffect(.variableColor.iterative, isActive: isPlaying)
-            .accessibilityLabel(L10n.nowPlaying)
     }
 }
 
@@ -511,6 +659,7 @@ struct CollectionsSongRow: View {
 /// sideways pager's gesture stays unambiguous.
 struct CompactSongRow: View {
     let song: Song
+    let isCurrent: Bool
     let palette: ArtworkPalette
     let onTap: () -> Void
     let onMore: () -> Void
@@ -518,9 +667,10 @@ struct CompactSongRow: View {
     var body: some View {
         HStack(spacing: 12) {
             ArtworkImage(song: song, pixels: ArtworkSize.row, cornerRadius: 7)
-                .artworkFrame(48, cornerRadius: 7)
+                .trackThumbnailFrame(isVideo: song.isVideo, height: 48)
+                .playingOverlay(isCurrent)
             VStack(alignment: .leading, spacing: 0) {
-                ExplicitSongTitle(song: song, font: CollectionsType.title, color: palette.onBackgroundColor)
+                ExplicitSongTitle(song: song, font: CollectionsType.title, color: isCurrent ? palette.accentColor : palette.onBackgroundColor)
                 Text(song.artist)
                     .font(CollectionsType.bodySmall)
                     .foregroundStyle(palette.onBackgroundVariantColor)
@@ -528,7 +678,7 @@ struct CompactSongRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             DownloadedBadge(videoId: song.videoId, tint: palette.accentColor)
-            Button {
+            MenuAnchorButton(showsPreviewCard: false) {
                 Haptics.shared.play(.tap)
                 onMore()
             } label: {
@@ -544,11 +694,8 @@ struct CompactSongRow: View {
         .padding(.vertical, 4)
         .contentShape(Rectangle())
         .onTapGesture(perform: onTap)
-        .onLongPressGesture(minimumDuration: 0.4) {
-            Haptics.shared.play(.tap)
-            onMore()
-        }
-        .modifier(SongRowAccessibility(song: song, isCurrent: false, onTap: onTap, onMore: onMore))
+        .songContextMenu(song)
+        .modifier(SongRowAccessibility(song: song, isCurrent: isCurrent, onTap: onTap, onMore: onMore))
     }
 }
 
@@ -562,11 +709,12 @@ struct SongRowAccessibility: ViewModifier {
     var actionable = true
     let onTap: () -> Void
     let onMore: () -> Void
+    var detail: String?
 
     func body(content: Content) -> some View {
         content
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(DetailText.songRowLabel(song))
+            .accessibilityLabel([DetailText.songRowLabel(song), detail].compactMap { $0 }.joined(separator: ", "))
             .accessibilityValue(isCurrent ? L10n.nowPlaying : "")
             .accessibilityAddTraits(actionable ? .isButton : [])
             .accessibilityIdentifier("songRow")
@@ -583,6 +731,7 @@ struct SongRowAccessibility: ViewModifier {
 /// playlist spends on ⋮ goes to adding this one, the point of the row.
 struct SuggestedSongRow: View {
     let song: Song
+    let isCurrent: Bool
     let palette: ArtworkPalette
     let onTap: () -> Void
     let onMore: () -> Void
@@ -591,9 +740,10 @@ struct SuggestedSongRow: View {
     var body: some View {
         HStack(spacing: 0) {
             ArtworkImage(song: song, pixels: ArtworkSize.row, cornerRadius: AppTheme.artCorner)
-                .artworkFrame(52, cornerRadius: AppTheme.artCorner)
+                .trackThumbnailFrame(isVideo: song.isVideo, height: 52)
+                .playingOverlay(isCurrent)
             VStack(alignment: .leading, spacing: 2) {
-                ExplicitSongTitle(song: song, font: CollectionsType.title, color: palette.onBackgroundColor)
+                ExplicitSongTitle(song: song, font: CollectionsType.title, color: isCurrent ? palette.accentColor : palette.onBackgroundColor)
                 Text(song.artist)
                     .font(CollectionsType.bodySmall)
                     .foregroundStyle(palette.onBackgroundVariantColor)
@@ -622,12 +772,10 @@ struct SuggestedSongRow: View {
         .padding(.vertical, 4)
         .contentShape(Rectangle())
         .onTapGesture(perform: onTap)
-        .onLongPressGesture(minimumDuration: 0.4) {
-            Haptics.shared.play(.tap)
-            onMore()
-        }
+        .songContextMenu(song)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
+        .accessibilityValue(isCurrent ? L10n.nowPlaying : "")
         .accessibilityAction(named: Text(L10n.addToPlaylist), onAdd)
         .accessibilityAction(named: Text(L10n.more), onMore)
     }
@@ -636,6 +784,7 @@ struct SuggestedSongRow: View {
 /// An album card on an artist page (DetailScreen.kt's SectionCard).
 struct SectionCard: View {
     let item: ShelfItem
+    let isCurrent: Bool
     let palette: ArtworkPalette
     var width: CGFloat? = CollectionsMetrics.shelfCardWidth
 
@@ -647,6 +796,7 @@ struct SectionCard: View {
                     ArtworkImage(item.thumbnailUrl, pixels: ArtworkSize.card, cornerRadius: 10)
                 }
                 .background(palette.elevatedColor, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .playingOverlay(isCurrent)
             Text(item.title)
                 .font(CollectionsType.title)
                 .foregroundStyle(palette.onBackgroundColor)
@@ -662,6 +812,7 @@ struct SectionCard: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
+        .accessibilityValue(isCurrent ? L10n.nowPlaying : "")
     }
 }
 

@@ -1,3 +1,8 @@
+// Swift adaptation of AndroidX Palette ColorCutQuantizer for BitChord for iOS.
+// Copyright 2018 The Android Open Source Project
+// Licensed under the Apache License, Version 2.0. See LICENSES/Apache-2.0.txt.
+// Distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND.
+
 import Foundation
 
 /// AndroidX Palette's `ColorCutQuantizer`: a modified median cut over a

@@ -53,7 +53,7 @@ public final class ModuleSource: MusicSource, @unchecked Sendable {
     /// - **Not to the last straggler**: the slowest module (7.5 s against 1.5 s on the same query)
     ///   became the price of every track, so the fan-out closes a grace period after the first
     ///   useful answer. The patient pass (`waitForAll`) gives everyone longer, but not forever.
-    public func search(_ query: String, limit: Int, waitForAll: Bool, tier: StreamRequest.Tier?) async throws -> [Song] {
+    public func search(_ query: String, limit: Int, waitForAll: Bool, tier: StreamRequest.Tier?, target: TrackMatcher.Target?) async throws -> [Song] {
         if query.nonBlank == nil { return [] }
         let indexUrl = sourceConfig.baseUrl
         let indexBase = indexUrl.beforeLast("/")

@@ -64,7 +64,7 @@ enum LyricSide: Equatable {
 
 /// A lyric line laid out at one width.
 final class LyricTextLayout {
-    /// One visual row the line wrapped to.
+    /// A visual row, or the portion of it swept in one direction.
     struct Row: Equatable {
         /// The UTF-16 characters on the row, trailing whitespace excluded (Android's
         /// `getLineEnd(visibleEnd = true)`).
@@ -78,6 +78,8 @@ final class LyricTextLayout {
         var right: CGFloat
         var top: CGFloat
         var bottom: CGFloat
+        var rightToLeft = false
+        var boundaries: [CGFloat] = []
     }
 
     let text: String
@@ -180,22 +182,71 @@ final class LyricTextLayout {
         rows.firstIndex { $0.characters.contains(offset) }
     }
 
-    /// Where a character boundary sits *on the row it was cut out of* (Android's `xOn`): the row's
-    /// own edges answer for its two ends, so a word that runs up to a wrap doesn't report a
-    /// position at the far side of the next row. Measured along the reading direction: for
-    /// right-to-left words the start edge is the right one.
+    // A logical prefix of mixed text can occupy disjoint screen intervals. Each embedding
+    // level gets its own mask, including numbers inside an otherwise right-to-left line.
+    private(set) lazy var sweepRuns: [Row] = rows.flatMap { row -> [Row] in
+        guard row.glyphs.length > 0 else { return [] }
+        var levels = [UInt8](repeating: 0, count: row.glyphs.length)
+        _ = layoutManager.getGlyphs(in: row.glyphs, glyphs: nil, properties: nil,
+                                    characterIndexes: nil, bidiLevels: &levels)
+        func level(at offset: Int) -> UInt8 {
+            let glyph = layoutManager.glyphIndexForCharacter(at: offset)
+            let i = glyph - row.glyphs.location
+            return levels.indices.contains(i) ? levels[i] : (rightToLeftText ? 1 : 0)
+        }
+        var starts = [row.characters.lowerBound]
+        var previousLevel = level(at: row.characters.lowerBound)
+        for offset in row.characters.dropFirst() {
+            if let cut = row.truncatedFrom, offset >= cut { break }
+            let current = level(at: offset)
+            if current != previousLevel { starts.append(offset) }
+            previousLevel = current
+        }
+        starts.append(row.characters.upperBound)
+        return zip(starts, starts.dropFirst()).map { start, end in
+            var run = row
+            run.characters = start..<end
+            if end < row.characters.upperBound { run.truncatedFrom = nil }
+            run.glyphs = glyphs(for: run.characters)
+            run.rightToLeft = level(at: start) % 2 == 1
+            let visibleEnd = run.truncatedFrom ?? end
+            // A glyph's drawing bounds can extend far into its neighbours (especially with
+            // fallback fonts). Selection rectangles give the advance of the shaped cluster.
+            var extent = CGRect.null
+            for offset in start..<max(start, visibleEnd) {
+                let glyph = layoutManager.glyphIndexForCharacter(at: offset)
+                var box = CGRect.null
+                layoutManager.enumerateEnclosingRects(forGlyphRange: NSRange(location: glyph, length: 1),
+                    withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0), in: container) { rect, _ in
+                    box = box.union(rect)
+                }
+                extent = extent.union(box)
+                run.boundaries.append(box.isNull ? .nan : (run.rightToLeft ? box.maxX : box.minX))
+            }
+            if !extent.isNull {
+                run.left = extent.minX
+                run.right = extent.maxX
+            }
+            if run.truncatedFrom != nil {
+                if rightToLeftText { run.left = row.left } else { run.right = row.right }
+            }
+            var previous = run.rightToLeft ? run.right : run.left
+            for i in run.boundaries.indices {
+                let x = run.boundaries[i]
+                if x.isFinite { previous = run.rightToLeft ? min(previous, x) : max(previous, x) }
+                run.boundaries[i] = previous
+            }
+            return run
+        }
+    }
+
+    /// A boundary belongs to the particular sweep run on its side of a wrap or direction change.
     func x(ofBoundary offset: Int, row index: Int) -> CGFloat {
-        let row = rows[index]
-        let startEdge = rightToLeftText ? row.right : row.left
-        let endEdge = rightToLeftText ? row.left : row.right
-        if offset <= row.characters.lowerBound { return startEdge }
-        if offset >= row.characters.upperBound { return endEdge }
-        // Past the ellipsis nothing is drawn: the sweep's edge waits at the row's end.
-        if let cut = row.truncatedFrom, offset >= cut { return endEdge }
-        let glyph = layoutManager.glyphIndexForCharacter(at: offset)
-        let box = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
-        let leading = rightToLeftText ? box.maxX : box.minX
-        return min(max(leading, row.left), row.right)
+        let run = sweepRuns[index]
+        let i = offset - run.characters.lowerBound
+        if i <= 0 { return run.rightToLeft ? run.right : run.left }
+        if i >= run.boundaries.count { return run.rightToLeft ? run.left : run.right }
+        return run.boundaries[i]
     }
 
     /// The horizontal extent of `characters` on `row`, left to right on screen.
@@ -212,7 +263,7 @@ final class LyricTextLayout {
     /// plain. A word broken over a wrap, or the space between two, goes letter by letter: between
     /// two character positions, so it glides instead of stepping.
     func sweepEdge(revealed: Float, row index: Int, spans: [Range<Int>] = []) -> CGFloat {
-        let row = rows[index]
+        let row = sweepRuns[index]
         if let word = spans.first(where: { Float($0.lowerBound) <= revealed && revealed < Float($0.upperBound) }),
            word.lowerBound >= row.characters.lowerBound, word.upperBound <= row.characters.upperBound {
             let from = x(ofBoundary: word.lowerBound, row: index)
@@ -226,18 +277,18 @@ final class LyricTextLayout {
     }
 
     /// The sweep's soft edge on `row` (Android's `sweepTo`): the lit copy fades out over `width`
-    /// points, the share `ahead` (0...1) of it past `edge` and the rest behind it, so at half the
-    /// middle of the fade sits on the singing instead of showing it early. Fully lit up to `start`, gone at
-    /// `start + width`. The width is `feather`, grown in over the first `feather` points of the row
-    /// rather than opened at full width, or the first letter of every row would pop in half lit the
-    /// frame the sweep reached it. The part behind the edge shrinks to nothing over the row's last
-    /// stretch, so the row is whole as its last letter is reached instead of running out of time
-    /// with a faded tail still on it. `lead` is where the lit copy is cut: never past the row's
+    /// points, the share `ahead` (0...1) of it past `edge` and the rest behind it, so with `ahead` at a
+    /// half the middle of the fade sits on the singing instead of showing it early. Fully lit up to
+    /// `start`, gone `width` further on. The width is `feather`, grown in over the first `feather`
+    /// points of the row rather than opened at full width, or the first letter of every row would pop
+    /// in half lit the frame the sweep reached it. The part behind the edge shrinks to nothing over the
+    /// row's last stretch, so the row is whole as its last letter is reached instead of running out of
+    /// time with a faded tail still on it. `lead` is where the lit copy is cut: never past the row's
     /// end, so a row cut for an ellipsis is lit whole while the hidden words are sung. All measured
     /// along the reading direction.
     func featheredEdge(edge: CGFloat, row index: Int, feather: CGFloat, ahead: CGFloat) -> (start: CGFloat, lead: CGFloat, width: CGFloat) {
-        let row = rows[index]
-        if rightToLeftText {
+        let row = sweepRuns[index]
+        if row.rightToLeft {
             let width = min(feather, max(row.right - edge, 0))
             let back = max(min((1 - ahead) * width, edge - row.left), 0)
             let start = edge + back
@@ -247,6 +298,31 @@ final class LyricTextLayout {
         let back = max(min((1 - ahead) * width, row.right - edge), 0)
         let start = edge - back
         return (start, min(start + width, row.right), width)
+    }
+
+    private func separatesGlyphs(at offset: Int) -> Bool {
+        let previous = glyphs(for: (offset - 1)..<offset)
+        let next = glyphs(for: offset..<(offset + 1))
+        return NSIntersectionRange(previous, next).length == 0
+    }
+
+    func canSeparateLetters(_ range: Range<Int>) -> Bool {
+        range.dropFirst().allSatisfy { separatesGlyphs(at: $0) }
+    }
+
+    func canLiftWords(in run: Row, spans: [Range<Int>]) -> Bool {
+        let ns = text as NSString
+        for span in spans {
+            for offset in [span.lowerBound, span.upperBound] where offset > run.characters.lowerBound && offset < run.characters.upperBound {
+                guard ns.rangeOfComposedCharacterSequence(at: offset).location == offset,
+                      separatesGlyphs(at: offset) else { return false }
+                if run.rightToLeft {
+                    let pair = ns.substring(with: NSRange(location: offset - 1, length: 2))
+                    if !pair.contains(where: { $0.isWhitespace }) { return false }
+                }
+            }
+        }
+        return true
     }
 
     /// The glyphs that draw `characters`.

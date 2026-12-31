@@ -72,7 +72,7 @@ final class YTMusicRepositoryTests: XCTestCase {
         XCTAssertEqual(recents.count, 6)
     }
 
-    func testRecentlyPlayedStopsAtTwentyAndAFailedHistoryIsNoShelf() async throws {
+    func testRecentlyPlayedStopsAtTwentyAndReportsHistoryFailure() async throws {
         try await signIn()
         let rows = (0..<30).map { i in
             #"{"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"vid\#(String(format: "%08d", i))"},"flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Song \#(i)"}]}}}]}}"#
@@ -83,15 +83,19 @@ final class YTMusicRepositoryTests: XCTestCase {
         XCTAssertEqual(shelf.items.count, 20)
 
         stub.stub.register(host: "music.youtube.com", path: "/youtubei/v1/browse", response: .status(500))
-        let none = try await repository.homeRecentlyPlayed()
-        XCTAssertNil(none)
+        do {
+            _ = try await repository.homeRecentlyPlayed()
+            XCTFail("Failed history must not clear Recents as an empty response")
+        } catch InnerTubeError.httpStatus(500, _) {
+            // Home keeps the previous shelf on failure.
+        }
     }
 
     func testSupplementsAreTheirOwnBrowseIds() async throws {
         XCTAssertEqual(YTMusicRepository.homeSupplementBrowseIds, ["FEmusic_new_releases", "FEmusic_explore"])
         try stub.onBrowse("FEmusic_new_releases", fixture: "new_releases.json")
         let shelves = try await repository.homeSupplement(browseId: "FEmusic_new_releases")
-        XCTAssertEqual(shelves.map(\.title), ["Albums & singles"])
+        XCTAssertEqual(shelves.map(\.title), ["Albums & singles", "Music videos"])
     }
 
     func testQuickPicksPreferTheQuickPicksShelfAndSkipExcludedTracks() async throws {
@@ -245,28 +249,47 @@ final class YTMusicRepositoryTests: XCTestCase {
         XCTAssertNil(second.owned)
     }
 
-    func testAllSongsFollowsContinuationsAndKeepsWhatItHasWhenAPageFails() async throws {
+    func testAllSongsRequiresEveryPageAndDeduplicatesOnRetry() async throws {
         try stub.onBrowse("VLPLciALUPf8sIJlvH350O8PWh4UbSbOffSJ", fixture: "playlist_long.json")
         let firstToken = try XCTUnwrap(InnerTubeParser.continuationToken(try Fixtures.json("playlist_long.json")))
         try stub.onContinuation(firstToken, fixture: "playlist_long_continuation.json")
-        // The third page isn't served: the two already read are kept.
-        let songs = try await repository.allSongs(browseId: "VLPLciALUPf8sIJlvH350O8PWh4UbSbOffSJ")
-        XCTAssertEqual(songs.count, 50)
-        XCTAssertEqual(Set(songs.map(\.videoId)).count, 50)
+        let lastToken = try XCTUnwrap(InnerTubeParser.continuationToken(try Fixtures.json("playlist_long_continuation.json")))
+        let id = "VLPLciALUPf8sIJlvH350O8PWh4UbSbOffSJ"
+        stub.onContinuation(lastToken, body: "{}")
+        do {
+            _ = try await repository.allSongs(browseId: id)
+            XCTFail("A bulk operation must never receive a partial playlist")
+        } catch let error as InnerTubeError {
+            XCTAssertEqual(error, .missingData("Couldn't load the rest of the tracks. Please try again."))
+        }
+        XCTAssertEqual(browseIds(), [id, firstToken, lastToken])
+
+        let rows = Self.rows(["lastTrack01", "lastTrack01"])
+        stub.onContinuation(lastToken, body: #"{"onResponseReceivedActions":[{"appendContinuationItemsAction":{"continuationItems":[\#(rows)]}}]}"#)
+        let songs = try await repository.allSongs(browseId: id)
+        XCTAssertEqual(songs.count, 51)
+        XCTAssertEqual(Set(songs.map(\.videoId)).count, 51)
+        XCTAssertEqual(songs.last?.videoId, "lastTrack01")
     }
 
-    func testAllSongsStopsAfterTenPages() async throws {
+    func testAllSongsRejectsAContinuationBeyondTheFullListingLimit() async throws {
         onBrowse("VLPLendless", params: nil, body: Self.playlistPage(ids: ["page0track0"], continuation: "C1"))
         stub.stub.register(matching: { request in
             request.url?.path() == "/youtubei/v1/browse" && InnerTubeStub.bodyField("continuation", of: request) != nil
         }) { request in
             let token = InnerTubeStub.bodyField("continuation", of: request) ?? ""
             let n = Int(token.dropFirst()) ?? 0
+            // Bound the fixture even if the production safeguard regresses.
+            guard n < 250 else { return .failure(.badServerResponse) }
             return .json(Self.continuationPage(ids: [String(format: "page%dtrack", n).padding(toLength: 11, withPad: "x", startingAt: 0)], continuation: "C\(n + 1)"))
         }
-        let songs = try await repository.allSongs(browseId: "VLPLendless")
-        XCTAssertEqual(songs.count, 10)
-        XCTAssertEqual(stub.requests(to: "browse").count, 10)
+        do {
+            _ = try await repository.allSongs(browseId: "VLPLendless")
+            XCTFail("A listing with another page pending cannot be treated as complete")
+        } catch let error as InnerTubeError {
+            XCTAssertEqual(error, .missingData("This playlist is too long to load in full."))
+        }
+        XCTAssertEqual(stub.requests(to: "browse").count, 250)
     }
 
     func testAllSongsOfAnAlbumFollowsItsBackingPlaylist() async throws {
@@ -492,6 +515,23 @@ final class YTMusicRepositoryTests: XCTestCase {
         let track = Song(videoId: "khnokW3Mw24", title: "x", artist: "y")
         let same = await repository.resolveAudio(for: track, using: matcher)
         XCTAssertEqual(same, track)
+    }
+
+    /// Signed in, YouTube's own pairing answers before any search does.
+    func testThePairYouTubeOffersIsTakenBeforeAnySearch() async throws {
+        try await signIn()
+        stub.on("next", #"{"contents":[{"playlistPanelVideoWrapperRenderer":{"primaryRenderer":\#(Self.panel("omv1", type: "OMV")),"counterpart":[{"counterpartRenderer":\#(Self.panel("atv1", type: "ATV"))}]}}]}"#)
+        let audio = await repository.resolveAudio(for: Song(videoId: "omv1", title: "Song", artist: "Artist", isVideo: true), using: TitleMatcher())
+        XCTAssertEqual(audio.videoId, "atv1")
+        XCTAssertFalse(audio.isVideo)
+        let video = await repository.resolveVideo(for: Song(videoId: "atv1", title: "Song", artist: "Artist"), using: TitleMatcher())
+        XCTAssertEqual(video?.videoId, "omv1")
+        XCTAssertEqual(video?.isVideo, true)
+        XCTAssertTrue(stub.requests(to: "search").isEmpty)
+    }
+
+    private static func panel(_ id: String, type: String) -> String {
+        #"{"playlistPanelVideoRenderer":{"videoId":"\#(id)","title":{"runs":[{"text":"Song"}]},"longBylineText":{"runs":[{"text":"Artist"}]},"navigationEndpoint":{"watchEndpoint":{"videoId":"\#(id)","watchEndpointMusicSupportedConfigs":{"watchEndpointMusicConfig":{"musicVideoType":"MUSIC_VIDEO_TYPE_\#(type)"}}}}}}"#
     }
 
     func testNoVideoVersionIsRememberedToo() async throws {
