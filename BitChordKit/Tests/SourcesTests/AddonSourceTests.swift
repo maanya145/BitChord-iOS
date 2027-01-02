@@ -145,6 +145,14 @@ final class AddonSourceTests: XCTestCase {
 
     // MARK: Manifest
 
+    func testManifestDownloadOptOutSurvivesSourceErasure() async {
+        server.route("/manifest.json", .json(#"{"id":"test","name":"Test","resources":["search"],"allowDownloads":0,"bitchordAuth":"NaN"}"#))
+        let addon: any MusicSource = source()
+        _ = await addon.health()
+        XCTAssertFalse(addon.allowsDownloads)
+        XCTAssertTrue(server.requests(to: "/search").isEmpty)
+    }
+
     func testAWellFormedManifestReportsHealthyWithItsNameAndVersion() async {
         server.route("/manifest.json", manifest())
         let health = await source().health()
@@ -307,8 +315,16 @@ final class AddonSourceTests: XCTestCase {
     func testASearchBehindACappedRequestAsksTheAddonAtThatTier() async throws {
         server.route("/manifest.json", manifest())
         server.route("/search", .json(#"{"tracks":[]}"#))
-        _ = try await source().search("x", limit: 5, waitForAll: false, tier: .capped(kbps: 64))
+        _ = try await source().search("x", limit: 5, waitForAll: false, tier: .capped(kbps: 64), target: nil)
         XCTAssertEqual(server.query("quality", of: "/search"), "LOW")
+    }
+
+    func testASearchForAKnownTrackSendsItsTitleAndArtistApartFromQ() async throws {
+        server.route("/manifest.json", manifest())
+        server.route("/search", .json(#"{"tracks":[]}"#))
+        _ = try await source().search("S A", limit: 5, waitForAll: false, tier: nil, target: .init(" S ", "A"))
+        XCTAssertEqual(server.query("title", of: "/search"), "S")
+        XCTAssertEqual(server.query("artist", of: "/search"), "A")
     }
 
     func testASearchWithNoRequestBehindItStillAsksForLossless() async throws {

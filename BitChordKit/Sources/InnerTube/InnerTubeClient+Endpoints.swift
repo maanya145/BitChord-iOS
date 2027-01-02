@@ -7,10 +7,23 @@ extension InnerTubeClient {
 
     // MARK: - Reads
 
-    public func browse(_ browseId: String, params: String? = nil) async throws -> InnerTubeJSON {
+    public func browse(_ browseId: String, params: String? = nil, language: String? = nil) async throws -> InnerTubeJSON {
         var body = InnerTubeJSONObject(["browseId": .string(browseId)])
         if let params { body["params"] = .string(params) }
-        return try await postMusic("browse", body: body)
+        return try await postMusic("browse", body: body, language: language)
+    }
+
+    /// Anonymous Android Music `browse` request for timed YouTube Music lyrics (`timedLyricsData`).
+    public func browseMobile(_ browseId: String, params: String? = nil) async throws -> InnerTubeJSON {
+        var body = InnerTubeJSONObject(["browseId": .string(browseId)])
+        if let params { body["params"] = .string(params) }
+        return try await postMusicAnonymous(
+            "browse",
+            clientId: Self.androidMusicClientId,
+            clientName: "ANDROID_MUSIC",
+            clientVersion: Self.androidMusicVersion,
+            body: body
+        )
     }
 
     /// The next page of a paged browse response — playlists and library feeds come back roughly 100
@@ -73,6 +86,22 @@ extension InnerTubeClient {
         ]))
     }
 
+    /// Fetches the watch queue for a playlist, mix, artist radio, or artist shuffle target.
+    public func next(playlistId: String, videoId: String? = nil, params: String? = nil) async throws -> InnerTubeJSON {
+        var body = InnerTubeJSONObject([
+            "playlistId": .string(playlistId),
+            "isAudioOnly": true,
+        ])
+        if let videoId, !videoId.isEmpty { body["videoId"] = .string(videoId) }
+        if let params, !params.isEmpty { body["params"] = .string(params) }
+        return try await postMusic("next", body: body)
+    }
+
+    /// Fetches the watch queue behind a playlist id without a seed video id.
+    public func nextPlaylist(_ playlistId: String) async throws -> InnerTubeJSON {
+        try await next(playlistId: playlistId, videoId: nil, params: nil)
+    }
+
     /// youtube.com's own `next` answer for `videoId`, asked as the plain WEB client rather than
     /// YouTube Music, for the `MARKER_TYPE_HEATMAP` ("Most replayed") markers only that answer
     /// carries (Android: `Innertube.webNext`).
@@ -133,30 +162,33 @@ extension InnerTubeClient {
         return Data([10, UInt8(truncatingIfNeeded: id.count)] + id).base64EncodedString()
     }
 
-    public func search(_ query: String, params: String? = nil) async throws -> InnerTubeJSON {
+    public func search(_ query: String, params: String? = nil, language: String? = nil) async throws -> InnerTubeJSON {
         var body = InnerTubeJSONObject(["query": .string(query)])
         if let params { body["params"] = .string(params) }
-        return try await postMusic("search", body: body)
+        return try await postMusic("search", body: body, search: .init(language ?? currentLanguage))
     }
 
     /// The next page of a filtered search result.
-    public func searchContinuation(_ token: String) async throws -> InnerTubeJSON {
-        try await postMusic("search", query: continuationQuery(token), body: InnerTubeJSONObject(["continuation": .string(token)]))
+    public func searchContinuation(_ token: String, language: String? = nil) async throws -> InnerTubeJSON {
+        try await postMusic("search", query: continuationQuery(token),
+                            body: InnerTubeJSONObject(["continuation": .string(token)]), search: .init(language ?? currentLanguage))
     }
 
     /// The typeahead list YouTube Music's own search box shows for a half-typed query — query
     /// strings, not results. A different endpoint from ``search(_:params:)`` and far cheaper: a few
     /// hundred bytes of text, which is what makes it affordable per keystroke.
-    public func searchSuggestions(_ input: String) async throws -> InnerTubeJSON {
-        try await postMusic("music/get_search_suggestions", body: InnerTubeJSONObject(["input": .string(input)]))
+    public func searchSuggestions(_ input: String, language: String? = nil) async throws -> InnerTubeJSON {
+        try await postMusic("music/get_search_suggestions", body: InnerTubeJSONObject(["input": .string(input)]),
+                            search: .init(language ?? currentLanguage))
     }
 
     /// Live media results for the typeahead phase — same shape as ``search(_:params:)`` but
     /// deliberately unauthenticated, so YouTube Music does not log each debounced keystroke ("P",
     /// "Pe", "Perf…") to the account's server-side search history. Confirmed searches still go
     /// through the authenticated path.
-    public func searchTypeahead(_ query: String) async throws -> InnerTubeJSON {
-        try await searchSignedOut(query)
+    public func searchTypeahead(_ query: String, language: String? = nil) async throws -> InnerTubeJSON {
+        try await postMusicAnonymous("search", body: InnerTubeJSONObject(["query": .string(query)]),
+                                     search: .init(language ?? currentLanguage))
     }
 
     /// A search with no account, in English: nothing lands in the account's search history and
@@ -423,8 +455,19 @@ extension InnerTubeClient {
     }
 
     public func deletePlaylist(playlistId: String) async throws {
-        try requireSession()
-        _ = try await postMusic("playlist/delete", body: InnerTubeJSONObject(["playlistId": .string(playlistId.removingPrefix("VL"))]))
+        do {
+            try requireSession()
+            let response = try await postMusic("playlist/delete", body: InnerTubeJSONObject([
+                "playlistId": .string(playlistId.removingPrefix("VL")),
+            ]))
+            try Self.throwIfRefused(response, what: "playlist deletion")
+            if let status = response.s("status"), status != "STATUS_SUCCEEDED" {
+                throw InnerTubeError.refused("YouTube Music refused playlist deletion (\(status))")
+            }
+        } catch {
+            if !(error is CancellationError) { DebugLog.w("InnerTube", "Playlist deletion failed") }
+            throw error
+        }
     }
 
     /// One or more edits to a playlist, applied together.
@@ -453,28 +496,110 @@ extension InnerTubeClient {
     /// unknown.
     @discardableResult
     public func addToPlaylist(playlistId: String, videoIds: [String]) async throws -> [String: String] {
-        let response = try await editPlaylist(playlistId, actions: videoIds.map {
-            ["action": "ACTION_ADD_VIDEO", "addedVideoId": .string($0)]
-        })
-        var added: [String: String] = [:]
-        for result in response.a("playlistEditResults") ?? [] {
-            guard let data = result.o("playlistEditVideoAddedResultData"),
-                  let videoId = data.s("videoId"), let setVideoId = data.s("setVideoId") else { continue }
-            added[videoId] = setVideoId
+        do {
+            let response = try await editPlaylist(playlistId, actions: videoIds.map {
+                ["action": "ACTION_ADD_VIDEO", "addedVideoId": .string($0)]
+            })
+            try Self.throwIfRefused(response, what: "adding tracks to a playlist")
+            let results = (response.a("playlistEditResults") ?? []).compactMap { $0.o("playlistEditVideoAddedResultData") }
+            // Without a batch status, require an acknowledgement for each requested track.
+            if response.s("status") == nil {
+                let confirmed = Set(results.compactMap { $0.s("videoId") })
+                guard videoIds.allSatisfy(confirmed.contains) else {
+                    throw InnerTubeError.missingData("Playlist additions were not confirmed")
+                }
+            }
+            var added: [String: String] = [:]
+            for data in results {
+                guard let videoId = data.s("videoId"), let setVideoId = data.s("setVideoId") else { continue }
+                added[videoId] = setVideoId
+            }
+            return added
+        } catch {
+            if !(error is CancellationError) { DebugLog.w("InnerTube", "Adding playlist tracks failed") }
+            throw error
         }
-        return added
     }
 
     /// Removes entries from a playlist. Keyed by set-video-id as well as video id: the same track
     /// added twice is two entries, and only the pair says which of them to drop.
     public func removeFromPlaylist(playlistId: String, entries: [PlaylistEntryRef]) async throws {
-        _ = try await editPlaylist(playlistId, actions: entries.map {
-            ["action": "ACTION_REMOVE_VIDEO", "setVideoId": .string($0.setVideoId), "removedVideoId": .string($0.videoId)]
-        })
+        do {
+            let response = try await editPlaylist(playlistId, actions: entries.map {
+                ["action": "ACTION_REMOVE_VIDEO", "setVideoId": .string($0.setVideoId), "removedVideoId": .string($0.videoId)]
+            })
+            try Self.throwIfRefused(response, what: "song removal")
+            guard response.s("status") == "STATUS_SUCCEEDED" else {
+                throw InnerTubeError.invalidResponse("Missing playlist removal confirmation")
+            }
+        } catch {
+            if !(error is CancellationError) { DebugLog.w("InnerTube", "Playlist song removal was not confirmed") }
+            throw error
+        }
     }
 
     public func renamePlaylist(playlistId: String, title: String) async throws {
         _ = try await editPlaylist(playlistId, actions: [["action": "ACTION_SET_PLAYLIST_NAME", "playlistName": .string(title)]])
+    }
+
+    /// A missing field means leave it alone. An empty description explicitly clears it.
+    func updatePlaylist(playlistId: String, title: String?, description: String?, privacy: PlaylistPrivacy?) async throws {
+        do {
+            var actions: [InnerTubeJSON] = []
+            if let title {
+                actions.append(["action": "ACTION_SET_PLAYLIST_NAME", "playlistName": .string(title)])
+            }
+            if let description {
+                actions.append(["action": "ACTION_SET_PLAYLIST_DESCRIPTION", "playlistDescription": .string(description)])
+            }
+            if let privacy {
+                actions.append(["action": "ACTION_SET_PLAYLIST_PRIVACY", "playlistPrivacy": .string(privacy.apiValue)])
+            }
+            guard !actions.isEmpty else { return }
+            let response = try await editPlaylist(playlistId, actions: actions)
+            try Self.throwIfRefused(response, what: "playlist update")
+            guard response.s("status") == "STATUS_SUCCEEDED" else {
+                throw InnerTubeError.invalidResponse("Missing playlist edit confirmation")
+            }
+        } catch {
+            if !(error is CancellationError) { DebugLog.w("InnerTube", "Playlist update was not confirmed") }
+            throw error
+        }
+    }
+
+    /// Moves a playlist entry before `successorSetVideoId`, or to the end when `successorSetVideoId`
+    /// is nil. Uses per-entry `setVideoId`s so duplicate songs in one playlist stay distinct.
+    public func moveInPlaylist(playlistId: String, setVideoId: String, successorSetVideoId: String?) async throws {
+        do {
+            try await movePlaylistItems(playlistId: playlistId, moves: [
+                PlaylistMove(setVideoId: setVideoId, before: successorSetVideoId)
+            ])
+        } catch {
+            DebugLog.w("InnerTube", "Playlist move failed")
+            throw error
+        }
+    }
+
+    func movePlaylistItems(playlistId: String, moves: [PlaylistMove]) async throws {
+        guard !moves.isEmpty else { return }
+        let actions = moves.map { move -> InnerTubeJSON in
+            var action = InnerTubeJSONObject()
+            action["action"] = .string("ACTION_MOVE_VIDEO_BEFORE")
+            action["setVideoId"] = .string(move.setVideoId)
+            if let next = move.before, !next.isEmpty {
+                action["movedSetVideoIdSuccessor"] = .string(next)
+            }
+            return .object(action)
+        }
+        do {
+            let response = try await editPlaylist(playlistId, actions: actions)
+            guard response.s("status") == "STATUS_SUCCEEDED" else {
+                throw InnerTubeError.refused("Playlist reorder was not confirmed")
+            }
+        } catch {
+            DebugLog.w("InnerTube", "Playlist reorder failed")
+            throw error
+        }
     }
 
     private static func throwIfRefused(_ response: InnerTubeJSON, what: String) throws {

@@ -39,7 +39,8 @@ extension AudioPlayerEngine {
     /// copy) it is cut to once the deadline passes. One that fails to open is always cut to, so its
     /// failure reaches the recovery that falls back to YouTube's copy.
     public func replaceCurrent(with item: PlayableItem, dropIfStillOpening: Bool = false) {
-        cancelSwap()
+        // The playing copy keeps a blend's speed until this one takes over: changing it is heard.
+        cancelSwap(restoringRate: false)
         lastSwap = nil
         guard let replacing = currentItem?.id, isPlaying, active.current?.item.id == replacing, !crossfade.isTransitioning else {
             load(item, startingAt: position, playWhenReady: nil)
@@ -60,10 +61,14 @@ extension AudioPlayerEngine {
                 return
             }
             if deck === self.standby { deck.retire(rate: self.rate) }
-            guard self.currentItem?.id == replacing else { return }
+            guard self.currentItem?.id == replacing else {
+                self.settleRate()
+                return
+            }
             if outcome == .neverOpened, dropIfStillOpening {
                 PlaybackLog.warning("\(item.id) didn't open within \(TrackLog.ms(since: started))ms; keeping the playing copy",
                                     about: item.trackID)
+                self.settleRate()
                 return
             }
             PlaybackLog.warning("\(item.id) wasn't ready to swap in after \(TrackLog.ms(since: started))ms; cutting over", about: item.trackID)
@@ -71,21 +76,51 @@ extension AudioPlayerEngine {
         }
     }
 
+    /// Brings the session deck back to the listener's speed after a blend played it at another.
+    ///
+    /// Any change of a playing `AVPlayer`'s rate stops its sound: for a quarter of a second in
+    /// recordings of an iPhone, on every beat-matched blend. So the same copy is opened again at
+    /// the right speed and crossed over to, as an upgrade is. Paused there is nothing to hear, and
+    /// where the crossover doesn't come off (the track nearly over) the change is made plainly.
+    func settleRate() {
+        guard active.rate != rate, swapTask == nil else { return }
+        guard isPlaying, let item = transitionCurrentItem else {
+            active.rate = rate
+            return
+        }
+        swapGeneration += 1
+        let generation = swapGeneration
+        let deck = standby
+        swapTask = Task { [weak self] in
+            guard let self else { return }
+            let outcome = await self.crossOver(to: item, on: deck, replacing: item.id, sameCopy: true)
+            guard !Task.isCancelled, self.swapGeneration == generation else { return }
+            self.swapTask = nil
+            if outcome == .crossed { return }
+            if deck === self.standby { deck.retire(rate: self.rate) }
+            guard self.active.rate != self.rate else { return }
+            PlaybackLog.info("\(item.id): back to speed \(self.rate) without a crossover", about: item.trackID)
+            self.active.rate = self.rate
+        }
+    }
+
     /// Drops a swap in flight (for a new one, a load, a stop): the standby deck it held is emptied
-    /// and the session deck back at full volume, whatever point the crossover had reached.
-    func cancelSwap() {
+    /// and the session deck back at full volume and the listener's speed, whatever point the
+    /// crossover had reached.
+    func cancelSwap(restoringRate: Bool = true) {
         guard let task = swapTask else { return }
         task.cancel()
         swapTask = nil
         standby.retire(rate: rate)
         active.volume = 1
+        if restoringRate, active.rate != rate { active.rate = rate }
     }
 
     /// Opens `item` on `deck`, cues it ahead of the playhead until it's ready there in time, then
     /// starts it and hands the session over. `notReady` when it never got there, failed to open, or
     /// the session left `replacing` (a skip, a stop) on the way; `neverOpened` when the copy was
-    /// still opening at the deadline.
-    private func crossOver(to item: PlayableItem, on deck: PlaybackDeck, replacing: String) async -> SwapOutcome {
+    /// still opening at the deadline. With `sameCopy` nothing but the deck changes for the listener.
+    private func crossOver(to item: PlayableItem, on deck: PlaybackDeck, replacing: String, sameCopy: Bool = false) async -> SwapOutcome {
         let deadline = ContinuousClock.now + Self.swapDeadline
         deck.retire(rate: rate)
         deck.volume = 0
@@ -117,7 +152,8 @@ extension AudioPlayerEngine {
                     continue
                 }
                 if late >= 0, playWhenReady {
-                    return await handOver(to: entry, on: deck, at: target, from: session, replacing: replacing) ? .crossed : .notReady
+                    return await handOver(to: entry, on: deck, at: target, from: session, replacing: replacing, sameCopy: sameCopy)
+                        ? .crossed : .notReady
                 }
             } else {
                 // Not cued yet, or a seek moved the playhead away from the cue.
@@ -159,7 +195,7 @@ extension AudioPlayerEngine {
     /// Starts `deck` (silent), waits for it to be heard at `cue`, crosses the two over and moves the
     /// session onto it.
     private func handOver(to entry: DeckEntry, on deck: PlaybackDeck, at cue: TimeInterval, from session: PlaybackDeck,
-                          replacing: String) async -> Bool {
+                          replacing: String, sameCopy: Bool) async -> Bool {
         // Still the swap it began as: playing, on the same item and decks, and the two copies
         // still at the same point. They differ by at most the start latency plus the crossover;
         // more is a seek that moved only the session deck, and the fallback cut then lands where
@@ -204,8 +240,8 @@ extension AudioPlayerEngine {
         let steps = 8
         for step in 1...steps {
             let progress = Double(step) / Double(steps)
-            deck.volume = TransitionGainCurve.equalPowerRise.gain(at: progress)
-            session.volume = TransitionGainCurve.equalPowerFall.gain(at: progress)
+            deck.volume = Float(sin(progress * .pi / 2))
+            session.volume = Float(cos(progress * .pi / 2))
             guard (try? await Task.sleep(for: .seconds(Self.swapFade / Double(steps)))) != nil, stillOn() else {
                 // Whoever interrupted (a skip, a stop, another swap) has the decks now; the copy
                 // goes quiet and the session deck, whatever it holds, back to full volume.
@@ -219,7 +255,9 @@ extension AudioPlayerEngine {
         deck.volume = 1
         session.retire(rate: rate)
         updateAdvancePolicy()
-        itemBecameCurrent(entry.item, reason: .requested)
+        // Opening the next track for the deck just left: it's queued on this one instead.
+        preloadTask?.cancel()
+        if !sameCopy { itemBecameCurrent(entry.item, reason: .requested) }
         recovery.itemBecameAudible(entry.item.id)
         entryBecameCurrent(entry)
         return true

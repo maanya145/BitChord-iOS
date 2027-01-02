@@ -9,7 +9,7 @@ import XCTest
 @MainActor
 final class LiveStreamPlaybackTests: EngineTestCase {
     /// A long-lived public MP3 (served with byte ranges since 2011).
-    static let streamURL = URL(string: "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3")!
+    nonisolated static let streamURL = URL(string: "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3")!
 
     override func setUp() async throws {
         try await super.setUp()

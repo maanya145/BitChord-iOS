@@ -109,6 +109,48 @@ final class SkipSilenceEngineTests: EngineTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(clock), 4.0, "the tap's detector fast-forwarded through the silence")
     }
 
+    /// A streamed song's map can arrive while the live detector is already fast-forwarding, muted.
+    func testAMapArrivingDuringALiveSkipLeavesTheSongAudibleAtItsOwnSpeed() async throws {
+        let url = try ToneFile.write([
+            .tone(frequency: 440, seconds: 1),
+            .silence(seconds: 12),
+            .tone(frequency: 660, seconds: 8),
+        ], to: directory, name: "silence-late-map")
+        let item = PlayableItem.file(url, id: "silence-late-map")
+        let h = harness(queue: [item], scansAheadForSilence: false)
+        h.engine.skipSilence = true
+        h.engine.load(item, playWhenReady: true)
+        await waitUntil("fast-forwarding", timeout: 6) { h.engine.liveSkip != nil }
+        h.engine.silenceMapFound(SilenceMap(spans: [SilentSpan(start: 1, end: 13)], duration: 21, isComplete: true), for: item.id)
+        await waitUntil("back to normal", timeout: 6) { h.engine.liveSkip == nil }
+        XCTAssertEqual(h.engine.active.rate, 1)
+        XCTAssertEqual(h.engine.active.current?.tap?.silence.isSkipping, false, "no longer muted")
+        XCTAssertGreaterThan(h.engine.position, 11, "past the gap")
+        XCTAssertLessThan(h.engine.position, 14, "without running into the music")
+    }
+
+    func testASilentIntroFoundLateIsStillSkipped() async throws {
+        let url = try ToneFile.write([.silence(seconds: 8), .tone(frequency: 440, seconds: 6)], to: directory, name: "silence-late-intro")
+        let item = PlayableItem.file(url, id: "silence-late-intro")
+        let h = harness(queue: [item], scansAheadForSilence: false)
+        h.engine.skipSilence = true
+        h.engine.load(item, playWhenReady: true)
+        await waitUntil("into the intro") { h.engine.position > 0.8 }
+        h.engine.silenceMapFound(SilenceMap(spans: [SilentSpan(start: 0, end: 8)], duration: 14, isComplete: true), for: item.id)
+        await waitUntil("past the intro", timeout: 4) { h.engine.position > 7 && h.engine.liveSkip == nil }
+        XCTAssertEqual(h.engine.active.rate, 1)
+    }
+
+    func testAScanThatFailedIsTriedAgainWhenTheItemIsOpenedAgain() async throws {
+        let url = try ToneFile.write([.tone(frequency: 440, seconds: 2), .silence(seconds: 3)], to: directory, name: "silence-rescan")
+        let item = PlayableItem.file(url, id: "silence-rescan")
+        let h = harness(queue: [item])
+        h.engine.skipSilence = true
+        h.engine.silenceScanFailed(item.id, error: URLError(.networkConnectionLost))
+        h.engine.load(item, playWhenReady: false)
+        await waitUntil("scanned and trimmed") { h.engine.active.current?.effectiveEnd.map { $0 < 3 } ?? false }
+    }
+
     func testTurningItOnMidTrackTrimsTheOutroOfTheLoadedItem() async throws {
         let url = try ToneFile.write([.tone(frequency: 440, seconds: 2), .silence(seconds: 3)], to: directory, name: "silence-toggle")
         let item = PlayableItem.file(url, id: "silence-toggle")

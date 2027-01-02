@@ -43,8 +43,9 @@ extension View {
 /// Hosts `view` in a window of `size`, forces layout, and lets SwiftUI settle for a moment.
 @MainActor
 @discardableResult
-func hostAndLayOut<V: View>(_ view: V, size: CGSize = CGSize(width: 393, height: 852)) -> UIHostingController<V> {
+func hostAndLayOut<V: View>(_ view: V, size: CGSize = CGSize(width: 393, height: 852), safeAreaRegions: SafeAreaRegions = .all) -> UIHostingController<V> {
     let host = UIHostingController(rootView: view)
+    host.safeAreaRegions = safeAreaRegions
     let window = UIWindow(frame: CGRect(origin: .zero, size: size))
     window.rootViewController = host
     window.makeKeyAndVisible()
@@ -182,8 +183,10 @@ extension UIView {
         }
         guard drew else { return nil }
         var minX = width, minY = height, maxX = -1, maxY = -1
-        for y in max(Int(area.minY), 0)..<min(Int(area.maxY), height) {
-            for x in max(Int(area.minX), 0)..<min(Int(area.maxX), width) {
+        let area = area.intersection(CGRect(x: 0, y: 0, width: width, height: height))
+        guard !area.isEmpty else { return nil }
+        for y in Int(area.minY)..<Int(area.maxY) {
+            for x in Int(area.minX)..<Int(area.maxX) {
                 let offset = (y * width + x) * 4
                 guard matches(pixels[offset], pixels[offset + 1], pixels[offset + 2]) else { continue }
                 minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)

@@ -15,7 +15,7 @@ final class RealTimeSafetyTests: XCTestCase {
                                                                   bandsDb: EqualizerPreset.rock.bandsDb),
                                      spatialAudio: true, loudnessNormalization: true, skipSilence: true))
         chain.loudness.setTrackLoudness(-2)
-        chain.transition.setCutoffs(lowPassHz: 5_000, highPassHz: 60)
+        chain.transition.apply(TransitionEffects(lowPassHz: 5_000, highPassHz: 60))
         chain.configure(sampleRate: sampleRate, channelCount: 2)
 
         let frames = 512
@@ -42,7 +42,10 @@ final class RealTimeSafetyTests: XCTestCase {
                 for block in 1..<400 {
                     // Settings and input change on the control side, outside the counted region.
                     chain.equalizer.apply(settings[block % settings.count])
-                    chain.transition.setCutoffs(lowPassHz: Float(2_000 + block * 10), highPassHz: 40)
+                    chain.transition.apply(TransitionEffects(
+                        lowPassHz: Float(2_000 + block * 10), highPassHz: 40, lowDb: Float(-(block % 12)), highDb: -4,
+                        echo: block % 60 < 40 ? .init(delaySeconds: 0.2 + Float(block / 60) * 0.05, send: 0.8, dry: 0.5) : nil
+                    ))
                     // Stretches of sound and of silence long enough for the detector to report.
                     let loud = (block / 150) % 2 == 0
                     for frame in 0..<frames {
@@ -105,7 +108,7 @@ final class RealTimeSafetyTests: XCTestCase {
                                                                           bandsDb: presets[index % presets.count].bandsDb),
                                              spatialAudio: index % 2 == 0, skipSilence: index % 7 == 0))
                 chain.loudness.setTrackLoudness(Double(index % 12) - 6)
-                chain.transition.setCutoffs(lowPassHz: Float(500 + index), highPassHz: Float(index % 300))
+                chain.transition.apply(TransitionEffects(lowPassHz: Float(500 + index), highPassHz: Float(index % 300)))
             }
             done.fulfill()
         }

@@ -24,6 +24,8 @@ final class CurrentTrackLyrics {
 
     @ObservationIgnored private let makeSession: @MainActor () -> LyricsSession
     @ObservationIgnored private var tracker: ChangeTracker?
+    /// The length the last ``update(song:playerDuration:settings:)`` matched against.
+    @ObservationIgnored private var matchedLength: TimeInterval = 0
 
     /// What re-runs the lookup, as in Android's `LaunchedEffect(song.videoId, player.durationMs,
     /// syncedLyrics, lyricsSources, lyricsSourceOrder, prioritizeSyllableSync)`: the track, the
@@ -37,6 +39,7 @@ final class CurrentTrackLyrics {
         var syncedLyrics: Bool
         var lyricsSources: [String]
         var lyricsSourceOrder: [String]
+        var betterLyricsExpiry: Date? = nil
         var prioritizeSyllableSync: Bool
     }
 
@@ -55,7 +58,9 @@ final class CurrentTrackLyrics {
         tracker = ChangeTracker.track({ [weak player] in
             Self.key(song: player?.currentSong, playerDuration: player?.copyDuration ?? 0, settings: settings)
         }) { [weak self, weak player] _ in
-            guard let self, let player, let length = Self.matchLength(player, matched: self.session.videoId) else { return }
+            guard let self, let player else { return }
+            // While the copy opens the match stands, but a settings change still applies to it.
+            let length = Self.matchLength(player, matched: self.session.videoId) ?? self.matchedLength
             self.update(song: player.currentSong, playerDuration: length, settings: settings)
         }
     }
@@ -79,6 +84,7 @@ final class CurrentTrackLyrics {
             syncedLyrics: settings.syncedLyrics,
             lyricsSources: settings.lyricsSources.map(\.rawValue).sorted(),
             lyricsSourceOrder: settings.lyricsSourceOrder.map(\.rawValue),
+            betterLyricsExpiry: BetterLyricsConnection.shared.expiresAt,
             prioritizeSyllableSync: settings.prioritizeSyllableSync
         )
     }
@@ -100,6 +106,7 @@ final class CurrentTrackLyrics {
             trackId = song.videoId
             session = makeSession()
         }
+        matchedLength = playerDuration
         let durationMs = playerDuration > 0 ? Int(playerDuration * 1_000) : song.durationMillis
         session.load(
             LyricsTrack(videoId: song.videoId, title: song.title, artist: song.artist, album: song.albumName,

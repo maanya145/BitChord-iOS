@@ -1,8 +1,7 @@
 import XCTest
 @testable import StreamResolution
 
-/// Which rendition gets picked: `pickForQuality`/`underCeiling`, and the iOS rule that playback
-/// is AAC-in-MP4 only.
+/// Playback codec preferences, download containers and quality ceilings.
 final class StreamSelectionTests: XCTestCase {
     private var visionOS: [PlayerResponse.Format] = []
 
@@ -24,21 +23,36 @@ final class StreamSelectionTests: XCTestCase {
         XCTAssertNil(underCeiling([(kbps: Int, value: String)](), maxKbps: 64))
     }
 
-    func testPlaybackNeverPicksWebMWhateverTheCeiling() throws {
+    func testExplicitAACNeverPicksWebMWhateverTheCeiling() throws {
         for ceiling in [32, 64, 128, 160, Int.max] {
-            let pick = try XCTUnwrap(StreamSelection.playback(maxKbps: ceiling).pick(from: visionOS))
+            let pick = try XCTUnwrap(StreamSelection.playback(maxKbps: ceiling, codec: .aac).pick(from: visionOS))
             XCTAssertTrue(pick.isMP4Audio, "ceiling \(ceiling) picked \(pick.mimeType ?? "")")
         }
         let opusOnly = visionOS.filter(\.isWebMOpus)
-        XCTAssertNil(StreamSelection.playback(maxKbps: .max).pick(from: opusOnly))
-        XCTAssertFalse(StreamSelection.playback(maxKbps: .max).offersContainer(opusOnly))
+        let aac = StreamSelection.playback(maxKbps: .max, codec: .aac)
+        XCTAssertNil(aac.pick(from: opusOnly))
+        XCTAssertFalse(aac.offersContainer(opusOnly))
+        let automatic = StreamSelection.playback(maxKbps: .max)
+        XCTAssertTrue(automatic.offersContainer(opusOnly))
+        XCTAssertEqual(automatic.pick(from: opusOnly)?.itag, 251)
     }
 
-    func testQualityTiersMapToTheAACLadder() throws {
-        XCTAssertEqual(StreamSelection.playback(maxKbps: StreamAudioQuality.low.maxKbps).pick(from: visionOS)?.itag, 139)
-        for quality in [StreamAudioQuality.medium, .high, .lossless] {
-            XCTAssertEqual(StreamSelection.playback(maxKbps: quality.maxKbps).pick(from: visionOS)?.itag, 140, quality.rawValue)
+    func testQualityTiersRespectAutomaticAndExplicitAACSelection() {
+        for quality in StreamAudioQuality.allCases {
+            let auto = StreamSelection.playback(maxKbps: quality.maxKbps)
+            let aac = StreamSelection.playback(maxKbps: quality.maxKbps, codec: .aac)
+            XCTAssertEqual(auto.pick(from: visionOS)?.itag, quality == .low ? 250 : 251, quality.rawValue)
+            XCTAssertEqual(aac.pick(from: visionOS)?.itag, quality == .low ? 139 : 140, quality.rawValue)
         }
+    }
+
+    func testPremiumAACExceptionRespectsPlaybackCeiling() throws {
+        var premium = try XCTUnwrap(visionOS.first(where: \.isMP4Audio))
+        premium.itag = 141
+        premium.averageBitrate = 256_000
+        let formats = visionOS.filter(\.isWebMOpus) + [premium]
+        XCTAssertEqual(StreamSelection.playback(maxKbps: 64).pick(from: formats)?.itag, 250)
+        XCTAssertEqual(StreamSelection.playback(maxKbps: 256).pick(from: formats)?.itag, 141)
     }
 
     func testDownloadRequiringM4aTakesAAC() {
@@ -61,7 +75,7 @@ final class StreamSelectionTests: XCTestCase {
         var dub = try XCTUnwrap(visionOS.first { $0.itag == 140 })
         dub.audioTrack = .init(displayName: "French", id: "fr.3", audioIsDefault: false)
         dub.averageBitrate = 300_000
-        let pick = StreamSelection.playback(maxKbps: .max).pick(from: visionOS + [drc, dub])
+        let pick = StreamSelection.playback(maxKbps: .max, codec: .aac).pick(from: visionOS + [drc, dub])
         XCTAssertEqual(pick?.averageBitrate, visionOS.first { $0.itag == 140 }?.averageBitrate)
     }
 

@@ -106,11 +106,13 @@ final class SpotifyImportTests: XCTestCase {
         var reports: [Int] = []
         let matched = try await SpotifyImport.matchAll(tracks, search: { query in
             let title = String(query.dropLast(2))
-            if title == "One" { await gate.holdFirst() } else { await gate.otherAnswered() }
+            if title == "One" { await gate.holdFirst() }
             return [Song(videoId: title, title: title, artist: "A")]
         }, progress: { done, total in
             XCTAssertEqual(total, 3)
             reports.append(done)
+            // Released only once the others' answers are collected, so "One" always lands last.
+            Task { await gate.otherAnswered() }
         })
         XCTAssertEqual(matched.map { $0?.videoId }, ["One", "Two", "Three"])
         XCTAssertEqual(reports, [1, 2, 3], "progress counts each answer as it lands")
@@ -299,6 +301,19 @@ final class SpotifyImportTests: XCTestCase {
         let expected = songs.map(\.videoId).filter { $0 != "s17" }
         XCTAssertEqual(landed.map(\.videoId), expected)
         XCTAssertEqual(playlist, expected)
+    }
+
+    func testANetworkBlockStopsTheAddingWithWhatLanded() async {
+        let songs = (1...120).map { Song(videoId: "s\($0)", title: "", artist: "") }
+        var sent = 0
+
+        let landed = await SpotifyImport.addInBatches(songs, add: { _ in
+            sent += 1
+            if sent > 1 { throw YouTubeNetworkError.blocked(retryAt: .distantFuture) }
+        }, pause: {})
+
+        XCTAssertEqual(landed.count, 50)
+        XCTAssertEqual(sent, 2)
     }
 
     func testSongsPast50GoInBatchesOf50() async {

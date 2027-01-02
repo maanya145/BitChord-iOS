@@ -49,18 +49,18 @@ final class AlbumPlaylistPageTests: XCTestCase {
         XCTAssertEqual(page?.library?.saved, false)
     }
 
-    /// A long playlist carries on behind the reader: continuations are appended, suggestions kept
-    /// apart, and a page that repeats itself ends the walk.
+    /// A duplicate page can still lead to new songs. Keep suggestions separate from the playlist.
     func testALongPlaylistIsFilledInFromItsContinuations() async {
         let (store, service) = makeCollectionsStore()
         service.songPages["VLPLlong"] = .init(songs: [CollectionsFixtures.song("a", "A")], continuation: "t1")
         service.continuations["t1"] = .init(songs: [CollectionsFixtures.song("b", "B")], continuation: "t2",
                                             suggested: [CollectionsFixtures.song("s", "Suggested")])
         service.continuations["t2"] = .init(songs: [CollectionsFixtures.song("b", "B")], continuation: "t3")
+        service.continuations["t3"] = .init(songs: [CollectionsFixtures.song("c", "C")], continuation: nil)
         await store.openPage("VLPLlong", seed: nil, type: .playlist)
-        XCTAssertEqual(store.page("VLPLlong")?.songs.value?.map(\.videoId), ["a", "b"])
+        XCTAssertEqual(store.page("VLPLlong")?.songs.value?.map(\.videoId), ["a", "b", "c"])
         XCTAssertEqual(store.page("VLPLlong")?.suggestedSongs.map(\.videoId), ["s"])
-        XCTAssertFalse(service.calls.contains("more:t3"))
+        XCTAssertTrue(service.calls.contains("more:t3"))
     }
 
     /// Saving to the library is optimistic and rolled back when YouTube refuses.
@@ -459,9 +459,10 @@ final class LibraryTests: XCTestCase {
         await waitUntil("the device playlists are on screen") { host.view.renderedLabels.contains { $0.contains("Import 4") } }
         let labels = host.view.renderedLabels
         let spotify = try XCTUnwrap(labels.firstIndex { $0.contains(L10n.importSpotify) }, "\(labels)")
-        let newest = try XCTUnwrap(labels.firstIndex { $0.contains("Import 5") }, "\(labels)")
-        let older = try XCTUnwrap(labels.firstIndex { $0.contains("Import 4") }, "\(labels)")
-        XCTAssertLessThan(spotify, newest, "\(labels)")
+        // The same playlists also appear in On Device, above the Spotify card.
+        let playlists = labels.suffix(from: labels.index(after: spotify))
+        let newest = try XCTUnwrap(playlists.firstIndex { $0.contains("Import 5") }, "\(labels)")
+        let older = try XCTUnwrap(playlists.firstIndex { $0.contains("Import 4") }, "\(labels)")
         XCTAssertLessThan(newest, older, "\(labels)")
 
         // On device's own Show all comes first, the Playlists shelf's second.
@@ -604,6 +605,21 @@ final class PlaylistManagementTests: XCTestCase {
 
     /// MainViewModel's `createPlaylistWithVideoIds`: the first 50 ids go with the create, the rest
     /// follow 50 at a time.
+    func testCancellationAfterAcknowledgementDoesNotResendTheBatch() async {
+        let (store, service) = makeCollectionsStore()
+        let playlist = UserPlaylist(playlistId: "PL1", title: "One", subtitle: "", thumbnailUrl: nil)
+        service.songPages[playlist.browseId] = .init(songs: [CollectionsFixtures.song("old", "Old")], continuation: nil, owned: true)
+        await store.openPage(playlist.browseId, seed: nil, type: .playlist)
+        let songs = (0..<51).map { CollectionsFixtures.song("s\($0)", "Song") }
+        service.onAdded = { withUnsafeCurrentTask { $0?.cancel() } }
+        let write = Task { await store.addToPlaylist(playlist, songs: songs) }
+        _ = await write.value
+        XCTAssertEqual(service.added.count, 1)
+        service.onAdded = nil
+        await store.addToPlaylist(playlist, songs: songs)
+        XCTAssertEqual(service.added.flatMap(\.videoIds), songs.map(\.videoId))
+    }
+
     func testCreatingWith120SongsSendsThemInBatchesOf50() async throws {
         let (store, service) = makeCollectionsStore()
         service.libraryPage = LibraryPage(likedSongs: [], librarySongs: [],
@@ -620,6 +636,36 @@ final class PlaylistManagementTests: XCTestCase {
         XCTAssertEqual(created?.browseId, "VLPLnew1")
         let shelf = try XCTUnwrap(store.library.value?.shelves.first { $0.title == "Playlists" })
         XCTAssertEqual(shelf.items.map(\.browseId), ["VLPLnew1", "VLPLold"])
+    }
+
+    func testEmptyPlaylistResultIsReusedOnlyForTheSameListener() async {
+        let (store, service) = makeCollectionsStore()
+        await store.loadPlaylistsIfNeeded()
+        await store.loadPlaylistsIfNeeded()
+        XCTAssertEqual(service.calls.filter { $0 == "playlists" }.count, 1)
+
+        service.listenerKey = "listener-2"
+        service.playlists = [UserPlaylist(playlistId: "PLmine", title: "Mine", subtitle: "", thumbnailUrl: nil)]
+        await store.loadPlaylistsIfNeeded()
+        XCTAssertEqual(store.ownPlaylists.map(\.playlistId), ["PLmine"])
+    }
+
+    func testLocalOnlySeedsDoNotCreateAnEmptyRemotePlaylist() async {
+        let (store, service) = makeCollectionsStore()
+        let created = await store.createPlaylist(title: "Local", privacy: .private,
+                                                 songs: [CollectionsFixtures.song("local:1", "One")])
+        XCTAssertNil(created)
+        XCTAssertTrue(service.createdPlaylists.isEmpty)
+    }
+
+    func testRefusedBatchesAreLeftOutOfTheNewPlaylistsCount() async {
+        let (store, service) = makeCollectionsStore()
+        service.addFailures = ["PLnew1"]
+        let songs = (1...120).map { CollectionsFixtures.song("b\($0)", "Song \($0)") }
+
+        let created = await store.createPlaylist(title: "Imported", privacy: .private, songs: songs)
+
+        XCTAssertEqual(created?.subtitle, L10n.songCountPlural(50))
     }
 
     func testARefusedCreateReturnsNilAndLeavesTheShelf() async throws {
@@ -766,6 +812,19 @@ final class PlaylistManagementTests: XCTestCase {
 
 @MainActor
 final class MultiPlaylistAddTests: XCTestCase {
+    func testARefusedSecondBatchReportsTheConfirmedTrackCount() async {
+        let (store, service) = makeCollectionsStore()
+        let target = playlist("PLopen", "Open")
+        service.allSongsById[target.browseId] = [CollectionsFixtures.song("existing", "Existing")]
+        service.onAdded = { [weak service] in service?.failWrites = true }
+        var notice: String?
+        store.notify = { message, _ in notice = message }
+        let songs = (1...51).map { CollectionsFixtures.song("b\($0)", "Song \($0)") }
+        let summary = await store.addToPlaylists([target], songs: songs)
+        XCTAssertNil(summary, "The picker must not replace the partial notice")
+        XCTAssertEqual(notice, L10n.playlistPartialSaveFailed(50, 51))
+    }
+
     private func playlist(_ id: String, _ title: String) -> UserPlaylist {
         UserPlaylist(playlistId: id, title: title, subtitle: "", thumbnailUrl: nil)
     }
@@ -781,6 +840,8 @@ final class MultiPlaylistAddTests: XCTestCase {
         let open = playlist("PLopen", "Open")
         let refuses = playlist("PLrefuses", "Refuses")
         service.allSongsById[hasIt.browseId] = [song]
+        // Readable, without the song: a playlist that can't be read is never added to blind.
+        for other in [open, refuses] { service.allSongsById[other.browseId] = [CollectionsFixtures.song("y", "Y")] }
         service.addFailures = [refuses.playlistId]
 
         let summary = await store.addToPlaylists([hasIt, open, refuses], songs: [song])
@@ -967,6 +1028,18 @@ final class HistoryTests: XCTestCase {
 
 @MainActor
 final class SongActionsMenuTests: XCTestCase {
+    func testAudioInspectionDoesNotFollowTheMenuToAnotherTrack() async {
+        let library = makeTestDownloadLibrary(self)
+        let loader = SongActionsLoader()
+        var downloaded = CollectionsFixtures.song("saved", "Saved")
+        downloaded.downloadFormat = "FLAC"
+        await loader.loadAudioQualityIfAvailable(for: downloaded, downloadLibrary: library)
+        XCTAssertEqual(loader.resolvedAudioSpecs(for: downloaded, downloadLibrary: library)?.recordedBadge, "FLAC")
+
+        let streaming = CollectionsFixtures.song("stream", "Stream")
+        XCTAssertNil(loader.resolvedAudioSpecs(for: streaming, downloadLibrary: library))
+    }
+
     /// PORTING.md "Song actions menu" done criterion: every row works on a song from Search. Each
     /// row is tapped the way a VoiceOver user taps it, and its action reaches the player, the
     /// queue, the downloads or the pages.
@@ -1066,6 +1139,24 @@ final class SongActionsMenuTests: XCTestCase {
         try await tap("sleepTimer.off", L10n.turnOffTimer)
         XCTAssertNil(model.player.sleepTimer)
     }
+
+    func testTheCustomSleepTimerStartsAtTheChosenLength() async throws {
+        await enableAccessibilityTree()
+        let (model, _, _) = makeCollectionsTestModel(self)
+        let host = await host(SleepTimerPicker(accent: .red, divider: .gray) {}, model: model, inNavigation: false,
+                              inScene: true, settle: 0.8)
+        func tap(_ identifier: String, _ label: String) async throws {
+            let found = await host.view.control(identifier: identifier, label: label)
+            let row = try XCTUnwrap(found, "the \(label) row is not on screen: \(host.view.renderedLabels)")
+            XCTAssertTrue(row.accessibilityActivate(), "the \(label) row took no tap")
+        }
+
+        try await tap("sleepTimer.custom", L10n.sleepTimerCustom)
+        try await tap("sleepTimer.customMore", L10n.more)
+        try await tap("sleepTimer.customMore", L10n.more)
+        try await tap("sleepTimer.customStart", L10n.startSleepTimer)
+        XCTAssertEqual(model.player.sleepTimer?.presetMinutes, 100)
+    }
 }
 
 @MainActor
@@ -1105,6 +1196,29 @@ final class BrowseActionsMenuTests: XCTestCase {
 
         let empty = await store.songs(for: BrowseItem(browseId: "VLPLnothing", title: "", subtitle: "", thumbnailUrl: nil, type: .playlist), known: [])
         if case .success = empty { XCTFail("an empty listing is an error") }
+    }
+
+    func testSignedInAlbumAndPlaylistMenusOfferAddToPlaylist() async throws {
+        await enableAccessibilityTree()
+        let service = FakeCollectionsService()
+        let (model, store, _) = makeCollectionsTestModel(self, service: service)
+        store.pageMenuContext = (CollectionsFixtures.albumId, CollectionsFixtures.albumSongs)
+        func draws(_ item: BrowseItem) async -> Bool {
+            let sheet = await host(BrowseActionsSheet(item: item), model: model, inNavigation: false, inScene: true, settle: 0.8)
+            _ = await sheet.view.control(identifier: "browseActions.playNext", label: L10n.playNext)
+            return !sheet.view.accessibleControls(identifier: "browseActions.addToPlaylist", label: L10n.addToPlaylist).isEmpty
+        }
+        let album = BrowseItem(browseId: CollectionsFixtures.albumId, title: "Discovery", subtitle: "", thumbnailUrl: nil, type: .album)
+        let playlist = BrowseItem(browseId: CollectionsFixtures.albumId, title: "Mix", subtitle: "", thumbnailUrl: nil, type: .playlist)
+        let signedInAlbum = await draws(album)
+        let signedInPlaylist = await draws(playlist)
+        service.isSignedIn = false
+        let signedOutAlbum = await draws(album)
+        let signedOutPlaylist = await draws(playlist)
+        XCTAssertTrue(signedInAlbum)
+        XCTAssertTrue(signedInPlaylist)
+        XCTAssertFalse(signedOutAlbum)
+        XCTAssertFalse(signedOutPlaylist)
     }
 
     /// The page's own overflow hands the sheet its rows (no Play/Shuffle/Open); a card does not.
@@ -1194,5 +1308,25 @@ final class DetailScrollTitleTests: XCTestCase {
         service.artistPages[CollectionsFixtures.artistId] = CollectionsFixtures.artistPage
         let (model, _, _) = makeCollectionsTestModel(self, service: service)
         try await check(ArtistScreen(browseId: CollectionsFixtures.artistId, seed: nil), model: model, title: "Daft Punk")
+    }
+}
+
+/// Add to playlist's Find a playlist box: PlaylistFilterTest.kt's cases.
+final class PlaylistFilterTests: XCTestCase {
+    private let lists = ["Nepali Rock", "Road Trip", "rock classics", "Beyoncé mix"].enumerated().map {
+        UserPlaylist(playlistId: "p\($0.offset)", title: $0.element, subtitle: "", thumbnailUrl: nil)
+    }
+
+    private func find(_ query: String) -> [String] { PlaylistFilter.filter(lists, query: query).map(\.title) }
+
+    func testBlankQueryKeepsEveryPlaylist() {
+        XCTAssertEqual(find("  "), lists.map(\.title))
+    }
+
+    func testEveryWordInAnyOrderCaseAndAccent() {
+        XCTAssertEqual(find("ROCK"), ["Nepali Rock", "rock classics"])
+        XCTAssertEqual(find("rock nep"), ["Nepali Rock"])
+        XCTAssertEqual(find("beyonce"), ["Beyoncé mix"])
+        XCTAssertEqual(find("jazz"), [])
     }
 }

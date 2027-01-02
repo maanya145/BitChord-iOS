@@ -24,10 +24,10 @@
 // and event vectors are call-owned allocations; this file has no
 // synchronization or real-time guarantees and must run on a worker thread.
 //
-// This is the confidence a transition policy without a trained beat-tracking
-// model has to work with. It is deliberately treated as less trustworthy than
-// a model's grid would be -- see MIN_BEATMATCH_CONFIDENCE in
-// TransitionPolicy.kt -- but is real evidence, not a guess: BuildStructure and
+// This is the confidence the mix planner has to work with where the trained
+// beat-tracking model found nothing. It is less trustworthy than a model's
+// grid, and gated by the same floor -- see minGridConfidence in
+// MixPlanner.swift -- but is real evidence, not a guess: BuildStructure and
 // the mix-in/out scoring in audio_analysis.cpp both read the resulting
 // downbeats to place transitions on the bar.
 

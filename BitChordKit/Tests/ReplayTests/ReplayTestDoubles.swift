@@ -13,7 +13,7 @@ func replayUTCCalendar() -> Calendar {
 }
 
 func replayUTCDate(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12, _ minute: Int = 0) -> Date {
-    var calendar = replayUTCCalendar()
+    let calendar = replayUTCCalendar()
     var components = DateComponents()
     components.year = year
     components.month = month

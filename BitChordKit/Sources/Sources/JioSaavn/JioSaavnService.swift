@@ -226,7 +226,7 @@ public struct JioSaavnService: Sendable {
         request.timeoutInterval = Self.requestTimeout
         for (name, value) in Self.headers { request.setValue(value, forHTTPHeaderField: name) }
         let (data, response) = try await withDeadline(Self.requestTimeout) { [session, request] in
-            try await session.data(for: request)
+            try await session.musicSession().data(for: request)
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 200
         guard status == 200 else { throw URLError(.badServerResponse, userInfo: [NSLocalizedDescriptionKey: "HTTP \(status)"]) }

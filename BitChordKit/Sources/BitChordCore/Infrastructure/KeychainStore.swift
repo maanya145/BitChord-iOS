@@ -106,6 +106,18 @@ public struct KeychainStore: CredentialStoring {
         }
     }
 
+    /// Returns false only when the caller needs to keep its value in memory.
+    /// All other errors still fail the save.
+    public func setDataIfAvailable(_ data: Data?, forKey key: String) throws -> Bool {
+        do {
+            try setData(data, forKey: key)
+            return true
+        } catch let error as KeychainError where error.isUnavailable {
+            DebugLog.w("Keychain", "Keychain unavailable for this update")
+            return false
+        }
+    }
+
     /// Every key stored under this service.
     public func allKeys() throws -> [String] {
         var query = serviceQuery()

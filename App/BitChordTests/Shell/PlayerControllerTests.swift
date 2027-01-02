@@ -236,9 +236,9 @@ final class PlayerControllerWiringTests: XCTestCase {
         harness.player.play(page.playable, startAt: 0)
         XCTAssertEqual(harness.player.currentSong?.videoId, found.videoId)
 
-        XCTAssertNotEqual(harness.player.shufflePlay(page.playable), .ignored)
+        XCTAssertNotEqual(harness.player.shufflePlay(page), .ignored)
         XCTAssertEqual(harness.queue.state.songs.map(\.videoId), [found.videoId])
-        XCTAssertEqual(harness.player.shufflePlay(missing.playable), .ignored)
+        XCTAssertEqual(harness.player.shufflePlay(missing), .ignored)
         XCTAssertEqual(harness.player.play(missing.playable), .ignored)
         XCTAssertEqual(harness.player.currentSong?.videoId, found.videoId, "nothing found yet: the playing song stays")
     }

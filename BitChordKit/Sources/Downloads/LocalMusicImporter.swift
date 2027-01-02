@@ -1,3 +1,4 @@
+import AVFoundation
 import CryptoKit
 import Foundation
 import BitChordCore
@@ -33,7 +34,8 @@ public enum LocalMediaFilter {
     /// not under a folder of recordings or ringtones. The check leans on the path and the duration
     /// rather than on tags, so the same bad files stay out whatever wrote them.
     public static func isEligibleLocalMusic(durationMs: Int64, displayName: String, path: String?) -> Bool {
-        guard durationMs >= minimumMusicMillis else { return false }
+        // A missing duration is unknown, not evidence of a short clip.
+        if durationMs > 0 && durationMs < minimumMusicMillis { return false }
         let fileName = path.flatMap { path -> String? in
             let last = (path as NSString).lastPathComponent
             return last.isBlank ? nil : last
@@ -77,8 +79,11 @@ public struct LocalImportResult: Sendable {
 public final class LocalMusicImporter {
     public let library: DownloadLibrary
 
-    public init(library: DownloadLibrary) {
+    private let filterNonMusicAudio: @MainActor () -> Bool
+
+    public init(library: DownloadLibrary, filterNonMusicAudio: @escaping @MainActor () -> Bool = { true }) {
         self.library = library
+        self.filterNonMusicAudio = filterNonMusicAudio
     }
 
     /// The id an imported track is filed under. Opaque and stable: the file's name or place in the
@@ -91,11 +96,12 @@ public final class LocalMusicImporter {
     /// Imports every picked file, and every music file inside a picked folder.
     ///
     /// Files picked one by one are taken as the user's decision: any playable format, any length.
-    /// Files found by walking a folder go through ``LocalMediaFilter/isEligibleLocalMusic`` first,
+    /// By default, files found by walking a folder go through ``LocalMediaFilter/isEligibleLocalMusic`` first,
     /// the same gate Android put on MediaStore rows, because a folder is where voice notes and
     /// ringtones hide.
     public func importItems(at urls: [URL]) async -> LocalImportResult {
         var result = LocalImportResult()
+        var recovered: [String: String] = [:]
         for url in urls {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -104,18 +110,20 @@ public final class LocalMusicImporter {
                 result.skipped.append(.init(name: url.lastPathComponent, reason: "Couldn't be opened"))
                 continue
             }
-            if isDirectory.boolValue {
-                for file in Self.audioFiles(in: url) {
-                    await importFile(file, fromFolder: true, into: &result)
+            let root = isDirectory.boolValue ? url : nil
+            let files = root.map(Self.audioFiles(in:)) ?? [url]
+            for file in files {
+                if let id = await importFile(file, root: root, into: &result),
+                   library.records[id]?.sourceFolder == nil, recovered[id] == nil {
+                    recovered[id] = Self.sourceFolder(of: file, root: root)
                 }
-            } else {
-                await importFile(url, fromFolder: false, into: &result)
             }
         }
+        library.updateImportFolders(recovered)
         return result
     }
 
-    private static func audioFiles(in folder: URL) -> [URL] {
+    nonisolated static func audioFiles(in folder: URL) -> [URL] {
         guard let enumerator = FileManager.default.enumerator(
             at: folder,
             includingPropertiesForKeys: [.isRegularFileKey],
@@ -128,32 +136,64 @@ public final class LocalMusicImporter {
         return files.sorted { $0.path(percentEncoded: false) < $1.path(percentEncoded: false) }
     }
 
-    private func importFile(_ source: URL, fromFolder: Bool, into result: inout LocalImportResult) async {
+    /// Keep only user-visible folder names, never a provider's absolute path or temporary Inbox.
+    nonisolated static func sourceFolder(of file: URL, root: URL?) -> String? {
+        let parent = file.deletingLastPathComponent()
+        if let root {
+            let components = parent.pathComponents
+            let base = root.pathComponents
+            guard components.starts(with: base), base.count > 1 else { return nil }
+            return components.dropFirst(base.count - 1).joined(separator: "/")
+        }
+        let name = parent.lastPathComponent
+        guard !name.isEmpty, name != "/", name != "Inbox", name != "tmp",
+              UUID(uuidString: name) == nil, !name.hasPrefix("NSIRD_") else { return nil }
+        return name
+    }
+
+    @discardableResult
+    func importFile(_ source: URL, root: URL?, into result: inout LocalImportResult) async -> String? {
+        let fromFolder = root != nil
+        let folder = Self.sourceFolder(of: source, root: root)
         let name = source.lastPathComponent
         guard LocalMediaFilter.isPlayableAudioFileName(name) else {
             if !fromFolder { result.skipped.append(.init(name: name, reason: "Can't be played on this device")) }
-            return
+            return nil
         }
         let size = DownloadStore.fileSize(source)
         guard size > 0 else {
             result.skipped.append(.init(name: name, reason: "The file is empty"))
-            return
+            return nil
         }
         let fingerprint = await Task.detached { Self.fingerprint(of: source) }.value
         if let fingerprint, let existing = library.importedRecord(where: { $0.videoId == Self.idPrefix + fingerprint }),
            library.store.exists(relativePath: existing.path) {
             result.skipped.append(.init(name: name, reason: "Already in your library"))
-            return
+            return existing.videoId
         }
 
         let tags = await EmbeddedTags.read(from: source)
         guard tags.isPlayable else {
             result.skipped.append(.init(name: name, reason: "Can't be played on this device"))
-            return
+            return nil
         }
         let durationMs = Int64((tags.durationSeconds ?? 0) * 1_000)
-        if fromFolder, !LocalMediaFilter.isEligibleLocalMusic(durationMs: durationMs, displayName: name, path: source.path(percentEncoded: false)) {
-            return
+        if fromFolder {
+            if filterNonMusicAudio() {
+                guard LocalMediaFilter.isEligibleLocalMusic(
+                    durationMs: durationMs, displayName: name, path: source.path(percentEncoded: false)
+                ) else { return nil }
+            } else if source.pathExtension.lowercased() == "mp4" {
+                // A playable MP4 may be a movie. Folder sync only imports audio.
+                do {
+                    let asset = AVURLAsset(url: source)
+                    guard try await asset.loadTracks(withMediaType: .video).isEmpty,
+                          try await !asset.loadTracks(withMediaType: .audio).isEmpty else { return nil }
+                } catch {
+                    DebugLog.w("Downloads", "Could not inspect MP4 tracks", error: error)
+                    return nil
+                }
+            }
         }
 
         let store = library.store
@@ -164,9 +204,9 @@ public final class LocalMusicImporter {
         } catch {
             DebugLog.w("Downloads", "could not import \(name)", error: error)
             result.skipped.append(.init(name: name, reason: "Couldn't be copied"))
-            return
+            return nil
         }
-        guard let path = store.relativePath(of: destination) else { return }
+        guard let path = store.relativePath(of: destination) else { return nil }
 
         var artworkPath: String?
         if let artwork = tags.artwork, let fingerprint {
@@ -186,12 +226,14 @@ public final class LocalMusicImporter {
             albumName: tags.album,
             path: path,
             dateAddedSeconds: Int64(Date().timeIntervalSince1970),
-            origin: .imported
+            origin: .imported,
+            sourceFolder: folder
         )
         library.rememberImported(record)
         if let song = library.song(for: id) {
             result.imported.append(song)
         }
+        return id
     }
 
     /// A content hash, so importing the same file twice (from two folders, or twice from one) is

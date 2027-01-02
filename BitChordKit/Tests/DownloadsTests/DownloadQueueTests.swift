@@ -26,6 +26,25 @@ private func ranges(_ stub: URLProtocolStub) -> [String] {
     stub.requests.filter { $0.url?.host() == youTubeHost }.compactMap { $0.value(forHTTPHeaderField: "Range") }
 }
 
+/// A background session the system turns away.
+private final class RefusingTransport: DownloadTransport {
+    private let code: URLError.Code
+
+    init(code: URLError.Code) { self.code = code }
+
+    func download(
+        _ request: URLRequest,
+        key: String,
+        progress: (@Sendable (Int64, Int64?) -> Void)?
+    ) async throws -> TransportResult {
+        throw URLError(code)
+    }
+
+    func detachAll() {}
+    func discardResults(keepingPrefixes prefixes: Set<String>) {}
+    func handleBackgroundEvents(completion: @escaping @Sendable () -> Void) { completion() }
+}
+
 @MainActor
 private func fraction(_ manager: DownloadManager, _ id: String) -> Double? {
     if case .running(let fraction) = manager.active[id] { return fraction }
@@ -227,6 +246,42 @@ final class DownloadTransferTests: XCTestCase {
 
         XCTAssertEqual(manager.active["s"], .failed(reason: "Couldn't save the download to this device's storage"))
         XCTAssertFalse(ranges(stub).isEmpty, "the transfer itself was fine; the fault was in keeping it")
+    }
+
+    /// On some re-signed installs the system refuses every background transfer, with -3000 or a
+    /// bare -1, while the app's own requests work. The song is fetched in the app instead, and a
+    /// connection that drops on the way is retried there too.
+    func testASongStillDownloadsWhenTheSystemRefusesEveryBackgroundTransfer() async throws {
+        let body = pattern(3_000)
+        for code in [URLError.Code.cannotCreateFile, .unknown] {
+            let root = try makeTemporaryDirectory()
+            let stub = URLProtocolStub()
+            let calls = LockedCounter()
+            stub.register(host: youTubeHost) { request in
+                if calls.next() == 2 { return .failure(.networkConnectionLost) }
+                return try rangeResponder(body)(request)
+            }
+            let defaults = EphemeralDefaults()
+            let manager = DownloadManager(
+                settings: AppSettings(defaults: defaults.defaults, credentials: InMemoryCredentialStore()),
+                resolver: FakeResolver { song, _ in
+                    ResolvedStream(url: googleVideoURL(song.videoId, length: body.count), origin: .youtube,
+                                   mimeType: "audio/mp4; codecs=\"mp4a.40.2\"", format: StreamFormat(codec: "aac", kbps: 130))
+                },
+                network: FakeNetworkMonitor(.wifi),
+                transport: RefusingTransport(code: code),
+                library: DownloadLibrary(store: DownloadStore(root: root)),
+                http: stub.makeSession(),
+                configuration: .init(chunkBytes: 1_000, retryDelays: [0.01])
+            )
+            manager.enqueue(song("r"))
+            await manager.waitUntilIdle()
+
+            XCTAssertNil(manager.active["r"], "code \(code.rawValue)")
+            let file = try XCTUnwrap(manager.library.savedFileURL(for: "r"), "code \(code.rawValue)")
+            XCTAssertEqual(try Data(contentsOf: file), body)
+            XCTAssertEqual(ranges(stub), ["bytes=0-999", "bytes=1000-1999", "bytes=1000-1999", "bytes=2000-2999"])
+        }
     }
 
     /// A failure, and the steps that led to it, are filed against the track in the shareable
@@ -850,18 +905,37 @@ final class DownloadEmbeddingTests: XCTestCase {
         XCTAssertEqual(harness.library.savedFileURL(for: "ll")?.pathExtension, "flac")
     }
 
-    /// WebM can't be played by AVPlayer, so a resolver that hands one over fails the row in words
-    /// instead of saving a file nothing on the device opens.
-    func testAWebmStreamIsRefusedRatherThanSaved() async throws {
-        let harness = DownloadHarness(root: try makeTemporaryDirectory())
+    /// The app supplies the remuxer. Check the queue hands it the complete transfer and
+    /// publishes only its playable output, keeping the source codec on the library badge.
+    func testYouTubeOpusIsPackagedAsM4ABeforeSaving() async throws {
+        let dir = try makeTemporaryDirectory()
+        let harness = DownloadHarness(root: dir.appending(path: "store"))
+        let body = pattern(10)
+        harness.stub.register(host: youTubeHost, rangeResponder(body))
+        let packaged = try await TestAudio.youtubeShaped(seconds: 2, in: dir)
+        let calls = LockedCounter()
+        harness.manager.remuxOpus = { input, output in
+            _ = calls.next()
+            XCTAssertEqual(try Data(contentsOf: input), body)
+            XCTAssertNotEqual(input, output)
+            try packaged.write(to: output)
+            return true
+        }
         harness.resolver.answer { song, _ in
             ResolvedStream(url: URL(string: "https://rr1---sn-test.googlevideo.com/videoplayback?id=\(song.videoId)&itag=251&clen=10&c=WEB_REMIX")!,
                            origin: .youtube, mimeType: "audio/webm; codecs=\"opus\"", format: StreamFormat(codec: "opus", kbps: 160))
         }
         harness.manager.enqueue(song("webm"))
         await harness.manager.waitUntilIdle()
-        XCTAssertEqual(harness.manager.active["webm"], .failed(reason: "Can't save WebM audio on this device — try again"))
-        XCTAssertTrue(ranges(harness.stub).isEmpty)
+        XCTAssertEqual(ranges(harness.stub), ["bytes=0-9"])
+        XCTAssertEqual(calls.value, 1)
+        let file = try XCTUnwrap(harness.library.savedFileURL(for: "webm"))
+        XCTAssertEqual(file.pathExtension, "m4a")
+        let tags = await EmbeddedTags.read(from: file)
+        XCTAssertTrue(tags.isPlayable)
+        XCTAssertEqual(harness.library.songs().first?.downloadFormat, "OPUS · 160 kbps")
+        XCTAssertEqual(harness.manager.session.item("webm")?.progress, .done)
+        XCTAssertTrue(harness.partFiles.isEmpty)
     }
 }
 

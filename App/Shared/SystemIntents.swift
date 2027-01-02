@@ -1,5 +1,6 @@
 import AppIntents
 import Foundation
+import OSLog
 
 // Ports widget/MediaWidgetActions.kt: the widget's transport buttons as App Intents.
 //
@@ -23,8 +24,14 @@ enum WidgetTransportAction: String, CaseIterable, Sendable {
 protocol SystemIntentHandling: AnyObject {
     /// Runs a widget button's command against the app's player.
     @MainActor static func perform(_ action: WidgetTransportAction) async
+    /// Seeks the playing track to a normalized progress fraction (`0...1`).
+    @MainActor static func seek(toFraction: Double) async
     /// "Play X": searches and plays the best match; an empty request resumes.
     @MainActor static func play(request: String?) async -> SystemPlayOutcome
+}
+
+extension SystemIntentHandling {
+    @MainActor static func seek(toFraction: Double) async {}
 }
 
 /// What a spoken or typed "play" request ended up doing.
@@ -50,9 +57,75 @@ enum SystemIntentBridge {
         handlerOverride ?? (NSClassFromString(SharedConstants.intentHandlerClassName) as? SystemIntentHandling.Type)
     }
 
+    static var controls: SystemControlHandling.Type {
+        get throws {
+            guard let handler = handler as? SystemControlHandling.Type else { throw CocoaError(.featureUnsupported) }
+            return handler
+        }
+    }
+
     @MainActor
     static func perform(_ action: WidgetTransportAction) async {
         await handler?.perform(action)
+    }
+
+    @MainActor
+    static func seek(toFraction: Double) async {
+        await handler?.seek(toFraction: toFraction)
+    }
+}
+
+/// Control Center requests that need the running app, including its router and sleep timer.
+protocol SystemControlHandling {
+    @MainActor static func openSearch() throws
+    @MainActor static func setSleepTimer(enabled: Bool) throws
+}
+
+/// The app writes these values only when playback or the timer changes.
+enum PlayerControlState: String {
+    case playback = "com.music.bitchord.control.playback"
+    case sleepTimer = "com.music.bitchord.control.sleepTimer"
+
+    static let log = Logger(subsystem: SharedConstants.hostAppBundle.bundleIdentifier ?? "BitChord", category: "Controls")
+}
+
+@available(iOS 18.0, *)
+struct QuickSearchIntent: AppIntent {
+    static var title: LocalizedStringResource = LocalizedStringResource("control_quick_search", defaultValue: "Quick Search")
+    static var isDiscoverable = false
+    static var openAppWhenRun = true
+    @available(iOS 26.0, *)
+    static var supportedModes: IntentModes { .foreground }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        do {
+            try SystemIntentBridge.controls.openSearch()
+            return .result()
+        } catch {
+            PlayerControlState.log.error("Could not open Search: \(error.localizedDescription, privacy: .public)")
+            throw error
+        }
+    }
+}
+
+@available(iOS 18.0, *)
+struct SetSleepTimerIntent: SetValueIntent, AudioPlaybackIntent {
+    static var title: LocalizedStringResource = LocalizedStringResource("sleep_timer", defaultValue: "Sleep timer")
+    static var isDiscoverable = false
+
+    @Parameter(title: LocalizedStringResource("sleep_timer", defaultValue: "Sleep timer"))
+    var value: Bool
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        do {
+            try SystemIntentBridge.controls.setSleepTimer(enabled: value)
+            return .result()
+        } catch {
+            PlayerControlState.log.error("Could not change sleep timer: \(error.localizedDescription, privacy: .public)")
+            throw error
+        }
     }
 }
 
@@ -117,6 +190,30 @@ struct ToggleShuffleIntent: AudioPlaybackIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         await SystemIntentBridge.perform(.shuffle)
+        return .result()
+    }
+}
+
+/// Interactive slider seek triggered when tapping along the 4×1 wavy progress track.
+struct SeekTrackIntent: AudioPlaybackIntent {
+    static var title: LocalizedStringResource = LocalizedStringResource("widget_seek", defaultValue: "Seek")
+    static var isDiscoverable = false
+    static var openAppWhenRun = false
+
+    @Parameter(title: LocalizedStringResource("widget_progress", defaultValue: "Progress"))
+    var fraction: Double
+
+    init() {
+        self.fraction = 0
+    }
+
+    init(fraction: Double) {
+        self.fraction = min(1, max(0, fraction))
+    }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        await SystemIntentBridge.seek(toFraction: fraction)
         return .result()
     }
 }

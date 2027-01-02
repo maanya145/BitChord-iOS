@@ -1,0 +1,48 @@
+# A throwaway run, started and read by a script. Each step is in .ci/job.sh.
+name: Automatic run
+
+on:
+  push:
+    branches: ["ci/auto-42b581-new-1"]
+
+permissions:
+  contents: read
+
+jobs:
+  job:
+    name: ${{ matrix.part.name }}
+    runs-on: xcode-27
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [{"name": "tests", "select": "-only-testing:DownloadsTests/DownloadTransferTests/testASongStillDownloadsWhenTheSystemRefusesEveryBackgroundTransfer"}]
+    defaults:
+      run:
+        working-directory: .
+    env:
+      SELECT: ${{ matrix.part.select }}
+      ITERATIONS: "-test-iterations 3"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash .ci/job.sh setup
+        timeout-minutes: 10
+      - run: bash .ci/job.sh fetch
+        timeout-minutes: 15
+      - run: bash .ci/job.sh build
+        timeout-minutes: 30
+      - run: bash .ci/job.sh sim
+        timeout-minutes: 40
+      - run: bash .ci/job.sh test
+        timeout-minutes: 50
+      - name: Hand over the result
+        if: always()
+        timeout-minutes: 10
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: result-${{ matrix.part.name }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: ignore
+          retention-days: 3

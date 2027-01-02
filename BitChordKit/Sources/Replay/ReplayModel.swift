@@ -34,6 +34,8 @@ public enum ReplayStoryPage: Int, Codable, Hashable, Sendable, CaseIterable {
 public func replayStoryPages(for summary: ReplaySummary) -> [ReplayStoryPage] {
     ReplayStoryPage.ordered.filter { page in
         switch page {
+        case .songs: return !summary.songs.isEmpty
+        case .artists: return !summary.artists.isEmpty
         case .albums: return !summary.albums.isEmpty
         case .genres: return !summary.genres.isEmpty
         default: return true

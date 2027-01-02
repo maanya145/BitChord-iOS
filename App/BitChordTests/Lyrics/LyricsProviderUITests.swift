@@ -32,7 +32,7 @@ final class LyricsProviderUITests: XCTestCase {
     }
 
     func testTheLastSourceStandingCantBeUntickedAndOrderIsIndependent() {
-        XCTAssertEqual(LyricsSource.offered.count, 11)
+        XCTAssertEqual(LyricsSource.offered.count, 12)
         XCTAssertNil(LyricsSourceSelection.toggling(.genius, in: [.genius]))
         XCTAssertFalse(LyricsSourceSelection.isToggleable(.genius, in: [.genius]))
         XCTAssertTrue(LyricsSourceSelection.isToggleable(.lrcLib, in: [.genius]))
@@ -61,7 +61,8 @@ final class LyricsProviderUITests: XCTestCase {
         XCTAssertEqual(found.status, L10n.lyricsProviderFound)
 
         let missing = LyricsProviderRowState(source: .kuGou, state: .notFound, current: false)
-        XCTAssertFalse(missing.enabled, "a miss can't be asked twice")
+        XCTAssertFalse(missing.enabled, "no result to pick yet")
+        XCTAssertTrue(missing.retryable, "tap a miss to retry")
         XCTAssertEqual(missing.mark, .cross)
 
         let running = LyricsProviderRowState(source: .lyricsPlus, state: .fetching, current: false)
