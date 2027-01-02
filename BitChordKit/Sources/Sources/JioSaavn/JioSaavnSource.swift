@@ -24,7 +24,7 @@ public final class JioSaavnSource: MusicSource, @unchecked Sendable {
     public func health() async -> SourceHealth { .ok() }
 
     /// `waitForAll` and `tier` are moot: one endpoint, one catalogue, no tiers to ask at.
-    public func search(_ query: String, limit: Int, waitForAll: Bool, tier: StreamRequest.Tier?) async throws -> [Song] {
+    public func search(_ query: String, limit: Int, waitForAll: Bool, tier: StreamRequest.Tier?, target: TrackMatcher.Target?) async throws -> [Song] {
         SourcesLog.d("▶ JioSaavn searchSongs() query=\"\(query)\" limit=\(limit)")
         let results = JioSaavnService.prioritizeExplicit(await service.searchSongs(query))
         try Task.checkCancellation()

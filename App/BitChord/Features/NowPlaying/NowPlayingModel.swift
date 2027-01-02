@@ -13,6 +13,8 @@ import Theming
 /// player is up (the song menu's "Add to playlist" and "Lyrics offset") is shown here as `.app`.
 enum NowPlayingSheet: Identifiable, Hashable {
     case output, pipeline, songActions, lyricsProvider, lyricsShare
+    /// The mix view: the blend being heard, or the next one.
+    case mix
     case app(AppSheet)
 
     var id: String {
@@ -22,6 +24,7 @@ enum NowPlayingSheet: Identifiable, Hashable {
         case .songActions: return "songActions"
         case .lyricsProvider: return "lyricsProvider"
         case .lyricsShare: return "lyricsShare"
+        case .mix: return "mix"
         case .app(let sheet): return "app.\(sheet.id)"
         }
     }
@@ -34,6 +37,7 @@ enum NowPlayingSheet: Identifiable, Hashable {
         case "songActions": self = .songActions
         case "lyricsProvider": self = .lyricsProvider
         case "lyricsShare": self = .lyricsShare
+        case "mix": self = .mix
         default: return nil
         }
     }
@@ -83,6 +87,8 @@ final class NowPlayingModel {
     /// A finger is on the volume bar. With the scrubber's, the one touch the deck's idle wait
     /// never runs out under.
     var volumeDragging = false
+    private var karaokeDragging = false
+    private var karaokeActivity = false
 
     @ObservationIgnored var persistPane: ((LastPlayerScreen) -> Void)?
     @ObservationIgnored private var lastEntry: String?
@@ -115,6 +121,10 @@ final class NowPlayingModel {
     var lyricsPanelChrome: LyricsPanelChrome {
         LyricsPanelChrome(
             controlsOpen: panes.lyricsControlsOpen,
+            onKaraokeInteraction: { [weak self] dragging in
+                self?.karaokeDragging = dragging
+                self?.karaokeActivity.toggle()
+            },
             onRevealControls: { [weak self] in self?.setLyricsControls(open: true) },
             onHideControls: { [weak self] in self?.setLyricsControls(open: false) }
         )
@@ -143,11 +153,11 @@ final class NowPlayingModel {
 
     /// Everything ``hideLyricsControlsWhenIdle(after:)`` waits on, for the task's key.
     var lyricsControlsIdleKey: [Bool] {
-        [panes.lyricsOpen, panes.lyricsControlsOpen, scrub.scrubbing, volumeDragging]
+        [panes.lyricsOpen, panes.lyricsControlsOpen, scrub.scrubbing, volumeDragging, karaokeDragging, karaokeActivity]
     }
 
     private var lyricsControlsCanIdle: Bool {
-        panes.lyricsOpen && panes.lyricsControlsOpen && !scrub.scrubbing && !volumeDragging
+        panes.lyricsOpen && panes.lyricsControlsOpen && !scrub.scrubbing && !volumeDragging && !karaokeDragging
     }
 
     var showsRevertCue: Bool {
@@ -220,7 +230,7 @@ final class NowPlayingModel {
     }
 
     #if DEBUG
-    /// `-nowPlayingPane lyrics|queue` and `-nowPlayingSheet output|pipeline` open the player on a
+    /// `-nowPlayingPane lyrics|queue` and `-nowPlayingSheet output|pipeline|mix` open the player on a
     /// given surface, for screenshots and manual checks.
     private func applyDebugLaunchArguments() {
         let arguments = UserDefaults.standard

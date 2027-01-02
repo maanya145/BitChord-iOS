@@ -74,7 +74,14 @@ final class LiveCarLibrarySource: CarLibrarySource {
 
     /// iOS has no shared music folder for an app to scan; "Local Music" is what was imported from
     /// Files, the same library the app's Local Music screen lists.
-    func localSongs() -> [Song] {
-        model.downloadLibrary.importedSongs()
+    func localSongs() async -> [Song] {
+        let imported = model.downloadLibrary.importedSongs()
+        guard model.settings.localMusicMediaLibraryEnabled else { return imported }
+        let sync = LocalMediaLibrarySync.shared
+        guard sync.permission == .authorized else { return imported }
+        // A cold launch into the car gets here before the app's own scan: this one is waited for.
+        let media = await sync.refreshIfAuthorized(store: model.downloadLibrary.store)
+        var seen = Set(imported.map(\.videoId))
+        return imported + media.filter { seen.insert($0.videoId).inserted }
     }
 }

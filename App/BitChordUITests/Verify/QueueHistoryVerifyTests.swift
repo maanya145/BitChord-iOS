@@ -31,9 +31,9 @@ final class QueueHistoryVerifyTests: XCTestCase {
         capture(app, "1-launched")
 
         // Play the first song out of Search (the user path; queue starts empty under -uitesting).
-        app.tabBars.buttons.element(boundBy: 3).tap()
-        let field = app.textFields["search.field"]
-        XCTAssertTrue(field.waitForExistence(timeout: 10), "search.field is missing")
+        app.tabBars.buttons["Search"].tap()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "the search field is missing")
         field.typeText("daft punk\n")
         let row = app.descendants(matching: .any).matching(identifier: "songRow").firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 20), "no song row after searching (see 2-search-results)")

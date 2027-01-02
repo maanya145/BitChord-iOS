@@ -38,6 +38,9 @@ final class AudioCacheRenditions: AutomixRenditionProvider, @unchecked Sendable 
     // cache would free them at once if that ever matters.
     static let sweepInterval: TimeInterval = 60
 
+    /// How long a head that couldn't be had is left alone before it is asked for again.
+    static let headRetryInterval: TimeInterval = 60
+
     let cache: AudioStreamCache
     let linkDirectory: URL
     /// A byte source for YouTube's own copy of a video id, for fetching an analysis head. Nil
@@ -49,6 +52,7 @@ final class AudioCacheRenditions: AutomixRenditionProvider, @unchecked Sendable 
 
     private struct Snapshot {
         var renditions: [AutomixRendition]
+        var headFailed = false
         var takenAt: Date
         /// Insertion order, for evicting the oldest (two snapshots can share a `takenAt`).
         var order = 0
@@ -57,7 +61,7 @@ final class AudioCacheRenditions: AutomixRenditionProvider, @unchecked Sendable 
     private let lock = NSLock()
     private var snapshots: [String: Snapshot] = [:]
     private var refreshing: Set<String> = []
-    private var headsAsked: Set<String> = []
+    private var headsAsked: [String: Date] = [:]
     /// Link extension per cache file base: the index is read once per rendition, not per refresh.
     private var extensions: [String: String] = [:]
     /// The link file names each track currently owns, so pruning never lists the directory.
@@ -113,12 +117,24 @@ final class AudioCacheRenditions: AutomixRenditionProvider, @unchecked Sendable 
 
     func requestAnalysisHead(for uri: URL) {
         guard let trackID = Self.trackID(of: uri), let headSource else { return }
-        guard lock.withLock({ headsAsked.insert(trackID).inserted }) else { return }
-        guard let source = headSource(trackID) else { return }
+        let asks = lock.withLock {
+            let time = now()
+            if let asked = headsAsked[trackID] {
+                guard snapshots[trackID]?.headFailed == true, time.timeIntervalSince(asked) >= Self.headRetryInterval else { return false }
+            }
+            headsAsked[trackID] = time
+            return true
+        }
+        guard asks, let source = headSource(trackID) else { return }
         let cache = self.cache
         Task.detached(priority: .utility) {
             await cache.requestAnalysisHead(for: .youtube(videoId: trackID), source: source)
         }
+    }
+
+    func analysisHeadFailed(for uri: URL) -> Bool {
+        guard let trackID = Self.trackID(of: uri) else { return false }
+        return lock.withLock { snapshots[trackID]?.headFailed ?? false }
     }
 
     func discardBadRendition(for uri: URL, key: String) -> Bool {
@@ -128,7 +144,7 @@ final class AudioCacheRenditions: AutomixRenditionProvider, @unchecked Sendable 
         if let playing = playingKey?(trackID), playing == key { return false }
         lock.withLock {
             snapshots[trackID]?.renditions.removeAll { $0.key == key }
-            headsAsked.remove(trackID)
+            headsAsked[trackID] = nil
         }
         let cache = self.cache
         Task.detached(priority: .utility) { [self] in
@@ -145,6 +161,7 @@ final class AudioCacheRenditions: AutomixRenditionProvider, @unchecked Sendable 
     @discardableResult
     func refresh(trackID: String) async -> [AutomixRendition] {
         let onDisk = await cache.renditions(ofTrack: trackID)
+        let headFailed = await cache.analysisHeadFailed(for: .youtube(videoId: trackID))
         var result: [AutomixRendition] = []
         var kept: Set<String> = []
         for rendition in onDisk {
@@ -165,7 +182,7 @@ final class AudioCacheRenditions: AutomixRenditionProvider, @unchecked Sendable 
                 snapshots[oldest] = nil
             }
             snapshotOrder += 1
-            snapshots[trackID] = Snapshot(renditions: result, takenAt: now(), order: snapshotOrder)
+            snapshots[trackID] = Snapshot(renditions: result, headFailed: headFailed, takenAt: now(), order: snapshotOrder)
             refreshing.remove(trackID)
         }
         return result

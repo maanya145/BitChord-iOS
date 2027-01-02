@@ -35,6 +35,12 @@ public struct LyricsProviderAnswer: Hashable, Sendable {
     /// documents). It can be wrong by tens of seconds, so it is used only when no source has
     /// timing a person made.
     public var machineTimed: Bool
+    public var spicyCredit: SpicyLyricsCredit?
+
+    public init(lines: [LyricLine], spicyCredit: SpicyLyricsCredit) {
+        self.init(lines: lines)
+        self.spicyCredit = spicyCredit
+    }
 
     public init(lines: [LyricLine], isrc: String? = nil, machineTimed: Bool = false) {
         self.lines = lines

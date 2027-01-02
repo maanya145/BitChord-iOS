@@ -31,13 +31,17 @@ struct LyricsPanel: View {
 
     private var session: LyricsSession? { injectedSession ?? ownSession }
     private var translation: LyricsTranslationController { injectedTranslation ?? ownTranslation }
+    private var exportableSubLines: [LyricLine]? { session?.allowsExport == true ? translation.subLines : nil }
+    private var exportableLines: [LyricLine]? { session?.allowsExport == true ? session?.lines : nil }
     private var trackKey: String { player?.currentSong?.videoId ?? "" }
     private var offsetMs: Int { session?.offsetMs(global: settings.lyricsOffsetMs) ?? settings.lyricsOffsetMs }
 
     var body: some View {
         LyricsPanelContent(
             lines: session?.lines ?? [],
-            subLines: translation.subLines,
+            subLines: exportableSubLines,
+            allowsExport: session?.allowsExport == true,
+            spicyCredit: session?.spicyCredit,
             looking: !(session?.isChecked ?? false),
             trackKey: trackKey,
             clock: clock,
@@ -59,7 +63,7 @@ struct LyricsPanel: View {
         .onChange(of: translationKey, initial: true) {
             translation.configure(
                 trackId: trackKey,
-                lines: session?.lines,
+                lines: exportableLines,
                 preferredLanguage: settings.translationLanguage,
                 appLanguageTag: LanguageBundle.override ?? LyricsTranslationTarget.appLanguageTag
             )
@@ -69,8 +73,8 @@ struct LyricsPanel: View {
         // and the sheet draws them, so a new track or a re-fetched verse starts the pick over rather
         // than leaving stale indices behind.
         .onChange(of: shareKey, initial: true) {
-            share?.configure(song: player?.currentSong, trackKey: trackKey, lines: session?.lines ?? [],
-                             subLines: translation.subLines,
+            share?.configure(song: player?.currentSong, trackKey: trackKey, lines: exportableLines ?? [],
+                             subLines: exportableSubLines,
                              artworkUrl: player?.currentSong?.thumbnailUrl)
         }
         // `onDisappear` stops the display link; coming back with nothing else changed (a cover
@@ -98,7 +102,7 @@ struct LyricsPanel: View {
     /// song usually has the same line count and first line but different timings, and the
     /// translation and the strip must follow it.
     private var translationKey: TranslationKey {
-        TranslationKey(track: trackKey, language: settings.translationLanguage, lines: session?.lines,
+        TranslationKey(track: trackKey, language: settings.translationLanguage, lines: exportableLines,
                        session: session.map(ObjectIdentifier.init))
     }
 
@@ -119,7 +123,7 @@ struct LyricsPanel: View {
     }
 
     private var shareKey: ShareKey {
-        ShareKey(song: player?.currentSong, lines: session?.lines ?? [], subLines: translation.subLines,
+        ShareKey(song: player?.currentSong, lines: exportableLines ?? [], subLines: exportableSubLines,
                  artworkUrl: player?.currentSong?.thumbnailUrl)
     }
 
@@ -127,12 +131,14 @@ struct LyricsPanel: View {
         guard injectedSession == nil, ownSession != nil, let player, let song = player.currentSong else { return "" }
         return "\(song.videoId)|\(player.copyDuration ?? -1)|\(settings.syncedLyrics)|\(settings.lyricsSources.count)|"
             + "\(settings.lyricsSourceOrder)|\(settings.prioritizeSyllableSync)"
+            + "|\(settings.lyricsSources.map(\.rawValue).sorted())|\(BetterLyricsConnection.shared.expiresAt?.timeIntervalSince1970 ?? 0)"
     }
 
     /// The panel on its own does the player's lookup (the same inputs MainViewModel uses).
     private func loadOwnLookup() {
         guard injectedSession == nil, let session = ownSession, let player else { return }
         guard let song = player.currentSong else { return session.reset() }
+        if player.copyDuration == nil, session.videoId == song.videoId { session.refreshConnection() }
         guard let length = CurrentTrackLyrics.matchLength(player, matched: session.videoId) else { return }
         let durationMs = length > 0 ? Int(length * 1_000) : song.durationMillis
         session.load(
@@ -179,6 +185,7 @@ struct LyricClockFeed: View {
                 syncRate()
                 clock.report(positionMs: position, isPlaying: playing)
             }
+            .onChange(of: player.karaoke?.delayMs ?? 0) { clock.reset(positionMs: position, isPlaying: playing) }
             .onChange(of: offsetMs) {
                 connect()
                 clock.reset(positionMs: position, isPlaying: playing)
@@ -195,7 +202,7 @@ struct LyricClockFeed: View {
         }
         clock.live = { [weak player] in
             guard let player else { return 0 }
-            return LyricsOffset.adjustedPosition(positionMs: Int(player.engine.livePosition * 1_000), offsetMs: offset)
+            return LyricsOffset.adjustedPosition(positionMs: max(0, Int(player.engine.livePosition * 1_000) - (player.karaoke?.delayMs ?? 0)), offsetMs: offset)
         }
     }
 
@@ -213,6 +220,8 @@ struct LyricsPanelContent: View {
     let lines: [LyricLine]
     /// Romanized or translated copies of `lines`, index for index, drawn small under each line.
     let subLines: [LyricLine]?
+    var allowsExport = true
+    var spicyCredit: SpicyLyricsCredit? = nil
     /// Whether the lookup for this track is still out.
     let looking: Bool
     let trackKey: String
@@ -237,6 +246,7 @@ struct LyricsPanelContent: View {
                 LyricsList(
                     model: model,
                     subLines: subLines,
+                    spicyCredit: spicyCredit,
                     trackKey: trackKey,
                     clock: clock,
                     playing: isPlaying && chrome.active,
@@ -248,14 +258,25 @@ struct LyricsPanelContent: View {
                     particleTrigger: reduceMotion ? 0 : translation.transition,
                     picking: picking,
                     picks: share?.picks ?? [],
-                    canPick: share != nil,
+                    canPick: share != nil && allowsExport,
                     onPick: { refused(share?.pick($0) ?? false) },
                     onToggle: { refused(share?.toggle($0) ?? false) },
                     onSeek: onSeek
                 )
             }
             LyricsTranslationDiscs(translation: translation, hasLyrics: !lines.isEmpty,
-                                   shown: chrome.active && chrome.controlsOpen && !picking)
+                                   shown: chrome.active && chrome.controlsOpen && !picking,
+                                   translationAllowed: allowsExport)
+                .padding(.bottom, 4)
+            if settings.karaokeFeature, let session = player?.karaoke, chrome.active, !picking {
+                KaraokeLevels(session: session)
+                    .id(ObjectIdentifier(session))
+                    .opacity(chrome.controlsOpen ? 1 : 0)
+                    .allowsHitTesting(chrome.controlsOpen)
+                    .accessibilityHidden(!chrome.controlsOpen)
+                    .padding(.bottom, 52)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
             // The bar arrives and leaves without a transition of its own: it is an instruction over
             // the words, and one that has to be legible the instant it is on.
             if let share, share.picking {
@@ -319,6 +340,7 @@ struct LyricsPanelContent: View {
 private struct LyricsList: View {
     let model: LyricsPanelModel
     let subLines: [LyricLine]?
+    let spicyCredit: SpicyLyricsCredit?
     let trackKey: String
     let clock: LyricFrameClock
     let playing: Bool
@@ -340,15 +362,18 @@ private struct LyricsList: View {
     let onSeek: (Int) -> Void
 
     @Environment(\.lyricsPanelChrome) private var chrome
+    /// The list's own height, not the panel's: the panel's changes on every frame of the controls'
+    /// slide, and the margins made from it moved the page under the finger.
     @State private var viewportHeight: CGFloat = 0
     /// Keyed to the track, not the lines: toggling a translation replaces every line while the
     /// reader's place in the song is unchanged, and must not snap the page back to the top.
     @State private var placedTrack: String?
     @State private var visibleRows: Set<Int> = []
-    /// When the page's last move ends. Plain storage.
+    /// The page's last move, and whether it is still under way.
     @State private var followScroll = FollowScroll()
-    /// When a line that landed mid-move gets its follow, once that move is over. A `.task(id:)`
-    /// waits on it, so the wait dies with the panel and a cancelled wait skips the follow.
+    /// When a line that landed mid-move gets its follow: the latest the move can take, brought
+    /// forward as the move ends. A `.task(id:)` waits on it, so the wait dies with the panel and a
+    /// cancelled wait skips the follow.
     @State private var catchUpAt: Date?
     /// The instrumental row standing open: the one the page is on. It opens and closes inside the
     /// page's own move, so the rows around it travel with the page.
@@ -358,6 +383,13 @@ private struct LyricsList: View {
     /// Rows skip rendering again when nothing they show has changed, so their closures can be a
     /// render old: they act through this, which always holds the panel's current actions.
     @State private var actions = LyricRowActions()
+
+    private func contributor(_ role: String, _ person: SpicyLyricsCredit.Contributor) -> some View {
+        HStack {
+            Text(role)
+            Link(destination: person.url) { Text(verbatim: person.username).underline() }
+        }
+    }
 
     var body: some View {
         let _ = { actions.model = model; actions.onSeek = onSeek; actions.pick = onPick; actions.toggle = onToggle }()
@@ -369,6 +401,20 @@ private struct LyricsList: View {
                             .id(index)
                             .onAppear { visibleRows.insert(index) }
                             .onDisappear { visibleRows.remove(index) }
+                    }
+                    if let spicyCredit {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(verbatim: "Spicy Lyrics · BetterLyrics").font(.subheadline.bold())
+                            contributor(L10n.spicyLyricsUploaded, spicyCredit.uploader)
+                            if let maker = spicyCredit.maker {
+                                contributor(L10n.spicyLyricsMade, maker)
+                            }
+                        }
+                        .font(.footnote)
+                        .foregroundStyle(.white.opacity(0.8))
+                        .tint(.white)
+                        .padding(.horizontal, LyricsPanelMetrics.glowRoom)
+                        .padding(.vertical, 20)
                     }
                 }
                 .padding(.horizontal, max(chrome.bleed - LyricsPanelMetrics.glowRoom, 0))
@@ -392,7 +438,8 @@ private struct LyricsList: View {
             // letters, and knocked the platform-drawn lines off their frames.
             .mask(fadingEdges)
             .padding(.horizontal, -chrome.bleed)
-            .modifier(ScrollInteractionTracking(model: model, followScroll: followScroll, onTravel: travel))
+            .modifier(ScrollInteractionTracking(model: model, onTravel: travel))
+            .background(alignment: .topLeading) { FollowMoveMarker(scroll: followScroll) }
             .simultaneousGesture(SpatialTapGesture(coordinateSpace: .local).onEnded { value in
                 // With the controls away, a tap in the lower half of the page that lands on no line
                 // brings them back; a tap on a synced line jumps to it instead. A pick has the whole
@@ -464,25 +511,26 @@ private struct LyricsList: View {
         // a move on this track counts: a new track's first placement has no running move to wait for.
         let now = Date()
         if let left = followScroll.remaining(track: trackKey, now: now) {
-            // A frame past the move's end.
-            if catchUpAt == nil { catchUpAt = now.addingTimeInterval(left + 0.02) }
+            if catchUpAt == nil { catchUpAt = now.addingTimeInterval(left + FollowScroll.frame) }
             return
         }
         // Moving now: a wait still under way is for a line this move already covers.
         if catchUpAt != nil { catchUpAt = nil }
         // Sets off the run-up ahead of the line and rests on it a moment before it is sung.
         let move = min(LyricFocus.scrollLeadMs(model.lines, positionMs: clock.positionMs), LyricFocus.moveMs)
+        let lead = catchingUp
+            ? LyricMotion.catchUpMs(lineStartMs: model.lines[focus].timeMs, positionMs: clock.positionMs, runUpMs: move, rate: clock.rate)
+            : LyricMotion.durationMs(songMs: move, rate: clock.rate)
         let motion = LyricMotion.follow(
             placed: placedTrack == trackKey,
             systemReduceMotion: systemReduceMotion,
             rowOnScreen: visibleRows.contains(focus),
-            leadMs: catchingUp
-                ? LyricMotion.catchUpMs(lineStartMs: model.lines[focus].timeMs, positionMs: clock.positionMs, runUpMs: move)
-                : move
+            leadMs: lead
         )
         placedTrack = trackKey
-        followScroll.began(track: trackKey, now: now, duration: Double(motion.durationMs) / 1_000)
+        let duration = Double(motion.durationMs) / 1_000
         guard let animation = motion.animation else {
+            followScroll.began(track: trackKey, now: now, duration: duration)
             var transaction = Transaction()
             transaction.disablesAnimations = true
             withTransaction(transaction) {
@@ -498,6 +546,18 @@ private struct LyricsList: View {
         withAnimation(animation) {
             openGap = gap
             proxy.scrollTo(focus, anchor: LyricsPanelMetrics.followAnchor)
+        }
+        // The move starts with the next frame drawn, not now: timed from here, a late frame had the
+        // waiting line follow while the page was still moving, and that follow was lost. The marker
+        // starts in the same frame, on the same curve, so its end is the move's.
+        let number = followScroll.began(track: trackKey, now: now, duration: duration, grace: FollowScroll.grace)
+        withAnimation(animation, completionCriteria: .logicallyComplete) {
+            followScroll.marker.toggle()
+        } completion: {
+            let ended = Date()
+            guard followScroll.ended(number, now: ended), catchUpAt != nil else { return }
+            let left = followScroll.remaining(track: trackKey, now: ended) ?? 0
+            catchUpAt = ended.addingTimeInterval(left + FollowScroll.frame)
         }
     }
 
@@ -549,6 +609,7 @@ private struct LyricsList: View {
                     until: model.lines.indices.contains(index + 1) ? model.lines[index + 1].timeMs : line.endMs,
                     open: openGap == index,
                     active: active,
+                    playing: playing,
                     alpha: alpha,
                     blur: blur,
                     clock: clock,
@@ -600,18 +661,17 @@ private struct LyricsList: View {
 /// scrolls itself every time a line lands, and that is not somebody reading on.
 private struct ScrollInteractionTracking: ViewModifier {
     let model: LyricsPanelModel
-    let followScroll: FollowScroll
     let onTravel: (CGFloat) -> Void
 
     @State private var interacting = false
     @State private var lastOffset: CGFloat?
     @State private var lastDrag: CGFloat?
+    @GestureState private var dragging = false
 
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
             content
                 .onScrollPhaseChange { _, phase in
-                    followScroll.isAnimating = phase == .animating
                     interacting = phase == .interacting
                     if phase == .interacting, !model.browsing { model.browsing = true }
                     let scrolling = phase == .interacting || phase == .decelerating
@@ -627,6 +687,7 @@ private struct ScrollInteractionTracking: ViewModifier {
             // iOS 17 has no scroll phases; a simultaneous drag sees the same finger.
             content.simultaneousGesture(
                 DragGesture(minimumDistance: 10)
+                    .updating($dragging) { _, state, _ in state = true }
                     .onChanged { value in
                         if !model.browsing { model.browsing = true }
                         if !model.isScrolling { model.isScrolling = true }
@@ -638,30 +699,71 @@ private struct ScrollInteractionTracking: ViewModifier {
                         model.isScrolling = false
                     }
             )
+            .onChange(of: dragging) { _, now in
+                if !now {
+                    lastDrag = nil
+                    model.isScrolling = false
+                }
+            }
         }
     }
 }
 
-/// When the page's last move ends, and which track's lines it was moving over.
+/// The page's last move: whether it is still under way, and which track's lines it was moving over.
+/// Only `marker` is observed, so a move does not render the list again.
+@Observable
 final class FollowScroll {
-    private var busyUntil: Date?
-    private var busyTrack: String?
-    /// The scroll view's own word on whether a move is running (iOS 18 and later). A move that set
-    /// off late, behind a slow frame, is still running when the clock says it is over.
-    var isAnimating = false
+    /// A frame past a move's end, before the page is sent off again.
+    static let frame: TimeInterval = 0.02
+    /// How long past its duration a move may take to report its end. After that it is taken to be
+    /// over, so a report that never comes can't hold the page still.
+    static let grace: TimeInterval = 1
 
-    /// Seconds until the page's move is over, or nil when it is free to take another. A move over
-    /// another track's lines says nothing about this one's.
+    /// Flipped inside each move's animation: see ``FollowMoveMarker``.
+    var marker = false
+    @ObservationIgnored private var move = 0
+    @ObservationIgnored private var endsAt: Date?
+    @ObservationIgnored private var busyUntil: Date?
+    @ObservationIgnored private var busyTrack: String?
+
+    /// The longest the page's move can still take, or nil when it is free to take another. A move
+    /// over another track's lines says nothing about this one's.
     func remaining(track: String, now: Date) -> TimeInterval? {
-        guard busyTrack == track, let busy = busyUntil else { return nil }
-        if now < busy { return busy.timeIntervalSince(now) }
-        // Half a second at most, so a missed end never holds the page still.
-        return isAnimating && now < busy.addingTimeInterval(0.5) ? 0.02 : nil
+        guard busyTrack == track, let busy = busyUntil, now < busy else { return nil }
+        return busy.timeIntervalSince(now)
     }
 
-    func began(track: String, now: Date, duration: TimeInterval) {
+    /// Notes a move setting off, and returns its number for ``ended(_:now:)``.
+    @discardableResult
+    func began(track: String, now: Date, duration: TimeInterval, grace: TimeInterval = 0) -> Int {
+        move += 1
         busyTrack = track
-        busyUntil = now.addingTimeInterval(duration)
+        endsAt = now.addingTimeInterval(duration)
+        busyUntil = now.addingTimeInterval(duration + grace)
+        return move
+    }
+
+    /// A move's animation reports its end. Reported before its time is up, the move still gets that
+    /// time. False for a move that another has taken over from.
+    func ended(_ number: Int, now: Date) -> Bool {
+        guard number == move, let endsAt else { return false }
+        busyUntil = max(endsAt, now)
+        return true
+    }
+}
+
+/// Animates along with each of the page's moves, unseen, so the move has an end to report:
+/// `scrollTo` has none of its own. A view of its own, so only this renders as it flips.
+private struct FollowMoveMarker: View {
+    let scroll: FollowScroll
+
+    var body: some View {
+        Color.black
+            .opacity(0.001)
+            .frame(width: 1, height: 1)
+            .offset(x: scroll.marker ? 1 : 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
@@ -790,6 +892,7 @@ private struct LyricRow: View {
         .blur(radius: blur)
         .animation(LyricMotion.handover(reduceMotion: systemReduceMotion), value: alpha)
         .animation(LyricMotion.handover(reduceMotion: systemReduceMotion), value: blur)
+        .compositingGroup()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
         .accessibilityIdentifier("lyrics.line")
@@ -877,6 +980,7 @@ private struct LyricGapRow: View {
     /// Whether the row stands open; animated by the transaction that changes it.
     let open: Bool
     let active: Bool
+    let playing: Bool
     let alpha: Double
     let blur: CGFloat
     let clock: LyricFrameClock
@@ -891,7 +995,7 @@ private struct LyricGapRow: View {
         let swell: CGFloat = open ? 1 : 0
         let metrics = LyricsPanelMetrics.self
         Button(action: onTap) {
-            TimelineView(.animation(paused: !active)) { _ in
+            TimelineView(.animation(paused: !active || !playing)) { _ in
                 let span = max(until - line.timeMs, 1)
                 let through = min(max(Double(clock.positionMs - line.timeMs) / Double(span), 0), 1)
                 HStack(spacing: metrics.gapDotGap) {
@@ -1009,33 +1113,47 @@ private struct LyricsSkeleton: View {
 
 // MARK: - Translate and romanize
 
-/// The romanize disc at the foot's leading corner and the translate disc at its trailing one,
+/// Translation controls and the karaoke mixer,
 /// floated over the lyrics rather than laid out under them so they cost the page no line. They
 /// ride on the player's controls: away when the controls are.
 private struct LyricsTranslationDiscs: View {
+    @Environment(AppModel.self) private var app: AppModel?
     let translation: LyricsTranslationController
     let hasLyrics: Bool
     let shown: Bool
+    let translationAllowed: Bool
+
+    private var karaokeApp: AppModel? {
+        guard let app, app.settings.karaokeFeature, !app.player.karaokeSafety.tooSlow else { return nil }
+        return app
+    }
 
     var body: some View {
         HStack {
-            LyricsTranslationDisc(
-                kind: .romanize,
-                state: translation.romanizationState,
-                showing: translation.showingRomanization,
-                enabled: shown && hasLyrics
-            ) { toggle(translation.romanizationState) { translation.toggleRomanization() } }
-            Spacer()
-            LyricsTranslationDisc(
-                kind: .translate,
-                state: translation.translationState,
-                showing: translation.showingTranslation,
-                enabled: shown && hasLyrics
-            ) { toggle(translation.translationState) { translation.toggleTranslation() } }
+            if translationAllowed {
+                LyricsTranslationDisc(
+                    kind: .romanize,
+                    state: translation.romanizationState,
+                    showing: translation.showingRomanization,
+                    enabled: shown && hasLyrics
+                ) { toggle(translation.romanizationState) { translation.toggleRomanization() } }
+                if karaokeApp == nil { Spacer() }
+                LyricsTranslationDisc(
+                    kind: .translate,
+                    state: translation.translationState,
+                    showing: translation.showingTranslation,
+                    enabled: shown && hasLyrics
+                ) { toggle(translation.translationState) { translation.toggleTranslation() } }
+            }
+            if let app = karaokeApp {
+                Spacer()
+                KaraokeControl(app: app)
+            }
         }
         .opacity(shown ? 1 : 0)
         .animation(.easeOut(duration: shown ? 0.22 : 0.16), value: shown)
         .allowsHitTesting(shown)
+        .accessibilityHidden(!shown)
         .onChange(of: readyCount) { old, new in
             if new > old { Haptics.shared.play(.toggleOn) }
         }
@@ -1072,12 +1190,15 @@ struct LyricsTranslationDisc: View {
     let action: () -> Void
 
     var body: some View {
+        let shape = Circle()
         let loading = state == .loading
         let active = showing || loading
         let tint: Double = (!enabled || state == .sameLanguage) ? 0.42 : (active ? 1 : 0.78)
         Button(action: action) {
             ZStack {
-                Circle().fill(.white.opacity(active ? 0.34 : 0.18))
+                PlayerGlassFill(shape: shape, fill: .white.opacity(active ? 0.16 : 0.04),
+                                    tint: Color.black.opacity(0.32), fallback: .white.opacity(active ? 0.34 : 0.18))
+                shape.strokeBorder(Color.white.opacity(active ? 0.32 : 0.14), lineWidth: 0.5)
                 if loading {
                     ProgressView()
                         .controlSize(.small)

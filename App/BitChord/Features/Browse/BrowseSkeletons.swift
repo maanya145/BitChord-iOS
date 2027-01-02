@@ -65,7 +65,7 @@ private struct SkeletonLine: View {
 }
 
 /// A section heading: only the title line — most shelves come back without a subtitle.
-private struct SectionHeaderSkeleton: View {
+struct SectionHeaderSkeleton: View {
     var index = 0
 
     var body: some View {
@@ -104,20 +104,21 @@ struct ShelfCardsSkeleton: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             SectionHeaderSkeleton(index: index)
-            HStack(alignment: .top, spacing: BrowseMetrics.cardSpacing) {
-                ForEach(0..<3, id: \.self) { card in
-                    VStack(alignment: .leading, spacing: 0) {
-                        ShimmerBlock(cornerRadius: 12)
-                            .frame(width: BrowseMetrics.shelfCardWidth, height: BrowseMetrics.shelfCardWidth)
-                        SkeletonLine(fraction: titleWidths[card % titleWidths.count], height: 13).padding(.top, 12)
-                        SkeletonLine(fraction: subtitleWidths[card % subtitleWidths.count], height: 11).padding(.top, 6)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: BrowseMetrics.cardSpacing) {
+                    ForEach(0..<3, id: \.self) { card in
+                        VStack(alignment: .leading, spacing: 0) {
+                            ShimmerBlock(cornerRadius: 12)
+                                .frame(width: BrowseMetrics.shelfCardWidth, height: BrowseMetrics.shelfCardWidth)
+                            SkeletonLine(fraction: titleWidths[card % titleWidths.count], height: 13).padding(.top, 12)
+                            SkeletonLine(fraction: subtitleWidths[card % subtitleWidths.count], height: 11).padding(.top, 6)
+                        }
+                        .frame(width: BrowseMetrics.shelfCardWidth)
                     }
-                    .frame(width: BrowseMetrics.shelfCardWidth)
                 }
+                .padding(.horizontal, BrowseMetrics.gutter)
             }
-            .padding(.horizontal, BrowseMetrics.gutter)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .clipped()
+            .scrollDisabled(true)
         }
         .padding(.bottom, BrowseMetrics.shelfBottom)
         .accessibilityHidden(true)

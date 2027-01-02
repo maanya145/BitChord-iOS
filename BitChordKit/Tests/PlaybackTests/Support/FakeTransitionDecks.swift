@@ -1,3 +1,4 @@
+import AudioDSP
 import BitChordCore
 import Foundation
 @testable import Playback
@@ -14,7 +15,13 @@ final class FakeDeck: TransitionDeck {
     var hasEnded = false
     var isIdle = false
     var rate: Float = 1
-    var filters: [TransitionFilterCutoffs] = []
+    var rendersEffects = true
+    var effects = TransitionEffects.open
+    /// How loud the deck was when its effects were last opened: an echo's dry signal comes back then.
+    var volumeWhenOpened: Float?
+    /// What ``start(inStepWith:at:margin:)`` answers, and where on the other deck it was last told to.
+    var startsInStep = false
+    var startedInStepAt: TimeInterval?
     var retiredCount = 0
     var loadedItemID: String?
     var loadedCue: TimeInterval?
@@ -25,10 +32,16 @@ final class FakeDeck: TransitionDeck {
 
     var isPlaying: Bool { playWhenReady && !hasEnded && !isIdle }
 
-    var filter: TransitionFilterCutoffs { filters.last ?? .open }
+    func setTransitionEffects(_ effects: TransitionEffects) {
+        if effects == .open, self.effects != .open { volumeWhenOpened = volume }
+        self.effects = effects
+    }
 
-    func setTransitionFilter(_ cutoffs: TransitionFilterCutoffs) {
-        filters.append(cutoffs)
+    func start(inStepWith other: TransitionDeck, at otherTime: TimeInterval, margin: TimeInterval) -> Bool {
+        guard startsInStep else { return false }
+        startedInStepAt = otherTime
+        playWhenReady = true
+        return true
     }
 }
 
@@ -102,10 +115,6 @@ final class FakeCrossfadeHost: CrossfadeHost {
         deck.isReadyToPlay = false
     }
 
-    func setRate(_ rate: Float, on deck: TransitionDeck) {
-        (deck as? FakeDeck)?.rate = rate
-    }
-
     func finishSleepFade(on deck: TransitionDeck) {
         sleepFadesFinished += 1
         deck.playWhenReady = false
@@ -115,6 +124,7 @@ final class FakeCrossfadeHost: CrossfadeHost {
 
     func transitionStateChanged(isTransitioning: Bool) {
         transitioning = isTransitioning
+        if !isTransitioning { active.rate = playbackSpeed }
     }
 
     func mixInProgressChanged(_ inProgress: Bool) {
@@ -143,11 +153,55 @@ final class FakeCrossfadeHost: CrossfadeHost {
     }
 }
 
+/// An Automix blend from 14 s into a 30 s track, just started, with a clock that moves both decks.
+@MainActor
+final class FakeBlend {
+    let host: FakeCrossfadeHost
+    let controller: CrossfadeController
+    let planner: StubPlanner
+
+    var out: FakeDeck { host.deckA }
+    var into: FakeDeck { host.deckB }
+
+    /// The incoming track is ready with the outgoing one at `readyAt`, or where the blend starts.
+    init(_ spec: TransitionSpec, outgoingLength: TimeInterval = 30, readyAt: TimeInterval? = nil, startsInStep: Bool = false) {
+        host = .playing(duration: outgoingLength, incoming: 200)
+        planner = StubPlanner(spec: spec)
+        host.automixActive = true
+        host.crossfadeSeconds = 0
+        host.planner = planner
+        controller = CrossfadeController(host: host)
+        host.deckA.position = spec.startTime - CrossfadeController.armLead
+        controller.tick()
+        host.deckB.isReadyToPlay = true
+        host.deckB.startsInStep = startsInStep
+        host.deckA.position = readyAt ?? spec.startTime
+        controller.tick()
+    }
+
+    /// Plays on for `seconds`, ticking as the engine does.
+    func play(_ seconds: TimeInterval) {
+        for _ in 0..<Int((seconds / 0.03).rounded()) {
+            host.now += 0.03
+            for deck in [host.deckA, host.deckB] where deck.isPlaying && host.deckA.position >= deck.startedInStepAt ?? 0 {
+                deck.position += 0.03 * Double(deck.rate)
+                if let length = deck.knownDuration, deck.position >= length {
+                    deck.position = length
+                    deck.hasEnded = true
+                }
+            }
+            controller.tick()
+        }
+    }
+}
+
 /// Returns the spec it was given, and records what it was asked.
 @MainActor
 final class StubPlanner: TransitionPlanning {
     var spec: TransitionSpec?
     var contexts: [TransitionContext] = []
+    var isMeasuring = false
+    var preparedAfterLoop: [(id: String, duration: TimeInterval)] = []
 
     init(spec: TransitionSpec?) {
         self.spec = spec
@@ -156,5 +210,9 @@ final class StubPlanner: TransitionPlanning {
     func transitionSpec(for context: TransitionContext) -> TransitionSpec? {
         contexts.append(context)
         return spec
+    }
+
+    func prepareAfterLoop(of item: PlayableItem, duration: TimeInterval) {
+        preparedAfterLoop.append((item.id, duration))
     }
 }

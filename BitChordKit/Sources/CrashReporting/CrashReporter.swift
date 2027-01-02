@@ -25,6 +25,38 @@ public enum CrashReporter {
         }
     }
 
+    /// `systemReport` without what other apps did, or nil when no crash of ours is left. Inside an app
+    /// container iOS files every app in it under the container and hands each of them all of it.
+    public static func own(systemReport: Data, bundleID: String? = Bundle.main.bundleIdentifier,
+                           executable: String? = Bundle.main.infoDictionary?["CFBundleExecutable"] as? String) -> Data? {
+        guard var report = try? JSONSerialization.jsonObject(with: systemReport) as? [String: Any] else { return nil }
+        for (kind, value) in report {
+            guard let diagnostics = value as? [[String: Any]] else { continue }
+            report[kind] = diagnostics.filter { diagnostic in
+                let about = diagnostic["diagnosticMetaData"] as? [String: Any]
+                if let bundleID, about?["bundleIdentifier"] as? String == bundleID { return true }
+                guard let executable, let tree = diagnostic["callStackTree"] else { return false }
+                return runs(executable, in: tree)
+            }
+        }
+        guard let crashes = report["crashDiagnostics"] as? [[String: Any]], !crashes.isEmpty else { return nil }
+        return try? JSONSerialization.data(withJSONObject: report, options: .sortedKeys)
+    }
+
+    /// Whether a frame of `callStackTree` is in `executable`. A loop: frames nest as deep as the stack was.
+    private static func runs(_ executable: String, in callStackTree: Any) -> Bool {
+        var left: [Any] = [callStackTree]
+        while let node = left.popLast() {
+            if let frame = node as? [String: Any] {
+                if frame["binaryName"] as? String == executable { return true }
+                left += Array(frame.values)
+            } else if let list = node as? [Any] {
+                left += list
+            }
+        }
+        return false
+    }
+
     static func configure(_ options: Options, inbox: String) {
         options.dsn = inbox
         options.sendDefaultPii = false

@@ -89,17 +89,20 @@ enum PlaybackStatsSampler {
                 stats.channels = asbd.mChannelsPerFrame > 0 ? Int(asbd.mChannelsPerFrame) : nil
                 stats.bitDepth = bitDepth(asbd)
             }
-            if let rate = try? await track.load(.estimatedDataRate), rate > 0 {
-                stats.estimatedBitrateKbps = Int((Double(rate) / 1_000).rounded())
-            }
+            if let rate = try? await track.load(.estimatedDataRate) { stats.estimatedBitrateKbps = kbps(Double(rate)) }
         }
         if let event = accessEvent {
-            if event.indicatedBitrate > 0 { stats.indicatedBitrateKbps = Int((event.indicatedBitrate / 1_000).rounded()) }
-            if event.observedBitrate > 0 { stats.observedBitrateKbps = Int((event.observedBitrate / 1_000).rounded()) }
+            stats.indicatedBitrateKbps = kbps(event.indicatedBitrate)
+            stats.observedBitrateKbps = kbps(event.observedBitrate)
             if event.numberOfBytesTransferred > 0 { stats.bytesTransferred = event.numberOfBytesTransferred }
             stats.stallCount = max(event.numberOfStalls, 0)
         }
         return stats
+    }
+
+    /// Nil when unknown. AVFoundation also reports infinite rates, which `Int(_:)` crashes on.
+    static func kbps(_ bitsPerSecond: Double) -> Int? {
+        bitsPerSecond > 0 ? Int(exactly: (bitsPerSecond / 1_000).rounded()) : nil
     }
 
     static func codecName(_ formatID: AudioFormatID) -> String {

@@ -1,3 +1,4 @@
+import AVFoundation
 import AVKit
 import PlaybackPolicy
 import SwiftUI
@@ -5,18 +6,19 @@ import UIKit
 
 // Ports ui/player/AudioOutputSheet.kt and AudioOutput.kt. Android listed the phone's outputs and
 // switched by telling its own player which sink to render into; iOS doesn't let an app list or pick
-// outputs, so the sheet shows where the music is going now and hands the choice to the system's
-// route picker (AVRoutePickerView: AirPods, AirPlay, Bluetooth, CarPlay) — PORTING.md §4.
+// outputs, so the sheet shows where the music is going now, adds a dedicated AirPlay & Bluetooth
+// route row (Android's Cast row equivalent), a visible ThinSlider volume bar, and Audio Pipeline.
 
-/// Where the music is coming out, and how loud: the active output (tap it to open the system's
-/// picker), the volume, and the way into the audio pipeline.
+/// Where the music is coming out, and how loud: the active output, the AirPlay/Bluetooth switcher
+/// row, live system volume, and the way into the audio pipeline.
 struct AudioOutputSheet: View {
     let accountName: String?
-    /// The pipeline as it stands, built when the row is tapped.
+    /// Read in the sheet so a route change updates the displayed gain while it is open.
     let makePipeline: () -> AudioPipeline
     var isPlaying = false
+    var tintWash: Color? = nil
 
-    @State private var pipeline: PlayerPipelineSnapshot?
+    @State private var showingPipeline = false
 
     var body: some View {
         // Android's PlayerDrawer: a grab handle, a bold title, the rows; dragged down to put away.
@@ -36,24 +38,28 @@ struct AudioOutputSheet: View {
                         label: PlayerOutputLabel.label(for: device, accountName: accountName, idiom: idiom)
                     )
                 }
-                Spacer().frame(height: 4)
-                SystemVolumeRow()
-                Spacer().frame(height: 0)
-                PipelineRow(summary: AudioOutputStatus.shared.current.summary) {
-                    pipeline = PlayerPipelineSnapshot(pipeline: makePipeline())
-                }
+                AirPlayPickerRow()
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 22)
-            .padding(.bottom, 20)
+
+            Spacer().frame(height: 10)
+            SystemVolumeRow()
+
+            Spacer().frame(height: 6)
+            PipelineRow(summary: AudioOutputStatus.shared.current.summary) {
+                showingPipeline = true
+            }
         }
-        .presentationDragIndicator(.visible)
+        .padding(.horizontal, 16)
+        .padding(.top, 22)
+        .padding(.bottom, 16)
+        .fittedSheet()
         .presentationCornerRadius(26)
-        .sheet(item: $pipeline) { snapshot in
-            AudioPipelineSheet(pipeline: snapshot.pipeline, isPlaying: isPlaying)
+        .sheet(isPresented: $showingPipeline) {
+            AudioPipelineSheet(pipeline: makePipeline(), isPlaying: isPlaying)
                 .presentationDetents([.large])
-                .presentationBackground(.ultraThinMaterial)
-                // White-on-material like the sheet it opens from, whatever the system appearance.
+                .presentationBackground { PlayerSheetGlassBackdrop(tintWash: tintWash) }
+                .presentationCornerRadius(26)
+                // White-on-glass like the sheet it opens from, whatever the system appearance.
                 .preferredColorScheme(.dark)
         }
         .accessibilityIdentifier("nowPlaying.outputSheet")
@@ -69,10 +75,18 @@ struct AudioOutputSheet: View {
     }
 }
 
-/// One output. The playing one is lit and says so. Android switched outputs by tapping a row; an
-/// iOS app can't pick a route itself, so each row is covered by the system's route picker
-/// (AVRoutePickerView), which is the closest native control: tapping it offers AirPods,
-/// AirPlay, Bluetooth and the phone, and switches.
+private struct OutputSheetCardModifier: ViewModifier {
+    var active: Bool = false
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        content
+            .background(shape.fill(Color.white.opacity(active ? 0.105 : 0.05)))
+            .overlay(shape.strokeBorder(Color.white.opacity(active ? 0.14 : 0.07), lineWidth: 0.5))
+    }
+}
+
+/// One output. The playing one is lit and says so. Tapping opens the native iOS route picker.
 private struct OutputRow: View {
     let device: AudioRouting.Device
     let label: String
@@ -81,13 +95,13 @@ private struct OutputRow: View {
         HStack(spacing: 13) {
             Image(systemName: PlayerOutputLabel.symbol(for: device.kind, idiom: UIDevice.current.userInterfaceIdiom))
                 .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(.white.opacity(device.isActive ? 1 : 0.7))
+                .foregroundStyle(.white.opacity(device.isActive ? 1 : 0.72))
                 .frame(width: 40, height: 40)
                 .background(Circle().fill(Color.white.opacity(device.isActive ? 0.16 : 0.08)))
             VStack(alignment: .leading, spacing: 2) {
                 Text(label)
                     .font(.body.weight(device.isActive ? .semibold : .regular))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.white.opacity(device.isActive ? 1 : 0.88))
                     .lineLimit(1)
                 if device.isActive {
                     Text(L10n.audioOutputPlaying)
@@ -104,12 +118,46 @@ private struct OutputRow: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(device.isActive ? 0.1 : 0.05)))
+        .modifier(OutputSheetCardModifier(active: device.isActive))
         // Nearly transparent rather than hidden: a hidden view takes no touches.
         .overlay { PlayerRoutePicker(invisible: true) }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("output.route")
+    }
+}
+
+/// Dedicated external speaker & AirPlay switcher row (mirrors Android's `CastRow`).
+private struct AirPlayPickerRow: View {
+    var body: some View {
+        HStack(spacing: 13) {
+            Image(systemName: "airplayaudio")
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(.white.opacity(0.72))
+                .frame(width: 40, height: 40)
+                .background(Circle().fill(Color.white.opacity(0.08)))
+            VStack(alignment: .leading, spacing: 2) {
+                Text("AirPlay")
+                    .font(.body)
+                    .foregroundStyle(.white.opacity(0.88))
+                Text(L10n.audioOutputAirplaySubtitle)
+                    .font(.footnote)
+                    .foregroundStyle(.white.opacity(0.55))
+            }
+            .lineLimit(1)
+            Spacer(minLength: 0)
+            Image(systemName: AppSymbol.chevronRight)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.35))
+                .flipsForRightToLeftLayoutDirection(true)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .modifier(OutputSheetCardModifier())
+        .overlay { PlayerRoutePicker(invisible: true) }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("output.airplay")
     }
 }
 
@@ -143,13 +191,13 @@ private struct PipelineRow: View {
             HStack(spacing: 13) {
                 Image(systemName: "waveform")
                     .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(.white.opacity(0.72))
                     .frame(width: 40, height: 40)
                     .background(Circle().fill(Color.white.opacity(0.08)))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L10n.audioPipeline)
                         .font(.body)
-                        .foregroundStyle(.white.opacity(0.85))
+                        .foregroundStyle(.white.opacity(0.88))
                     Text(summary)
                         .font(.footnote)
                         .foregroundStyle(.white.opacity(0.55))
@@ -163,7 +211,7 @@ private struct PipelineRow: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.05)))
+            .modifier(OutputSheetCardModifier())
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -171,20 +219,20 @@ private struct PipelineRow: View {
     }
 }
 
-/// The phone's media volume in the sheet: one speaker glyph and the system's slider, in a card
-/// like the rows above it.
+/// The phone's media volume in the sheet, on the system's own slider.
 private struct SystemVolumeRow: View {
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: "speaker.wave.2.fill")
                 .font(.body)
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(.white.opacity(0.65))
+                .frame(width: 22)
                 .accessibilityHidden(true)
             PlayerSystemVolumeSlider()
                 .frame(height: 32)
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.05)))
+        .padding(.vertical, 10)
+        .modifier(OutputSheetCardModifier())
     }
 }

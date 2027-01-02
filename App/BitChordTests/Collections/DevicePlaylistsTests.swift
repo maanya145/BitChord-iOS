@@ -50,6 +50,21 @@ final class DevicePlaylistsTests: XCTestCase {
         XCTAssertEqual(DevicePlaylistStore(files: folder).playlists.map(\.title), ["Fresh"])
     }
 
+    func testASecondDamagedFileIsSetAsideBesideTheFirst() throws {
+        let folder = JSONFileStore(directory: makeTemporaryDirectory(self))
+        try FileManager.default.createDirectory(at: folder.directory, withIntermediateDirectories: true)
+        try Data("first".utf8).write(to: folder.url(for: "playlists.json.corrupt"))
+        try Data("second".utf8).write(to: folder.url(for: "playlists.json"))
+
+        DevicePlaylistStore(files: folder).save(title: "Fresh", songs: [song("f1")])
+
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.directory.path(percentEncoded: false))
+        let backups = try names.filter { $0.hasPrefix("playlists.json.corrupt") }
+            .map { try String(decoding: Data(contentsOf: folder.url(for: $0)), as: UTF8.self) }
+        XCTAssertEqual(Set(backups), ["first", "second"])
+        XCTAssertEqual(DevicePlaylistStore(files: folder).playlists.map(\.title), ["Fresh"])
+    }
+
     /// A file that can't be read at all (still locked, say) is never written over with what little
     /// is in memory; once it reads again, the save made meanwhile joins what it held.
     func testAFileThatCannotBeReadIsNeverOverwritten() throws {

@@ -33,18 +33,22 @@ final class SettingsSearchTests: XCTestCase {
     func testABlankQueryShowsEveryGroupInAndroidsOrder() {
         let groups = SettingsCatalog.groups(visibility: .init(), search: SettingsSearch(""))
         XCTAssertEqual(groups.map(\.id), ["account", "audioQuality", "downloads", "playback", "appearance",
-                                          "storage", "yourData", "miscellaneous", "language", "advanced"])
+                                          "contentPreferences", "storage", "yourData", "widgets",
+                                          "miscellaneous", "language", "advanced"])
         XCTAssertEqual(groups.first?.rows.map(\.id), [.account, .listenTogether])
-        XCTAssertEqual(groups[1].rows.map(\.id), [.source, .onWifi, .onMobileData, .dolbyAtmos, .directSourceStream])
+        XCTAssertEqual(groups[1].rows.map(\.id), [.source, .networkProxy, .onWifi, .onMobileData, .dolbyAtmos,
+                                                  .youtubeAudioCodec, .directSourceStream])
         XCTAssertEqual(groups[3].rows.last?.id, .equalizer)
-        XCTAssertEqual(groups[5].rows.map(\.id), [.songCacheLimit, .clearSongCache, .clearImageCache])
-        XCTAssertEqual(groups[6].rows.map(\.id), [.replay, .workOutGenres, .exportData, .importData])
+        XCTAssertEqual(groups[6].rows.map(\.id), [.cachedSongs, .showCacheFolder, .localMusicFolder, .filterNonMusicAudio,
+                                                  .appleMusicLibrary, .songCacheLimit, .clearSongCache, .clearImageCache])
+        let backup: [SettingsRowID] = DriveAuthSession.isConfigured ? [.googleDriveBackup] : []
+        XCTAssertEqual(groups[7].rows.map(\.id), backup + [.replay, .workOutGenres, .exportData, .importData])
     }
 
     /// Searching a group's header turns up the group entire.
     func testAHeaderMatchesEveryRowUnderIt() {
         let groups = SettingsCatalog.groups(visibility: .init(), search: SettingsSearch(L10n.storage))
-        XCTAssertEqual(groups.first { $0.id == "storage" }?.rows.count, 3)
+        XCTAssertEqual(groups.first { $0.id == "storage" }?.rows.count, 8)
     }
 
     func testSearchingUnlimitedFindsTheCacheLimit() {
@@ -57,14 +61,33 @@ final class SettingsSearchTests: XCTestCase {
         XCTAssertTrue(ids(groups).contains(.automix))
     }
 
+    /// "Mix album tracks" hangs under Automix while it is on, and the two are found together.
+    func testMixAlbumTracksComesAndGoesWithAutomix() {
+        let on = SettingsVisibility(automix: true)
+        for query in ["album", "gapless", "crossfade", "beta", L10n.automixSameAlbum] {
+            let found = ids(SettingsCatalog.groups(visibility: on, search: SettingsSearch(query)))
+            XCTAssertTrue(found.contains(.automix), query)
+            XCTAssertTrue(found.contains(.automixSameAlbum), query)
+        }
+        let playback = SettingsCatalog.groups(visibility: on, search: SettingsSearch("")).first { $0.id == "playback" }
+        let rows = playback?.rows ?? []
+        XCTAssertEqual(rows.drop { $0.id != .automix }.prefix(6).map(\.id),
+                       [.automix, .automixSameAlbum, .automixArtTransition, .automixMiniArtTransition, .karaoke, .automixPerformance])
+        XCTAssertEqual(rows.first { $0.id == .automixSameAlbum }?.isSubRow, true)
+
+        let off = ids(SettingsCatalog.groups(visibility: SettingsVisibility(automix: false), search: SettingsSearch("")))
+        XCTAssertFalse(off.contains(.automixSameAlbum))
+        XCTAssertTrue(Set(off).isDisjoint(with: [.automixArtTransition, .automixMiniArtTransition]))
+    }
+
     /// With animated covers off the Spotify row is gone, but its keyword still finds the switch
     /// that brings it back.
     func testAHiddenRowsKeywordFindsTheSwitchThatShowsIt() {
         let hidden = SettingsCatalog.groups(visibility: SettingsVisibility(animatedCanvas: false), search: SettingsSearch("spotify"))
-        XCTAssertEqual(ids(hidden), [.animatedCoverArt])
+        XCTAssertEqual(ids(hidden), [.account, .animatedCoverArt])
         let shown = SettingsCatalog.groups(visibility: SettingsVisibility(animatedCanvas: true), search: SettingsSearch("spotify"))
-        XCTAssertEqual(ids(shown), [.animatedCoverArt, .spotifyCanvas])
-        XCTAssertTrue(shown[0].rows[1].isSubRow)
+        XCTAssertEqual(ids(shown), [.account, .animatedCoverArt, .spotifyCanvas])
+        XCTAssertTrue(shown.last?.rows.last?.isSubRow == true)
     }
 
     func testLyricsRowsFollowSyncedLyrics() {
@@ -87,9 +110,21 @@ final class SettingsSearchTests: XCTestCase {
         }
     }
 
+    /// The crash reports row is in Advanced only in a build that can send them.
+    func testTheCrashReportsRowIsListedOnlyWhereReportsCanBeSent() {
+        let search = SettingsSearch("crash")
+        let advanced = SettingsCatalog.groups(visibility: SettingsVisibility(crashReports: true), search: search)
+            .first { $0.id == "advanced" }
+        XCTAssertTrue(advanced?.rows.map(\.id).contains(.sendCrashReports) == true)
+        XCTAssertFalse(ids(SettingsCatalog.groups(visibility: SettingsVisibility(crashReports: false), search: search))
+            .contains(.sendCrashReports))
+    }
+
     /// Android-only rows (PORTING §3) are not offered on iOS.
     func testAndroidOnlyRowsAreNotListed() {
-        for query in ["usb", "pcm", "refresh rate", "liquid glass", "music folder"] {
+        XCTAssertEqual(ids(SettingsCatalog.groups(visibility: .init(), search: SettingsSearch("usb"))), [.pureAudio])
+        XCTAssertTrue(ids(SettingsCatalog.groups(visibility: .init(), search: SettingsSearch("music folder"))).contains(.localMusicFolder))
+        for query in ["pcm", "refresh rate", "liquid glass", "progressive blur", "disable blend effects"] {
             XCTAssertTrue(SettingsCatalog.groups(visibility: .init(), search: SettingsSearch(query)).isEmpty, query)
         }
     }
@@ -118,7 +153,8 @@ final class SettingsThemeTests: XCTestCase {
 
     func testTheAppearanceGroupCarriesTheThemeSwitches() {
         let appearance = SettingsCatalog.allGroups(visibility: .init()).first { $0.id == "appearance" }!.rows.map(\.id)
-        XCTAssertEqual(Array(appearance.prefix(4)), [.theme, .reduceAnimation, .reduceDynamicBlur, .fullScreenCoverArt])
+        XCTAssertEqual(Array(appearance.prefix(7)), [.theme, .playerTheme, .reduceAnimation, .reduceDynamicBlur,
+                                                      .showListenTogetherButton, .fullScreenCoverArt, .portraitCoverArt])
     }
 
     func testTheScreenRendersInDarkAndLight() {
@@ -160,7 +196,10 @@ final class SettingsQualityTests: XCTestCase {
         XCTAssertFalse(settings.downloadsAllowed(on: .cellular))
         XCTAssertTrue(settings.downloadsAllowed(on: .wifi))
         let downloads = SettingsCatalog.allGroups(visibility: .init()).first { $0.id == "downloads" }!
-        XCTAssertEqual(downloads.rows.map(\.id), [.downloadQuality, .downloadWifiOnly])
+        XCTAssertEqual(downloads.rows.map(\.id), [
+            .downloadQuality, .downloadWifiOnly, .exportCompatibleDownloads, .downloadCanvas,
+            .keepLikedDownloaded, .autoSyncPlaylists, .syncedPlaylists,
+        ])
         XCTAssertTrue(downloads.rows[1].isSubRow)
     }
 

@@ -41,7 +41,7 @@ final class SignalAlterationTests: XCTestCase {
     func testAnAutomixFilterMidBlendCountsLast() {
         let chain = DSPChain()
         chain.apply(AudioDSPSettings(spatialAudio: true, loudnessNormalization: false))
-        chain.transition.setCutoffs(lowPassHz: 800, highPassHz: TransitionFilterProcessor.offHz)
+        chain.transition.apply(TransitionEffects(lowPassHz: 800))
         XCTAssertEqual(chain.signalAlteration.alteringStages, [.spatialAudio, .transitionFilter])
     }
 

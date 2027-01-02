@@ -32,7 +32,7 @@ public final class YouTubeSource: MusicSource, @unchecked Sendable {
     public func health() async -> SourceHealth { .ok() }
 
     /// `waitForAll` and `tier` are moot: one endpoint, and the tier is decided per stream.
-    public func search(_ query: String, limit: Int, waitForAll: Bool, tier: StreamRequest.Tier?) async throws -> [Song] {
+    public func search(_ query: String, limit: Int, waitForAll: Bool, tier: StreamRequest.Tier?, target: TrackMatcher.Target?) async throws -> [Song] {
         guard let searcher else { return [] }
         let songs = (try? await searcher.searchSongs(query)) ?? []
         try Task.checkCancellation()

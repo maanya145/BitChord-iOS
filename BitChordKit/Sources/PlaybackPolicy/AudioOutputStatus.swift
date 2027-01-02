@@ -217,9 +217,10 @@ public final class AudioOutputStatus: Observable, @unchecked Sendable {
         )
     }
 
-    /// Keeps the route half current: refreshes now and after every route or media-services change,
-    /// until the returned task is cancelled. Every refresh runs off the caller's thread: each
-    /// session read is a synchronous XPC round trip (173 ms measured on the main thread).
+    /// Keeps the route half current: starts a refresh now and one after every route change, until
+    /// the returned task is cancelled. Every refresh runs off the caller's thread, so ``current``
+    /// may not have it yet on return: each session read is a synchronous XPC round trip (173 ms
+    /// measured on the main thread).
     @discardableResult
     public func followAudioSession(_ session: AVAudioSession = .sharedInstance()) -> Task<Void, Never> {
         Task.detached(priority: .utility) { [weak self] in

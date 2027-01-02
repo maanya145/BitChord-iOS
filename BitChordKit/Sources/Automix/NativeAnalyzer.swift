@@ -45,7 +45,7 @@ enum TrackFeatures {
     /// Analyses `samples`, which must be mono float PCM at ``sampleRate``.
     ///
     /// Nil when the analyzer declined the input or its output did not parse. Callers treat that as
-    /// "no evidence", which the policy already degrades on.
+    /// "no evidence", which the planner already degrades on.
     static func analyze(_ samples: [Float], durationSeconds: Double) -> Features? {
         if samples.isEmpty { return nil }
         let pointer = samples.withUnsafeBufferPointer { buffer in
@@ -61,7 +61,7 @@ enum TrackFeatures {
         return features
     }
 
-    /// The subset of the analyzer's output the transition policy reads.
+    /// The subset of the analyzer's output the mix planner reads.
     struct Features: Sendable, Equatable {
         var duration: Double
         var bpm: Double
@@ -200,7 +200,7 @@ enum MelSpectrogram {
     }
 
     /// Nil when the rate is wrong or the input is shorter than one padded frame: "no model
-    /// prediction available", which the policy already degrades on.
+    /// prediction available", which the planner already degrades on.
     static func compute(_ samples: [Float], sampleRate: Double = MelSpectrogram.sampleRate) -> Spectrogram? {
         if samples.isEmpty { return nil }
         var frames = 0

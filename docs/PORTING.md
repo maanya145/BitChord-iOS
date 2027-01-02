@@ -156,10 +156,10 @@ Core features come first. Each item has: what the user can do, the source files,
   - Tests: BitChordTests/LandscapeLayoutTests.testRotatingShowsTheArtworkBesideTheLyrics, BitChordTests/LandscapeLayoutTests.testASidewaysPhoneGetsTheTwoColumnPlayerAndAnUprightTabletDoesNot
   - Note: The rotation test checks that the two-column view lays out, not where artwork and lyrics sit; the portrait/landscape choice is asserted in the second test.
 - [x] **Stats for nerds**
-  - Shows codec, bitrate, sample rate and bit depth, plus Lossless and Hi-Res badges.
+  - Shows codec, bitrate, sample rate and bit depth, plus Lossless and Hi-Res badges. While Automix is on, a second line gives the coming mix, or how far each song's analysis is.
   - Files: `data/NerdStats.kt`, `ui/player/PlayerControls.kt`
   - Done: turning on the toggle shows real stream stats.
-  - Tests: BitChordTests/StatsForNerdsTests.testTurningOnTheToggleShowsRealStreamStatsOnTheSleeve, BitChordTests/StatsForNerdsTests.testAHiResFlacReadsAsHiResLosslessWithItsFigures, PlaybackPolicyTests/NerdStatsTests.testALosslessMeasurementReportsItsPCMRate
+  - Tests: BitChordTests/StatsForNerdsTests.testTurningOnTheToggleShowsRealStreamStatsOnTheSleeve, BitChordTests/StatsForNerdsTests.testAHiResFlacReadsAsHiResLosslessWithItsFigures, BitChordTests/StatsForNerdsTests.testAutomixDescribesTheMixThatIsComing, PlaybackPolicyTests/NerdStatsTests.testALosslessMeasurementReportsItsPCMRate
 - [x] **Animated cover art (Canvas)**
   - A looping video over the cover, from Spotify, Apple Music, Tidal or a community index. It can be turned off, or allowed on Wi-Fi only.
   - Files: `data/canvas/*`, `ui/player/CanvasArtworkPlayer.kt`, `ui/screens/SpotifyCanvasAuthScreen.kt`
@@ -257,11 +257,16 @@ Core features come first. Each item has: what the user can do, the source files,
   - Tests: PlaybackTests/CrossfadePlaybackTests.testBothTracksOverlapWithEqualPowerGains, PlaybackTests/CrossfadeCurveTests.testEqualPowerGainsHoldConstantPowerAcrossTheFade, BitChordCoreTests/AppSettingsTests.testRangesAreClamped
   - Note: Overlap is asserted on the gains of two real decks; hearing it is a device check.
 - [x] **Automix (beta)**
-  - DJ-style transitions chosen by beat, tempo and vocal analysis.
-  - Files: `playback/smart/*`, `playback/TransitionFilterProcessor.kt`, `native/analyzer/*`, `app/src/main/assets/*.onnx`
+  - DJ-style transitions chosen by beat, tempo, key and vocal analysis. Two songs in a row from one album join without a gap, unless "Mix album tracks" is on.
+  - Files: `playback/smart/*` (the planner is in `shared/`), `playback/CrossfadeController.kt`, `playback/TransitionFilterProcessor.kt`, `native/analyzer/*`, `app/src/main/assets/*.onnx`
   - Done: two songs in a row blend on the beat, without two vocals clashing.
-  - Tests: AutomixTests/TransitionPlannerTests.testBeatMatchedPairGetsAPhraseSwitchThatRespectsThePolicy, AutomixTests/TransitionPlannerTests.testBothSidesSingingShrinksTheOverlapAndReportsTheClash, AutomixTests/VocalTrackerTests.testTheShippedModelHearsWhenTheVoiceIsThere, PlaybackTests/CrossfadePlaybackTests.testAnAutomixSpecIsExecutedWithItsCueRateAndFilters
-  - Note: Blending on the beat is asserted on the planner's output and the executed transition spec; hearing it is a device check.
+  - Tests: AutomixTests/MixPlannerTests.testBeatMatchesAPairOneTempoApartOnTheOutgoingPhrase, AutomixTests/MixPlannerTests.testKeepsTwoVocalsFromOverlapping, AutomixTests/MixPlannerTests.testJoinsTwoSongsFromOneAlbumGaplessWhenTold, AutomixTests/VocalTrackerTests.testTheShippedModelHearsWhenTheVoiceIsThere, PlaybackTests/CrossfadePlaybackTests.testAnAutomixSpecIsExecutedWithItsCueRateAndFilters
+  - Note: Blending on the beat is asserted on the planner's output and the executed transition spec; hearing it is a device check. Android corrects the tempo through a blend and walks it back a step per beat. `AVPlayer` stops for a moment at each change of rate, so iOS starts the next song on the beat and, when the blend is over, crosses over to a second copy of it at the listener's speed.
+- [x] **Mix view and the mix in the player**
+  - During a mix the seek bar fills and pulses on the beat, and "Mixing" takes the quality badge's place. Tapping it, or "Automix overview" in the player's menu, shows both songs' waves with the coming or running mix. Two switches, off by default, dissolve one cover into the next.
+  - Files: `sharedUi/.../ui/player/MixViewPopup.kt`, `data/settings/TrackAnalysisState.kt`, `playback/CrossfadeController.kt`
+  - Tests: BitChordTests/MixViewTests.testTheCardNamesBothSongsAndGivesTheirNumbersOnceMeasured, BitChordTests/MixViewModelTests.testAFinishedBlendKeepsItsLastFrame, BitChordTests/MixPulseTests.testTheBeatIsTheOutgoingSongsUntilTheHandOverAndTheIncomingOnesAfter, BitChordTests/MixArtDissolveTests.testTheOutgoingCoverStaysPastTheHandoverThenDissolvesWithTheMix, AutomixTests/MixWaveformTests
+  - Note: a system sheet instead of Android's centred card, and no glow round the cover.
 - [x] **Equalizer**
   - Dynamic tone pad, or 7 manual bands with 16 presets; balance; automatic preamp.
   - Files: `playback/EqualizerProcessor.kt`, `EqualizerPreset.kt`, `EqualizerCurve.kt`, `ui/screens/EqualizerScreen.kt`

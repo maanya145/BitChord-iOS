@@ -53,6 +53,7 @@ public final class DownloadSession {
         public var from: String?
         /// Ask order, so the list reads the way the queue drains.
         public var sequence: Int64
+        var preferCache = false
 
         public var id: String { videoId }
     }
@@ -124,7 +125,7 @@ public final class DownloadSession {
     /// Re-asking for a track already in the list resets it rather than adding a second row: a
     /// failed download retried from the manager is the same errand, and two rows for one song would
     /// leave the failure on screen next to its own retry.
-    public func queued(_ song: Song, from: String? = nil) {
+    public func queued(_ song: Song, from: String? = nil, preferCache: Bool = false) {
         var items = state.items
         if let existing = items.firstIndex(where: { $0.videoId == song.videoId }) {
             items[existing] = Item(
@@ -132,10 +133,10 @@ public final class DownloadSession {
                 song: song,
                 progress: .queued,
                 from: from ?? items[existing].from,
-                sequence: items[existing].sequence
+                sequence: items[existing].sequence, preferCache: preferCache
             )
         } else {
-            items.append(Item(videoId: song.videoId, song: song, progress: .queued, from: from, sequence: tick()))
+            items.append(Item(videoId: song.videoId, song: song, progress: .queued, from: from, sequence: tick(), preferCache: preferCache))
         }
         // Not settledAt: nothing has settled. But a new ask does mean the batch the user last
         // signed off on is no longer the batch in hand.

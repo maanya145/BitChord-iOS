@@ -308,7 +308,7 @@ public actor PlaybackHistoryTracker {
             // Its base URL already carries `ver`, `c` and `cver`, so unlike the others it is sent as-is.
             var request = URLRequest(url: Self.appending([URLQueryItem(name: "cpn", value: cpn)], to: url))
             statsHeaders(&request, auth: auth, visitorData: visitor)
-            _ = try await session.data(for: request)
+            _ = try await session.musicSession().data(for: request)
         } catch {
             streamLog.warning("atr ping failed for \(videoId, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
@@ -331,7 +331,7 @@ public actor PlaybackHistoryTracker {
             videoId: videoId, signatureTimestamp: signatureTimestamp, auth: auth, visitorData: visitorData,
             language: language(), now: now()
         )
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.musicSession().data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200...299).contains(status) else {
             throw StreamResolutionError.noPlayableStream(detail: "tracking request HTTP \(status)")
@@ -398,7 +398,7 @@ public actor PlaybackHistoryTracker {
         let request = Self.statsRequest(
             baseURL, cpn: cpn, auth: auth, visitorData: visitorData, extras: extras, now: now()
         )
-        let (_, response) = try await session.data(for: request)
+        let (_, response) = try await session.musicSession().data(for: request)
         return (response as? HTTPURLResponse)?.statusCode ?? 0
     }
 

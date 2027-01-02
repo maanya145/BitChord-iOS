@@ -69,6 +69,7 @@ final class PlaybackSpeedTests: EngineTestCase {
         h.engine.rate = 1.25
         XCTAssertEqual(h.engine.rate, 1.25)
         await waitUntil("done", timeout: 4) { !h.engine.isTransitioning }
-        XCTAssertEqual(h.engine.deck(h.engine.activeDeckID).player.rate, 1.25, accuracy: 0.001)
+        await waitUntil("at the new speed", timeout: 6) { h.engine.active.player.rate == 1.25 }
+        XCTAssertEqual(h.engine.currentItem?.id, second.id)
     }
 }

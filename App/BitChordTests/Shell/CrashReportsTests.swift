@@ -83,6 +83,21 @@ final class CrashReportsTests: XCTestCase {
         XCTAssertNil(CrashReporter.essentials(systemReport: Data("not a report".utf8)))
     }
 
+    func testCrashesOfOtherAppsInTheSameContainerAreLeftOut() throws {
+        func crash(_ bundleID: String, _ binary: String) -> String {
+            #"{"callStackTree":{"callStacks":[{"callStackRootFrames":[{"binaryName":"dyld","subFrames":[{"binaryName":"\#(binary)"}]}]}]},"diagnosticMetaData":{"bundleIdentifier":"\#(bundleID)"}}"#
+        }
+        func own(_ crashes: String...) -> Data? {
+            CrashReporter.own(systemReport: Data(#"{"crashDiagnostics":[\#(crashes.joined(separator: ","))]}"#.utf8),
+                              bundleID: "our.app", executable: "BitChord")
+        }
+        XCTAssertNil(own(crash("a.container", "Game")))
+        let contained = crash("a.container", "BitChord"), installed = crash("our.app", "UIKitCore")
+        let kept = try XCTUnwrap(own(contained, crash("a.container", "Game"), installed))
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: kept) as? NSDictionary,
+                       try JSONSerialization.jsonObject(with: Data(#"{"crashDiagnostics":[\#(contained),\#(installed)]}"#.utf8)) as? NSDictionary)
+    }
+
     func testTheQuestionWaitsForAnOpenSheetAndOffersSendFirst() async throws {
         let reports = make(makeTestSettings(), defaults: try makeDefaults())
         reports.receive(crash)

@@ -38,11 +38,12 @@ public struct SpotifyCanvas: Sendable {
 
     private let http: CanvasHTTP
     private let tokens: CanvasSpotifyTokenStore
+    var isEnabled: @Sendable () async -> Bool { tokens.isEnabled }
     /// The live `canvas` query hash, read off the web player's own scripts.
     private let queryHashes: CanvasQueryHashes
 
     public init(session: URLSession = BitChordHTTP.session, tokens: CanvasSpotifyTokenStore) {
-        let http = CanvasHTTP(session: session)
+        let http = CanvasHTTP(session: session, requestsAllowed: tokens.isEnabled)
         self.http = http
         self.tokens = tokens
         queryHashes = CanvasQueryHashes { url in

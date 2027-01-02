@@ -47,6 +47,8 @@ actor AudioCacheAnalysisHeads {
     /// What each key's last round asked for: the only way to tell a finished head from one the
     /// round left part-written.
     private var wanted: [AudioCacheKey: Int64] = [:]
+    /// Keys whose last round couldn't get the copy. They may be asked for again.
+    private var failed: Set<AudioCacheKey> = []
 
     init(store: AudioCacheStore) {
         self.store = store
@@ -60,6 +62,7 @@ actor AudioCacheAnalysisHeads {
         claimed.removeAll()
         inFlight.removeAll()
         wanted.removeAll()
+        failed.removeAll()
     }
 
     /// Re-arms `key` after its bytes were discarded: without this the entry just freed would never
@@ -71,25 +74,39 @@ actor AudioCacheAnalysisHeads {
 
     func isInFlight(_ key: AudioCacheKey) -> Bool { inFlight.contains(key) }
 
+    /// Whether `key`'s copy couldn't be had when it was last asked for. Stays true through a retry,
+    /// until one brings it.
+    func hasFailed(_ key: AudioCacheKey) -> Bool { failed.contains(key) }
+
     func request(_ key: AudioCacheKey, source: any AudioRangeDataSource, fallback: (key: AudioCacheKey, source: any AudioRangeDataSource)?) {
-        // One round per key per session, sized correctly up front.
+        // One round per key per session, sized correctly up front, unless it failed: a network that
+        // refused the copy may not refuse it a minute later.
         guard claimed.insert(key).inserted else { return }
         guard inFlight.insert(key).inserted else { return }
         Task {
-            await TrackLog.about(key.trackID) {
+            let came = await TrackLog.about(key.trackID) {
                 await self.round(key, source: source, fallback: fallback)
             }
             self.inFlight.remove(key)
+            if came {
+                self.failed.remove(key)
+            } else {
+                self.failed.insert(key)
+                self.claimed.remove(key)
+            }
         }
     }
 
-    private func round(_ key: AudioCacheKey, source: any AudioRangeDataSource, fallback: (key: AudioCacheKey, source: any AudioRangeDataSource)?) async {
+    /// Returns false when `key`'s own copy couldn't be had, whatever became of the fallback.
+    private func round(_ key: AudioCacheKey, source: any AudioRangeDataSource, fallback: (key: AudioCacheKey, source: any AudioRangeDataSource)?) async -> Bool {
+        var came = true
         let info: AudioContentInfo?
         do {
             info = try await store.contentInfo(for: key, source: source)
         } catch {
             TrackLog.w(AudioCacheStore.category, "content length failed for \(key)", error: error)
             info = nil
+            came = false
         }
         let total = info?.contentLength ?? 0
         let want = Self.headSize(total: total)
@@ -100,12 +117,13 @@ actor AudioCacheAnalysisHeads {
         if let info {
             guard await clearPartialHead(key, want: want) else {
                 TrackLog.w(AudioCacheStore.category, "analysis head round for \(key) skipped: partial is held elsewhere")
-                return
+                return true
             }
             do {
                 try await store.fill(key, range: 0..<min(want, info.contentLength), source: source, info: info)
             } catch {
                 TrackLog.d(AudioCacheStore.category, "analysis head for \(key) stopped: \(error)")
+                came = false
             }
         }
         if await alignmentPrefixBytes(key.trackID) < AudioStreamCache.minAlignmentPrefixBytes, let fallback {
@@ -128,6 +146,7 @@ actor AudioCacheAnalysisHeads {
         if held < AudioStreamCache.minAlignmentPrefixBytes {
             TrackLog.w(AudioCacheStore.category, "analysis head for \(key) came up short: held=\(held) want=\(want) total=\(total)")
         }
+        return came
     }
 
     /// Makes sure `key` is either empty or already covers `want` before anything writes to it.

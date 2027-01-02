@@ -72,9 +72,9 @@ final class VersionUpdateWipeTests: XCTestCase {
         XCTAssertFalse(VersionUpdateWipe.run(settings: recorded, versionCode: 2, directories: caches), "a finished wipe runs once")
     }
 
-    /// The live list is the audio cache, where it lives now (Application Support, out of iOS's
-    /// reach), and caches inside Library/Caches. None of it holds Downloads or the Automix analysis
-    /// store, which must survive every update.
+    /// The live list holds caches inside Library/Caches and nothing else: the songs kept on the
+    /// device (the audio cache, new place and old), Downloads and the Automix analysis store all
+    /// survive every update.
     func testTheWipeNeverReachesDownloadsOrTheAnalysisStore() {
         func isInside(_ child: URL, _ parent: URL) -> Bool {
             let child = child.standardizedFileURL.pathComponents, parent = parent.standardizedFileURL.pathComponents
@@ -82,13 +82,10 @@ final class VersionUpdateWipeTests: XCTestCase {
         }
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         let audio = AudioStreamCache.Configuration.standard().directory
-        XCTAssertTrue(VersionUpdateWipe.cacheDirectories.contains(audio), "the wipe follows the audio cache")
-        XCTAssertTrue(VersionUpdateWipe.cacheDirectories.contains(AudioStreamCache.legacyDirectory),
-                      "and clears the old one a failed move left behind")
         XCTAssertFalse(isInside(audio, caches), "the audio cache is out of Caches, which iOS purges")
-        let userData = [DownloadStore.applicationSupport().root, AutomixAnalysisStore.defaultDirectory]
+        let userData = [audio, AudioStreamCache.legacyDirectory, DownloadStore.applicationSupport().root, AutomixAnalysisStore.defaultDirectory]
         for directory in VersionUpdateWipe.cacheDirectories {
-            XCTAssertTrue(directory == audio || isInside(directory, caches), "\(directory.path) is not a cache under \(caches.path)")
+            XCTAssertTrue(isInside(directory, caches), "\(directory.path) is not a cache under \(caches.path)")
             for kept in userData {
                 XCTAssertFalse(kept.standardizedFileURL == directory.standardizedFileURL || isInside(kept, directory),
                                "wiping \(directory.path) would delete \(kept.path)")

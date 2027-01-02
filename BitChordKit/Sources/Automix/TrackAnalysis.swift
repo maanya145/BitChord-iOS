@@ -23,16 +23,14 @@ import Foundation
 
 /// Stored offline analysis for one track, in that track's own timeline seconds.
 ///
-/// This is the contract between ``TrackAnalyzer`` and the transition policy. Nothing here is
-/// PCM: the policy and planner read these fields and their confidences, and never touch audio.
-/// Every field is optional, because the ladder in ``TransitionPolicy/assessTier(_:_:)`` is built
-/// to degrade on missing evidence rather than to require it; an all-defaults instance is a
-/// legitimate input that simply lands on the bottom rung.
+/// This is the contract between ``TrackAnalyzer`` and ``MixPlanner``. Nothing here is PCM: the
+/// planner reads these fields and their confidences, and never touches audio. Every field is
+/// optional, because the planner degrades on missing evidence rather than requiring it; an
+/// all-defaults instance is a legitimate input that simply plans a plain crossfade.
 ///
-/// The DSP pass (see `AutomixAnalyzer`) fills every field; the Beat This! and open-unmix model
-/// passes refine the beat grid and the vocal mask where they run. The policy treats a DSP-only
-/// ``beatConfidence`` and ``vocalActivityMask`` with the same scrutiny it would a model that
-/// failed to load.
+/// The DSP pass (see `AutomixAnalyzer`) fills every whole-track field; the Beat This! and
+/// open-unmix model passes refine the beat grid and the vocal mask where they run, and add the
+/// curves and grids over the song's opening and end.
 public struct TrackAnalysis: Sendable, Equatable {
     public static let statusReady = "ready"
 
@@ -80,6 +78,18 @@ public struct TrackAnalysis: Sendable, Equatable {
     /// Whole-track vocal likelihood, distinct from the per-sample ``vocalActivityMask``.
     public var vocalProbability: Double
 
+    /// Beat This!'s grid over the opening (what the song is mixed *in* on) and over its last minute
+    /// (what it is mixed *out* on), kept apart. One grid cannot fit both: a breakdown that comes back
+    /// half a beat off breaks any single fit. Nil where the model found too few beats there.
+    public var headBeats: BeatSide?
+    public var tailBeats: BeatSide?
+    /// The vocal model's own output over each window it ran on. Unlike ``vocalActivityMask`` this
+    /// says where nothing was measured, which must not be read as instrumental.
+    public var vocalWindows: [CurveWindow]
+    /// The level over the same windows: fine enough to judge one bar's loudness, which the 240-point
+    /// ``energyCurve`` is not.
+    public var levelWindows: [CurveWindow]
+
     public init(
         status: String = "",
         trackId: String = "",
@@ -104,7 +114,11 @@ public struct TrackAnalysis: Sendable, Equatable {
         energyCurve: [EnergySample] = [],
         lowEnergyCurve: [EnergySample] = [],
         vocalActivityMask: [Double] = [],
-        vocalProbability: Double = 0
+        vocalProbability: Double = 0,
+        headBeats: BeatSide? = nil,
+        tailBeats: BeatSide? = nil,
+        vocalWindows: [CurveWindow] = [],
+        levelWindows: [CurveWindow] = []
     ) {
         self.status = status
         self.trackId = trackId
@@ -130,6 +144,10 @@ public struct TrackAnalysis: Sendable, Equatable {
         self.lowEnergyCurve = lowEnergyCurve
         self.vocalActivityMask = vocalActivityMask
         self.vocalProbability = vocalProbability
+        self.headBeats = headBeats
+        self.tailBeats = tailBeats
+        self.vocalWindows = vocalWindows
+        self.levelWindows = levelWindows
     }
 
     /// Whether this analysis actually describes a track, as opposed to standing in for one that
@@ -138,9 +156,23 @@ public struct TrackAnalysis: Sendable, Equatable {
     /// Both no-analysis states have to be excluded, and they look different: a track nothing has
     /// looked at yet has a blank ``status``, while one whose decode failed is recorded
     /// ``statusReady`` with every field at its default so it is not retried forever. A zero
-    /// ``bpm`` is what separates the second from a real result — and it is also the threshold the
-    /// policy uses, since a tempo outside 40–220 drops a pairing to a plain crossfade anyway.
+    /// ``bpm`` is what separates the second from a real result.
     public var isUsable: Bool { status == Self.statusReady && bpm > 0 }
+
+    /// A vocal value above this counts as singing. Measured on the open-unmix output: a clear chorus
+    /// reads 0.57–0.71, a soft verse over the music 0.2–0.4, an instrumental break 0.02–0.15.
+    static let vocalActiveThreshold = 0.25
+
+    /// The DSP heuristic's vocal value, moved onto the model's scale: its own decision boundary (0.6,
+    /// where it was tuned) lands on ``vocalActiveThreshold``, linearly on either side, so it decides
+    /// exactly what it used to.
+    static func heuristicVocalOnModelScale(_ value: Double) -> Double {
+        guard value.isFinite else { return value }
+        let tuned = 0.6
+        let v = value.coerced(0, 1)
+        if v < tuned { return v / tuned * vocalActiveThreshold }
+        return vocalActiveThreshold + (v - tuned) / (1 - tuned) * (1 - vocalActiveThreshold)
+    }
 }
 
 /// One point on an energy curve. `energy` is in whatever scale the analyzer chose.
@@ -169,71 +201,64 @@ public struct MixCandidate: Sendable, Equatable, Hashable {
     }
 }
 
-/// A ranked ``MixCandidate``, carrying the score the policy actually ordered it by.
-public struct RankedMixCandidate: Sendable, Equatable {
-    public var time: Double
-    public var score: Double
-    public var type: String
-    public var rankScore: Double
-    /// Seconds of audible music this candidate would skip by ending the transition before the
-    /// content does. Mix-out only; always 0 for mix-in.
-    public var discardedMusicSeconds: Double
-    /// False when there was no energy curve and ``discardedMusicSeconds`` is the raw gap instead.
-    public var measured: Bool
+/// The model's beats over one stretch of a track, in its own seconds.
+public struct BeatSide: Sendable, Equatable {
+    public var beats: [Double]
+    public var downbeats: [Double]
+    /// The tempo across them.
+    public var bpm: Double
+    /// The grid's confidence, 0...1.
+    public var confidence: Double
 
-    public init(
-        time: Double,
-        score: Double,
-        type: String,
-        rankScore: Double,
-        discardedMusicSeconds: Double = 0,
-        measured: Bool = true
-    ) {
-        self.time = time
-        self.score = score
-        self.type = type
-        self.rankScore = rankScore
-        self.discardedMusicSeconds = discardedMusicSeconds
-        self.measured = measured
+    public init(beats: [Double], downbeats: [Double], bpm: Double, confidence: Double) {
+        self.beats = beats
+        self.downbeats = downbeats
+        self.bpm = bpm
+        self.confidence = confidence
     }
 }
 
-/// Where a transition should end on the outgoing track, and what it costs to end there.
-public struct MixOutAnchor: Sendable, Equatable {
-    public var time: Double
-    public var type: String
-    public var discardedMusicSeconds: Double
+/// One curve over one analysed window: `values` at `frameRate` per second from `startTime` (track
+/// seconds). The vocal model's output, or the level.
+public struct CurveWindow: Sendable, Equatable {
+    public var startTime: Double
+    public var frameRate: Double
+    public var values: [Float]
 
-    public init(time: Double, type: String, discardedMusicSeconds: Double) {
-        self.time = time
-        self.type = type
-        self.discardedMusicSeconds = discardedMusicSeconds
+    public init(startTime: Double, frameRate: Double, values: [Float]) {
+        self.startTime = startTime
+        self.frameRate = frameRate
+        self.values = values
+    }
+
+    public var endTime: Double { startTime + Double(values.count) / frameRate }
+
+    /// Frames per second of ``TrackAnalysis/levelWindows``.
+    static let levelFrameRate = 10.0
+
+    /// A level window's value for an RMS: -60...0 dBFS onto 0...1, so hundredths are 0.6 dB steps.
+    static func level(fromRMS rms: Double) -> Double {
+        rms <= 1e-3 ? 0 : ((20 * log10(rms) + 60) / 60).coerced(0, 1)
     }
 }
 
-/// The verdict on how ambitious a transition the stored evidence supports.
-public struct TransitionPolicyVerdict: Sendable, Equatable {
-    public var tier: TransitionTier
-    /// Ordered most-disqualifying first, so `reasons.first` is the routing verdict.
-    public var reasons: [String]
-    public var beatConfidence: Double
+// MARK: - Numeric helpers
 
-    public init(tier: TransitionTier, reasons: [String], beatConfidence: Double) {
-        self.tier = tier
-        self.reasons = reasons
-        self.beatConfidence = beatConfidence
-    }
+extension Double {
+    /// Non-finite guard: `NaN` and `Infinity` read as zero.
+    var orZero: Double { isFinite ? self : 0 }
+
+    /// Kotlin's `coerceIn`: pinned into `lower...upper`.
+    func coerced(_ lower: Double, _ upper: Double) -> Double { Swift.max(lower, Swift.min(upper, self)) }
 }
 
-/// The degradation ladder. Ambition falls in explicit steps as certainty does, rather than
-/// letting one engine quietly do beat math on junk data.
-public enum TransitionTier: String, Sendable, Equatable, CaseIterable {
-    /// Both grids trusted and the tempi sit within the transparent stretch window.
-    case beatmatched
-    /// Beat-quantized anchors and EQ handoffs are allowed; time-stretching is not.
-    case djAssisted
-    /// The evidence supports nothing beyond an equal-power fade at the analyzed anchor.
-    case plainCrossfade
+extension Optional where Wrapped == Double {
+    var orZero: Double { self?.orZero ?? 0 }
+}
+
+extension String {
+    /// Kotlin's `isBlank`: empty or whitespace only.
+    var isBlank: Bool { allSatisfy(\.isWhitespace) }
 }
 
 /// Where one track stands in Automix's analysis, for stats for nerds and the scrubber marker.

@@ -202,8 +202,14 @@ final class ReplayStoriesTests: XCTestCase {
         let upright = ReplayStories.fittedSize(in: CGSize(width: 393, height: 759))
         XCTAssertEqual(upright.width, 393)
         XCTAssertEqual(upright.height, 393 * 16 / 9, accuracy: 0.01)
-        XCTAssertEqual(ReplayStories.canvasScale(forWidth: upright.width), 1)
-        XCTAssertEqual(ReplayStories.canvasScale(forWidth: 375), 1, "the narrowest upright phone is not shrunk")
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            XCTAssertEqual(ReplayStories.canvasScale(forWidth: upright.width), 393.0 / 360, accuracy: 0.001)
+            XCTAssertEqual(ReplayStories.canvasScale(forWidth: 375), 375.0 / 360, accuracy: 0.001)
+            XCTAssertEqual(ReplayStories.canvasScale(forWidth: 768), 1.75)
+        } else {
+            XCTAssertEqual(ReplayStories.canvasScale(forWidth: upright.width), 1)
+            XCTAssertEqual(ReplayStories.canvasScale(forWidth: 375), 1, "the narrowest upright phone is not shrunk")
+        }
         // On its side: the height sets the size, and the card is the upright one shrunk to fit.
         let sideways = ReplayStories.fittedSize(in: CGSize(width: 852, height: 372))
         XCTAssertEqual(sideways.height, 372, accuracy: 0.01)

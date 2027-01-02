@@ -32,11 +32,28 @@ enum SharedConstants {
         return entitlements["com.apple.security.application-groups"] as? [String]
     }
 
+    /// Containing host `.app` bundle (resolves two levels up from `.appex` extensions).
+    static var hostAppBundle: Bundle {
+        let main = Bundle.main
+        guard main.bundleURL.pathExtension == "appex" else { return main }
+        let appURL = main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
+        return Bundle(url: appURL) ?? main
+    }
+
+    /// True when the active App Group container and shared UserDefaults are accessible at runtime.
+    static var isAppGroupAvailable: Bool {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) != nil &&
+        UserDefaults(suiteName: appGroup) != nil
+    }
+
     /// The app's own URL scheme (`CFBundleURLSchemes` in BitChord-Info.plist).
     static let urlScheme = "bitchord"
 
     /// Opens the full player: the widget's tap target (Android's `PlayerDeepLink.EXTRA_OPEN_PLAYER`).
     static let openPlayerURL = URL(string: "bitchord://player")!
+
+    /// Opens the native Audio Output sheet (AirPods, AirPlay, speaker, pipeline) from widget buttons.
+    static let audioOutputURL = URL(string: "bitchord://audio-output")!
 
     /// The class the app registers under this Objective-C name to serve the widget's buttons and
     /// Siri. Looked up at run time because the widget and Share Extension are compiled from the same

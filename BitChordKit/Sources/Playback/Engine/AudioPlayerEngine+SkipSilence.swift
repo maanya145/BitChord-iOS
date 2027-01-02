@@ -23,7 +23,7 @@ extension AudioPlayerEngine {
     /// Starts the look-ahead scan for `item`, unless it has already been scanned (or can't be).
     func startSilenceScan(for item: PlayableItem, asset: AVURLAsset) {
         guard configuration.scansAheadForSilence, silenceScans[item.id] == nil,
-              silenceMaps[item.id]?.isComplete != true, !silenceScanFailures.contains(item.id) else { return }
+              silenceMaps[item.id]?.isComplete != true else { return }
         let policy = silencePolicy
         let id = item.id
         // A file gets an asset of its own so the scan never contends with the player's.
@@ -65,9 +65,9 @@ extension AudioPlayerEngine {
         }
     }
 
+    /// The next opening of the item scans again: what failed can be a stream still arriving.
     func silenceScanFailed(_ id: String, error: Error) {
         silenceScans[id] = nil
-        silenceScanFailures.insert(id)
         PlaybackLog.debug("can't scan \(id) ahead for silence (\(error)); the live detector covers it", about: id)
     }
 
@@ -78,11 +78,12 @@ extension AudioPlayerEngine {
         entry.trimEnd(at: map.endPosition(policy: silencePolicy))
     }
 
-    /// Jumps past a silent intro if the item is still in it.
+    /// Jumps past a silent intro if the item is still in it. A live skip already running through it
+    /// finishes on its own, and a blend under way isn't moved off its cue.
     func skipIntroIfNeeded(_ entry: DeckEntry, on deck: PlaybackDeck) {
-        guard skipSilence, let target = silenceMaps[entry.item.id]?.startPosition(policy: silencePolicy) else { return }
+        guard skipSilence, liveSkip == nil, let target = silenceMaps[entry.item.id]?.startPosition(policy: silencePolicy) else { return }
         let at = deck.position
-        guard at < target - 0.1, at < 0.75 else { return }
+        guard at < target - 0.1, at < 0.75 || !crossfade.isTransitioning else { return }
         PlaybackLog.debug("skipping \(String(format: "%.2f", target))s of silent intro", about: entry.item.trackID)
         deck.seek(to: target)
         if deck === active { position = target }
@@ -93,7 +94,7 @@ extension AudioPlayerEngine {
     func leadingSkipTarget(for id: String, timeout: TimeInterval = 0.4) async -> TimeInterval? {
         guard configuration.scansAheadForSilence else { return nil }
         let deadline = clock.now + timeout
-        while silenceMaps[id] == nil, silenceScans[id] != nil, !silenceScanFailures.contains(id), clock.now < deadline {
+        while silenceMaps[id] == nil, silenceScans[id] != nil, clock.now < deadline {
             try? await Task.sleep(for: .milliseconds(15))
         }
         return silenceMaps[id]?.startPosition(policy: silencePolicy)
@@ -102,7 +103,9 @@ extension AudioPlayerEngine {
     /// Run from the position tick: jumps out of a silent gap the playhead has entered.
     func enforceSkipSilence(on deck: PlaybackDeck, entry: DeckEntry) {
         let at = deck.position
-        let map = silenceMaps[entry.item.id]
+        // A live skip under way knows where sound resumes and ends itself there. Leaving it to a map
+        // that has just arrived would leave the deck fast-forwarding, muted.
+        let map = liveSkip == nil ? silenceMaps[entry.item.id] : nil
         if let map, let target = map.skipTarget(at: at, policy: silencePolicy) {
             PlaybackLog.debug("skipping silence \(String(format: "%.2f", at))s → \(String(format: "%.2f", target))s", about: entry.item.trackID)
             deck.seek(to: target)

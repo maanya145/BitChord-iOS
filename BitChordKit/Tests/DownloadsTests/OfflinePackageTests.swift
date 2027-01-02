@@ -78,6 +78,19 @@ final class OfflineDashManifestTests: XCTestCase {
                        "Multi-period DASH cannot be saved")
         XCTAssertEqual(refusal(manifest.replacingOccurrences(of: "$Number$", with: "$Time$")),
                        "Unsupported DASH media template")
+        for width in ["21", "999999999999999999999"] {
+            XCTAssertThrowsError(try OfflineDash.parse(manifest.replacingOccurrences(of: "$Number$", with: "$Number%0\(width)d$")))
+        }
+        func template(_ attributes: String, _ body: String) -> String {
+            #"<MPD mediaPresentationDuration="PT100000H"><Period><AdaptationSet><Representation id="1"><SegmentTemplate initialization="i" media="$Number$" \#(attributes)>\#(body)</SegmentTemplate></Representation></AdaptationSet></Period></MPD>"#
+        }
+        for huge in [String(Int.max), "999999999999999999999"] {
+            XCTAssertEqual(refusal(template(#"startNumber="\#(huge)""#, #"<SegmentTimeline><S d="1" r="1"/></SegmentTimeline>"#)),
+                           "Unsupported DASH segment number")
+            XCTAssertEqual(refusal(template("", #"<SegmentTimeline><S d="1" r="\#(huge)"/></SegmentTimeline>"#)),
+                           "DASH manifest has too many segments")
+        }
+        XCTAssertEqual(refusal(template(#"timescale="1000" duration="1""#, "")), "DASH manifest has too many segments")
         XCTAssertEqual(refusal("<MPD><Period></Period></MPD>"), "DASH manifest has no segment template")
     }
 }
