@@ -326,8 +326,9 @@ final class LastfmSignIn {
     private(set) var error: String?
     /// A token is out and its approval is being waited for.
     private(set) var waiting = false
+    /// The token is being asked for, before the page can open.
+    private(set) var starting = false
 
-    private var starting = false
     private var token: String?
     private var attempt = 0
     private var task: Task<Void, Never>?
@@ -387,6 +388,14 @@ final class LastfmSignIn {
         }
     }
 
+    func reset() {
+        close()
+        starting = false
+        waiting = false
+        token = nil
+        error = nil
+    }
+
     /// The alert closing: the waiting and the page both stop, and an answer still in the air
     /// belongs to nobody.
     func close() {
@@ -403,6 +412,12 @@ final class LastfmSignIn {
 /// again. No username or password passes through the app.
 struct LastfmLoginAlert: View {
     let onDismiss: () -> Void
+    @Environment(AppSettings.self) private var settings
+    @State private var showAPIFields = false
+    @State private var apiKey = ""
+    @State private var secret = ""
+    @State private var endpoint = ""
+    @State private var configurationError: String?
     @State private var signIn: LastfmSignIn
 
     init(onDismiss: @escaping () -> Void, makeSignIn: () -> LastfmSignIn) {
@@ -418,12 +433,47 @@ struct LastfmLoginAlert: View {
                     message: signIn.error ?? (signIn.waiting ? L10n.lastfmWaitingForApproval : L10n.lastfmLoginDescription),
                     isError: signIn.error != nil
                 )
+                if showAPIFields {
+                    VStack(spacing: 8) {
+                        AlertTextField(placeholder: L10n.lastfmApiKey, text: $apiKey)
+                        AlertTextField(placeholder: L10n.lastfmSharedSecret, text: $secret, isSecure: true)
+                        AlertTextField(placeholder: L10n.lastfmEndpointOptional, text: $endpoint)
+                        if let configurationError {
+                            Text(configurationError).font(.caption).foregroundStyle(.red)
+                        }
+                        Button(L10n.save, action: saveConfiguration)
+                            .buttonStyle(.bordered)
+                    }
+                    .padding(.top, 8)
+                }
+                Button(showAPIFields ? L10n.lastfmHideApiSettings : L10n.lastfmShowApiSettings) {
+                    if !showAPIFields {
+                        apiKey = settings.lastfmApiKey
+                        secret = settings.lastfmSecret
+                        endpoint = settings.lastfmEndpoint
+                    }
+                    showAPIFields.toggle()
+                }
+                .font(.caption.weight(.medium))
+                .padding(.top, 8)
             }
             AlertRule()
-            AlertAction(label: signIn.waiting ? L10n.lastfmOpenAgain : L10n.lastfmContinueInBrowser,
-                        emphasised: true, action: signIn.signIn)
+            AlertAction(label: signIn.starting ? L10n.signingIn
+                            : signIn.waiting ? L10n.lastfmOpenAgain : L10n.lastfmContinueInBrowser,
+                        emphasised: true, enabled: !signIn.starting, action: signIn.signIn)
             AlertRule()
             AlertAction(label: L10n.cancel, action: dismiss)
+        }
+    }
+
+    private func saveConfiguration() {
+        do {
+            try AccountScrobbling.saveLastfmConfig(apiKey: apiKey, secret: secret, endpoint: endpoint, settings: settings)
+            configurationError = nil
+            signIn.reset()
+            showAPIFields = false
+        } catch {
+            configurationError = AccountScrobbling.loginErrorMessage(error)
         }
     }
 
@@ -438,7 +488,7 @@ struct LastfmLoginAlert: View {
 /// later — the presence simply never appears.
 struct DiscordTokenAlert: View {
     let onDismiss: () -> Void
-    var fetchUser: (String) async -> DiscordUserInfo?
+    var fetchUser: (String) async throws -> DiscordUserInfo?
 
     @Environment(AppSettings.self) private var settings
     @State private var token = ""
@@ -466,12 +516,17 @@ struct DiscordTokenAlert: View {
         checking = true
         error = nil
         Task {
-            if await DiscordTokenCheck.verifyAndSave(token, settings: settings, fetchUser: fetchUser) {
-                onDismiss()
-            } else {
-                error = L10n.discordTokenRejected
-                checking = false
+            do {
+                if try await DiscordTokenCheck.verifyAndSave(token, settings: settings, fetchUser: fetchUser) {
+                    onDismiss()
+                    return
+                }
+                self.error = L10n.discordTokenRejected
+            } catch {
+                // Discord was never reached, so nothing is known about the token.
+                self.error = BrowseErrorText.friendly(error)
             }
+            checking = false
         }
     }
 }
@@ -479,15 +534,16 @@ struct DiscordTokenAlert: View {
 /// A pasted Discord token, checked with Discord before anything is stored.
 @MainActor
 enum DiscordTokenCheck {
-    nonisolated static let liveFetchUser: @Sendable (String) async -> DiscordUserInfo? = { token in
-        await DiscordAccountService.fetchUserInfo(session: BitChordHTTP.session, token: token)
+    nonisolated static let liveFetchUser: @Sendable (String) async throws -> DiscordUserInfo? = { token in
+        try await DiscordAccountService.lookUpUser(session: BitChordHTTP.session, token: token)
     }
 
     /// Stores the trimmed token and who it belongs to if Discord accepts it; returns whether it did.
+    /// Throws what `fetchUser` throws when Discord could not be asked.
     static func verifyAndSave(_ token: String, settings: AppSettings,
-                              fetchUser: (String) async -> DiscordUserInfo?) async -> Bool {
+                              fetchUser: (String) async throws -> DiscordUserInfo?) async rethrows -> Bool {
         let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let info = await fetchUser(trimmed) else { return false }
+        guard !trimmed.isEmpty, let info = try await fetchUser(trimmed) else { return false }
         settings.setDiscordAccount(username: info.username, name: info.name, avatar: info.avatar)
         settings.discordToken = trimmed
         return true

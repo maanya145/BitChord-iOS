@@ -850,18 +850,37 @@ final class DownloadEmbeddingTests: XCTestCase {
         XCTAssertEqual(harness.library.savedFileURL(for: "ll")?.pathExtension, "flac")
     }
 
-    /// WebM can't be played by AVPlayer, so a resolver that hands one over fails the row in words
-    /// instead of saving a file nothing on the device opens.
-    func testAWebmStreamIsRefusedRatherThanSaved() async throws {
-        let harness = DownloadHarness(root: try makeTemporaryDirectory())
+    /// The app supplies the remuxer. Check the queue hands it the complete transfer and
+    /// publishes only its playable output, keeping the source codec on the library badge.
+    func testYouTubeOpusIsPackagedAsM4ABeforeSaving() async throws {
+        let dir = try makeTemporaryDirectory()
+        let harness = DownloadHarness(root: dir.appending(path: "store"))
+        let body = pattern(10)
+        harness.stub.register(host: youTubeHost, rangeResponder(body))
+        let packaged = try await TestAudio.youtubeShaped(seconds: 2, in: dir)
+        let calls = LockedCounter()
+        harness.manager.remuxOpus = { input, output in
+            _ = calls.next()
+            XCTAssertEqual(try Data(contentsOf: input), body)
+            XCTAssertNotEqual(input, output)
+            try packaged.write(to: output)
+            return true
+        }
         harness.resolver.answer { song, _ in
             ResolvedStream(url: URL(string: "https://rr1---sn-test.googlevideo.com/videoplayback?id=\(song.videoId)&itag=251&clen=10&c=WEB_REMIX")!,
                            origin: .youtube, mimeType: "audio/webm; codecs=\"opus\"", format: StreamFormat(codec: "opus", kbps: 160))
         }
         harness.manager.enqueue(song("webm"))
         await harness.manager.waitUntilIdle()
-        XCTAssertEqual(harness.manager.active["webm"], .failed(reason: "Can't save WebM audio on this device — try again"))
-        XCTAssertTrue(ranges(harness.stub).isEmpty)
+        XCTAssertEqual(ranges(harness.stub), ["bytes=0-9"])
+        XCTAssertEqual(calls.value, 1)
+        let file = try XCTUnwrap(harness.library.savedFileURL(for: "webm"))
+        XCTAssertEqual(file.pathExtension, "m4a")
+        let tags = await EmbeddedTags.read(from: file)
+        XCTAssertTrue(tags.isPlayable)
+        XCTAssertEqual(harness.library.songs().first?.downloadFormat, "OPUS · 160 kbps")
+        XCTAssertEqual(harness.manager.session.item("webm")?.progress, .done)
+        XCTAssertTrue(harness.partFiles.isEmpty)
     }
 }
 

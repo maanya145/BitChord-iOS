@@ -4,10 +4,11 @@ import Foundation
 // Ports the navigation state MainActivity.kt kept as a pile of flags (`selectedTab`, `detail`,
 // `showSettings`, `showHistory`, `libraryShowAll`…) as typed values a NavigationStack can hold.
 
-/// The four tabs, in Android's order (MainActivity's `TAB_HOME`…`TAB_SEARCH`).
+/// The five tabs, in Android's order (`Home`, `Explore`, `Radio`, `Library`, `Search`).
 enum AppTab: Int, CaseIterable, Identifiable, Hashable, Codable {
     case home = 0
     case explore = 1
+    case radio = 4
     case library = 2
     case search = 3
 
@@ -17,16 +18,18 @@ enum AppTab: Int, CaseIterable, Identifiable, Hashable, Codable {
         switch self {
         case .home: return L10n.home
         case .explore: return L10n.explore
+        case .radio: return BrowseStrings.radio
         case .library: return L10n.library
         case .search: return L10n.search
         }
     }
 
-    /// BitChordIcons.Home / Explore / Library / Search as SF Symbols.
+    /// BitChordIcons.Home / Explore / Radio / Library / Search as SF Symbols.
     var symbol: String {
         switch self {
         case .home: return AppSymbol.home
         case .explore: return AppSymbol.explore
+        case .radio: return AppSymbol.radio
         case .library: return AppSymbol.library
         case .search: return AppSymbol.search
         }
@@ -71,6 +74,7 @@ enum AppRoute: Hashable {
     case playlist(browseId: String, seed: BrowseItem?)
     case artist(browseId: String, seed: BrowseItem?)
     case moodGenre(MoodGenre)
+    case moodGrid
     case history
     /// Offline backup: every song already whole on this device.
     case offlineBackup
@@ -79,8 +83,11 @@ enum AppRoute: Hashable {
     /// (`LocalFolder.browseId`) instead of two that drift — which is how the Local music card
     /// opened Downloads.
     case folder(LocalFolder)
+    case downloadQueue
     case networkLibrary(NetworkLibraryKind)
     case settings
+    case settingsCategory(SettingsCategory)
+    case widgets
     case equalizer
     case sources
     case account
@@ -105,6 +112,14 @@ enum AppRoute: Hashable {
         case .playlist(let id, _): return .playlist(browseId: id, seed: nil)
         case .artist(let id, _): return .artist(browseId: id, seed: nil)
         default: return self
+        }
+    }
+
+    /// True when the route belongs to Settings or Account & integrations so top-bar actions stay hidden.
+    var isSettingsOrAccount: Bool {
+        switch self {
+        case .settings, .settingsCategory, .account: return true
+        default: return false
         }
     }
 
@@ -138,17 +153,18 @@ enum AppRoute: Hashable {
 
 /// A sheet over the whole app.
 enum AppSheet: Identifiable, Hashable {
-    case songActions(Song)
+    case songActions(Song, fromCache: Bool = false)
     case browseActions(BrowseItem)
     case playlistPicker([Song])
     case songInfo(Song)
+    case editPlaylist(UserPlaylist, listener: String)
     case downloadManager
     case lyricsSources
     case lyricsProvider
     case lyricsOffset
     case translationLanguage
-    case profileSwitcher
     case googleSignIn
+    case audioOutput
     /// A party invite opened from a link, awaiting confirmation on the Listen Together screen.
     case partyInvite(code: String, server: String?)
     /// A newer release of the app.
@@ -156,19 +172,27 @@ enum AppSheet: Identifiable, Hashable {
 
     var id: String {
         switch self {
-        case .songActions(let song): return "song:\(song.id)"
+        case .songActions(let song, _): return "song:\(song.id)"
         case .browseActions(let item): return "browse:\(item.browseId)"
         case .songInfo(let song): return "info:\(song.id)"
         case .playlistPicker(let songs): return "picker:\(songs.map(\.id).joined(separator: ","))"
+        case .editPlaylist(let playlist, _): return "editPlaylist:\(playlist.playlistId)"
         case .downloadManager: return "downloadManager"
         case .lyricsSources: return "lyricsSources"
         case .lyricsProvider: return "lyricsProvider"
         case .lyricsOffset: return "lyricsOffset"
         case .translationLanguage: return "translationLanguage"
-        case .profileSwitcher: return "profileSwitcher"
         case .googleSignIn: return "googleSignIn"
+        case .audioOutput: return "audioOutput"
         case .partyInvite(let code, _): return "party:\(code)"
         case .update(let update): return "update:\(update.buildVersion)"
+        }
+    }
+
+    var supportsMenuAnchor: Bool {
+        switch self {
+        case .browseActions, .songActions: true
+        default: false
         }
     }
 }

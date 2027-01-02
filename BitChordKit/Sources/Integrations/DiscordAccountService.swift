@@ -43,6 +43,17 @@ public enum DiscordAccountService {
         userAgent: String? = nil,
         superPropertiesBase64: String? = nil
     ) async -> DiscordUserInfo? {
+        try? await lookUpUser(session: session, token: token, userAgent: userAgent, superPropertiesBase64: superPropertiesBase64)
+    }
+
+    /// The profile for `token`, or `nil` when Discord rejects it. Throws when Discord could not be
+    /// asked: no connection, a server error, or a reply that is not Discord's.
+    public static func lookUpUser(
+        session: URLSession = BitChordHTTP.session,
+        token: String,
+        userAgent: String? = nil,
+        superPropertiesBase64: String? = nil
+    ) async throws -> DiscordUserInfo? {
         guard !token.isEmpty,
               let url = URL(string: "https://discord.com/api/v9/users/@me")
         else { return nil }
@@ -52,28 +63,26 @@ public enum DiscordAccountService {
         if let superPropertiesBase64 {
             request.setValue(superPropertiesBase64, forHTTPHeaderField: "X-Super-Properties")
         }
-        do {
-            let (data, response) = try await session.data(for: request)
-            guard (response as? HTTPURLResponse).map({ (200 ... 299).contains($0.statusCode) }) ?? false else {
-                return nil
-            }
-            let me = try JSONDecoder().decode(DiscordMeResponse.self, from: data)
-            let avatar: String?
-            if let hash = me.avatar, !hash.isEmpty, hash != "null" {
-                avatar = "https://cdn.discordapp.com/avatars/\(me.id)/\(hash).png"
-            } else {
-                avatar = nil
-            }
-            let displayName: String
-            if let global = me.globalName, !global.isEmpty, global != "null" {
-                displayName = global
-            } else {
-                displayName = me.username
-            }
-            return DiscordUserInfo(id: me.id, username: me.username, name: displayName, avatar: avatar)
-        } catch {
-            return nil
+        let (data, response) = try await session.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 401 || status == 403 { return nil }
+        guard (200 ... 299).contains(status) else { throw URLError(.badServerResponse) }
+        guard let me = try? JSONDecoder().decode(DiscordMeResponse.self, from: data) else {
+            throw URLError(.cannotParseResponse)
         }
+        let avatar: String?
+        if let hash = me.avatar, !hash.isEmpty, hash != "null" {
+            avatar = "https://cdn.discordapp.com/avatars/\(me.id)/\(hash).png"
+        } else {
+            avatar = nil
+        }
+        let displayName: String
+        if let global = me.globalName, !global.isEmpty, global != "null" {
+            displayName = global
+        } else {
+            displayName = me.username
+        }
+        return DiscordUserInfo(id: me.id, username: me.username, name: displayName, avatar: avatar)
     }
 
     /// Whether `token` authenticates (a thin wrapper over `fetchUserInfo`).

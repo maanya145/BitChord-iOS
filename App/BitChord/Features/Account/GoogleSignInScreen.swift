@@ -157,7 +157,7 @@ final class GoogleSignInModel {
     static func closeAccountPages(_ router: AppRouter) {
         let tab = router.selectedTab
         let path = router.path(for: tab)
-        if let first = path.firstIndex(where: { $0 == .settings || $0 == .account }) {
+        if let first = path.firstIndex(where: \.isSettingsOrAccount) {
             router.setPath(Array(path[..<first]), for: tab)
         }
     }

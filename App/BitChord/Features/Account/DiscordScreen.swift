@@ -21,9 +21,9 @@ struct DiscordScreen: View {
     @State private var showLogin = false
 
     /// Looks the connected account up; injectable so tests don't reach Discord.
-    private let fetchUser: (String) async -> DiscordUserInfo?
+    private let fetchUser: (String) async throws -> DiscordUserInfo?
 
-    init(fetchUser: @escaping (String) async -> DiscordUserInfo? = DiscordTokenCheck.liveFetchUser) {
+    init(fetchUser: @escaping (String) async throws -> DiscordUserInfo? = DiscordTokenCheck.liveFetchUser) {
         self.fetchUser = fetchUser
     }
 

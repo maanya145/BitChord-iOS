@@ -1,3 +1,4 @@
+import AudioCache
 import AVFoundation
 import BitChordCore
 
@@ -34,10 +35,7 @@ extension AudioPlayerEngine: CrossfadeHost {
         armTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let entry = try await self.makeEntry(for: item, on: deck, preciselyTimed: cue > 0.05)
-                guard self.crossfade.armedIncomingID == item.id, deck === self.standby else { return }
-                var at = cue
-                if self.skipSilence, cue <= 0.05, let lead = await self.leadingSkipTarget(for: item.id) { at = lead }
+                let (entry, at) = try await self.blendEntry(for: item, on: deck, cue: cue)
                 guard self.crossfade.armedIncomingID == item.id, deck === self.standby else { return }
                 deck.pause()
                 deck.volume = 0
@@ -50,6 +48,41 @@ extension AudioPlayerEngine: CrossfadeHost {
                 PlaybackLog.warning("arming \(item.id) failed: \(error)", about: item.trackID, error: error)
                 self.crossfade.onArmFailed(itemID: item.id)
             }
+        }
+    }
+
+    /// The standby's copy of `item` with the audio the blend plays in reach, and where it starts:
+    /// `cue`, or past a silent intro.
+    ///
+    /// A segmented copy opened early, for the queue, knows only the fragments that were in then, and
+    /// never more of it, even with the whole file on disk. A cue past those lands on the last of them
+    /// with nothing to play, and the song came in silent. A new asset over the same bytes knows what
+    /// is there now. While even that falls short this keeps looking, until the controller gives the
+    /// blend up (``CrossfadeController/armTimeout``) and the song follows plainly.
+    private func blendEntry(for item: PlayableItem, on deck: PlaybackDeck, cue: TimeInterval) async throws -> (DeckEntry, at: TimeInterval) {
+        let spec = crossfade.currentSpec
+        var entry = try await makeEntry(for: item, on: deck, preciselyTimed: cue > 0.05)
+        var at = cue
+        if skipSilence, cue <= 0.05, let lead = await leadingSkipTarget(for: item.id) { at = lead }
+        guard let length = entry.knownLength else { return (entry, at) }
+        let whole = length - DeckEntry.arrivingMargin
+        let needed = min(at + (spec?.overlap ?? 0) * (spec?.incomingRate ?? 1), whole)
+        var read = try await entry.asset.load(.duration).seconds
+        if read >= whole { return (entry, at) }
+        if read >= needed, await !AudioStreamCache.isWhole(entry.asset) { return (entry, at) }
+        PlaybackLog.info("\(item.id): opened when \(String(format: "%.1f of %.1f", read, length))s was in; opening it again for the blend", about: item.trackID)
+        while true {
+            try Task.checkCancellation()
+            if let opened = openedAudio[item.id] {
+                openedAudio[item.id] = OpenedAudio(
+                    asset: AudioStreamCache.preciselyTimed(opened.asset), loudnessDb: opened.loudnessDb,
+                    declaredFormat: opened.declaredFormat, settlesFormat: opened.settlesFormat
+                )
+            }
+            entry = try await makeEntry(for: item, on: deck, preciselyTimed: cue > 0.05)
+            read = try await entry.asset.load(.duration).seconds
+            if read >= needed { return (entry, at) }
+            try await Task.sleep(for: .seconds(1))
         }
     }
 
@@ -67,16 +100,13 @@ extension AudioPlayerEngine: CrossfadeHost {
         PlaybackLog.debug("handoff at cue=\(incoming.position)s out=\(outgoing.position)s", about: entry.item.trackID)
         itemBecameCurrent(entry.item, reason: .crossfade)
         entryBecameCurrent(entry)
+        incoming.checkSoundAfterBlend()
     }
 
     func retire(_ deck: TransitionDeck) {
         guard let deck = deck as? PlaybackDeck else { return }
         if deck === standby { armTask?.cancel() }
         deck.retire(rate: rate)
-    }
-
-    func setRate(_ rate: Float, on deck: TransitionDeck) {
-        (deck as? PlaybackDeck)?.rate = rate
     }
 
     func finishSleepFade(on deck: TransitionDeck) {
@@ -93,11 +123,12 @@ extension AudioPlayerEngine: CrossfadeHost {
 
     func transitionStateChanged(isTransitioning: Bool) {
         self.isTransitioning = isTransitioning
-        // A speed change that arrived mid-transition lands now.
+        // Off a beat match's tempo, and onto a speed the listener picked during the blend.
         if !isTransitioning {
-            active.rate = rate
-            standby.rate = rate
+            if standby.rate != rate { standby.rate = rate }
+            settleRate()
         }
+        syncBackgroundLoops()
     }
 
     func mixInProgressChanged(_ inProgress: Bool) {

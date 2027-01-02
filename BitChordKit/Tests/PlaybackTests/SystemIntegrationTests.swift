@@ -6,6 +6,17 @@ import UniformTypeIdentifiers
 import XCTest
 @testable import Playback
 
+#if os(iOS)
+final class InterruptionNotificationTests: XCTestCase {
+    func testSuspensionDoesNotInterruptResumedPlayback() {
+        var info = [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue]
+        XCTAssertEqual(AudioSessionController.interruptionEvent(info), .interruptionBegan)
+        info[AVAudioSessionInterruptionReasonKey] = AVAudioSession.InterruptionReason.appWasSuspended.rawValue
+        XCTAssertNil(AudioSessionController.interruptionEvent(info))
+    }
+}
+#endif
+
 /// Lock-screen controls: remote commands reach the delegate (or the engine's defaults).
 @MainActor
 final class RemoteCommandTests: EngineTestCase {

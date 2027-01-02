@@ -2,6 +2,7 @@ import BitChordCore
 import Foundation
 import Integrations
 import Playback
+import PlaybackPolicy
 import Replay
 import StreamResolution
 import UIKit
@@ -26,6 +27,8 @@ final class ScrobblingObserver: PlaybackEventObserver {
     private var accountTracker: ChangeTracker?
     private var startedAtMs: Int64 = 0
     private var pendingStart: (song: Song, durationMs: Int64)?
+    private var currentDurationMs: Int64 = 0
+    private var armedDurationTrackID: String?
 
     init(
         settings: AppSettings,
@@ -163,6 +166,9 @@ final class ScrobblingObserver: PlaybackEventObserver {
             submitListenBrainzFinished(previous, endMs: previousPositionMs)
         }
         pendingStart = nil
+        let initialDurationMs = durationMs > 0 ? durationMs : ScrobbleTiming.parseDurationMs(song.durationText)
+        currentDurationMs = initialDurationMs
+        armedDurationTrackID = initialDurationMs > 0 ? song.queueEntryId : nil
         guard anyEnabled else { return }
         startedAtMs = Int64(Date().timeIntervalSince1970 * 1_000)
         Task { await tracker.updateConfiguration(configuration) }
@@ -174,29 +180,63 @@ final class ScrobblingObserver: PlaybackEventObserver {
             Task { await Self.flushPending(queue: queue, gate: gate, session: session, listenBrainz: listenBrainz) }
         }
         if isPlaying {
-            Task { await tracker.noteStarted(song: song, durationMs: durationMs > 0 ? durationMs : nil) }
+            Task { await tracker.noteStarted(song: song, durationMs: initialDurationMs > 0 ? initialDurationMs : nil) }
             submitListenBrainzPlayingNow(song)
         } else {
-            pendingStart = (song, durationMs)
+            pendingStart = (song, initialDurationMs)
         }
     }
 
     func playback(didChangePlaying isPlaying: Bool, song: Song, positionMs: Int64, durationMs: Int64) {
+        if durationMs > currentDurationMs { currentDurationMs = durationMs }
         guard anyEnabled else { return }
         let tracker = self.tracker
         if isPlaying, let pending = pendingStart, pending.song.videoId == song.videoId {
             pendingStart = nil
+            let effectiveDurationMs = durationMs > 0 ? durationMs : pending.durationMs
+            if effectiveDurationMs > currentDurationMs { currentDurationMs = effectiveDurationMs }
+            if effectiveDurationMs > 0 { armedDurationTrackID = song.queueEntryId }
             // The listen starts when it's heard, not when the row was restored paused (Android
             // stamps listenBrainzStartMs on the first play too).
             startedAtMs = Int64(Date().timeIntervalSince1970 * 1_000)
-            Task { await tracker.noteStarted(song: song, durationMs: durationMs > 0 ? durationMs : nil) }
+            Task { await tracker.noteStarted(song: song, durationMs: effectiveDurationMs > 0 ? effectiveDurationMs : nil) }
             submitListenBrainzPlayingNow(song)
             return
         }
-        Task { await tracker.notePlayingChanged(isPlaying: isPlaying, song: song, durationMs: durationMs > 0 ? durationMs : nil) }
+        let needsDurationArm = durationMs > 0 && armedDurationTrackID != song.queueEntryId
+        if needsDurationArm { armedDurationTrackID = song.queueEntryId }
+        Task {
+            await tracker.notePlayingChanged(isPlaying: isPlaying, song: song, durationMs: durationMs > 0 ? durationMs : nil)
+            if needsDurationArm {
+                await tracker.updateDurationIfUnknown(
+                    song: song,
+                    durationMs: durationMs,
+                    isPlaying: isPlaying,
+                    positionMs: positionMs
+                )
+            }
+        }
+    }
+
+    func playback(progress song: Song, positionMs: Int64, durationMs: Int64, isPlaying: Bool) {
+        if durationMs > currentDurationMs { currentDurationMs = durationMs }
+        guard anyEnabled, pendingStart == nil, durationMs > 0, armedDurationTrackID != song.queueEntryId else { return }
+        armedDurationTrackID = song.queueEntryId
+        let tracker = self.tracker
+        Task {
+            await tracker.updateDurationIfUnknown(
+                song: song,
+                durationMs: durationMs,
+                isPlaying: isPlaying,
+                positionMs: positionMs
+            )
+        }
     }
 
     func playbackDidStop() {
+        pendingStart = nil
+        currentDurationMs = 0
+        armedDurationTrackID = nil
         let tracker = self.tracker
         Task { await tracker.noteStopped() }
     }
@@ -220,9 +260,10 @@ final class ScrobblingObserver: PlaybackEventObserver {
         let start = startedAtMs
         let end = start + max(endMs, 0)
         let parsedDuration = ScrobbleTiming.parseDurationSeconds(song.durationText)
+        let decodedDuration = currentDurationMs >= 1_000 ? Int(currentDurationMs / 1_000) : nil
         let durationSeconds = parsedDuration > 0 ? parsedDuration : nil
         let timestamp = start / 1_000
-        Task {
+        Task { [durationSeconds = durationSeconds ?? decodedDuration] in
             let state = await gate.snapshot()
             guard state.listenBrainzToken == token else { return }
             let outcome = await client.submitFinishedOutcome(
@@ -549,8 +590,13 @@ final class WidgetSnapshotObserver: PlaybackEventObserver {
     private let defaults: UserDefaults?
     private let reloadsWidgets: Bool
     private var lastArtworkURL: String?
+    private var savedArtworkURL: String?
     private(set) var lastWritten: NowPlayingSnapshot?
     private var queueShapeTracker: ChangeTracker?
+    private var pipelineStatusTracker: ChangeTracker?
+    private var pendingReloadTask: Task<Void, Never>?
+    /// Gates snapshot writes until playback has actually started in the current session.
+    var shouldPublish: () -> Bool = { true }
 
     init(player: PlayerController, defaults: UserDefaults? = NowPlayingSnapshot.sharedDefaults, reloadsWidgets: Bool = true) {
         self.player = player
@@ -565,6 +611,10 @@ final class WidgetSnapshotObserver: PlaybackEventObserver {
         // which buttons are dimmed) but aren't playback events, so they are watched here.
         queueShapeTracker = ChangeTracker.track({ [weak player] in QueueShape(player) }, initial: false) { [weak self] _ in
             guard let self, self.player?.currentSong != nil else { return }
+            self.write()
+        }
+        pipelineStatusTracker = ChangeTracker.track({ [weak player] in player?.pipelineStatus }, initial: false) { [weak self] _ in
+            guard let self else { return }
             self.write()
         }
     }
@@ -587,19 +637,40 @@ final class WidgetSnapshotObserver: PlaybackEventObserver {
     }
 
     /// The snapshot for what `player` is doing now; nil with nothing current.
-    static func snapshot(of player: PlayerController, playing: Bool? = nil, now: Date = Date()) -> NowPlayingSnapshot? {
+    static func snapshot(
+        of player: PlayerController,
+        playing: Bool? = nil,
+        now: Date = Date(),
+        positionMsOverride: Int64? = nil,
+        durationMsOverride: Int64? = nil
+    ) -> NowPlayingSnapshot? {
         guard let song = player.currentSong else { return nil }
         let repeatMode: String = switch player.repeatMode {
         case .off: "OFF"
         case .all: "ALL"
         case .one: "ONE"
         }
+        let route = AudioOutputStatus.shared.current
+        let outputName = (route.routeKind == .phone || route.deviceName == "System default")
+            ? "Phone speaker"
+            : route.deviceName
+        let (statusString, statusMessage): (String, String?) = switch player.pipelineStatus {
+        case .idle: ("idle", nil)
+        case .resolving: ("resolving", SharedStrings.widgetTrackLoading)
+        case .buffering: ("buffering", SharedStrings.widgetBuffering)
+        case .playing: ("playing", nil)
+        case .paused: ("paused", nil)
+        case .ended: ("ended", nil)
+        case .failed(let message): ("failed", message.isEmpty ? SharedStrings.widgetTrackUnavailable : message)
+        }
+        let effectiveDurationMs = durationMsOverride ?? Int64(max(player.duration, 0) * 1_000)
+        let effectivePositionMs = positionMsOverride ?? Int64(max(player.position, 0) * 1_000)
         return NowPlayingSnapshot(
             videoId: song.videoId,
             title: song.title,
             artist: song.artist,
             albumName: song.albumName,
-            artworkURL: song.artworkAt(ArtworkSize.card),
+            artworkURL: song.artworkAt(ArtworkSize.player),
             artworkFileName: nil,
             isPlaying: playing ?? player.playWhenReady,
             isLiked: player.likeStatus(of: song) == .like,
@@ -607,57 +678,178 @@ final class WidgetSnapshotObserver: PlaybackEventObserver {
             repeatMode: repeatMode,
             hasNext: player.hasNext,
             hasPrevious: player.hasPrevious,
-            positionMs: Int64(player.position * 1_000),
-            durationMs: Int64(player.duration * 1_000),
-            updatedAt: now
+            positionMs: effectivePositionMs,
+            durationMs: effectiveDurationMs,
+            updatedAt: now,
+            outputName: outputName,
+            playbackStatus: statusString,
+            statusMessage: statusMessage,
+            isExplicit: song.isExplicit
         )
     }
 
-    func write(playing: Bool? = nil) {
+    func write(playing: Bool? = nil, positionMsOverride: Int64? = nil, durationMsOverride: Int64? = nil) {
         guard let player else { return }
-        guard var snapshot = Self.snapshot(of: player, playing: playing) else {
-            NowPlayingSnapshot.clear(from: defaults)
-            lastWritten = nil
-            reload()
+        guard shouldPublish() else {
+            if lastWritten != nil || NowPlayingSnapshot.load(from: defaults) != nil {
+                clearSnapshot(reloadWidgets: true)
+            }
             return
         }
+        guard var snapshot = Self.snapshot(
+            of: player,
+            playing: playing,
+            positionMsOverride: positionMsOverride,
+            durationMsOverride: durationMsOverride
+        ) else {
+            clearSnapshot(reloadWidgets: true)
+            return
+        }
+        let artworkChanged: Bool
         if snapshot.artworkURL == lastArtworkURL, let previous = lastWritten?.artworkFileName {
             snapshot.artworkFileName = previous
+            artworkChanged = false
         } else {
+            artworkChanged = snapshot.artworkURL != nil
+            // Keep the previous cover file active during the async fetch so WidgetKit never flashes placeholder grey.
+            if artworkChanged, let previous = lastWritten?.artworkFileName {
+                snapshot.artworkFileName = previous
+            }
             saveArtwork(snapshot.artworkURL)
         }
         snapshot.save(to: defaults)
         let changedVisibly = lastWritten.map { !$0.sameFace(as: snapshot) } ?? true
         lastWritten = snapshot
-        if changedVisibly { reload() }
+        if changedVisibly {
+            if artworkChanged {
+                // Coalesce so artwork download can complete into ONE timeline reload instead of two back-to-back calls.
+                scheduleReload()
+            } else {
+                reloadImmediately()
+            }
+        }
     }
 
-    private func reload() {
+    /// Clears any published widget snapshot and artwork so widgets return to their idle state.
+    func clearSnapshot(reloadWidgets: Bool = true) {
+        pendingReloadTask?.cancel()
+        pendingReloadTask = nil
+        NowPlayingSnapshot.clear(from: defaults)
+        if reloadsWidgets {
+            NowPlayingSnapshot.clearArtwork()
+        }
+        lastArtworkURL = nil
+        savedArtworkURL = nil
+        lastWritten = nil
+        if reloadWidgets {
+            reloadImmediately()
+        }
+    }
+
+    /// Forces an immediate widget write + timeline reload (used on backgrounding / manual refresh).
+    func flushReload() {
+        guard shouldPublish() else {
+            clearSnapshot(reloadWidgets: true)
+            return
+        }
+        write()
+        reloadImmediately()
+    }
+
+    private func scheduleReload() {
         guard reloadsWidgets else { return }
+        pendingReloadTask?.cancel()
+        pendingReloadTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(350))
+            } catch {
+                return
+            }
+            guard let self else { return }
+            self.pendingReloadTask = nil
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+    }
+
+    private func reloadImmediately() {
+        guard reloadsWidgets else { return }
+        pendingReloadTask?.cancel()
+        pendingReloadTask = nil
         WidgetCenter.shared.reloadAllTimelines()
     }
 
     /// Copies the cover into the App Group, then writes the snapshot again pointing at it.
     private func saveArtwork(_ raw: String?) {
         lastArtworkURL = raw
-        guard let raw, let url = URL(string: raw), let container = NowPlayingSnapshot.containerURL else { return }
+        guard let raw, let url = URL(string: raw), let container = NowPlayingSnapshot.containerURL else {
+            savedArtworkURL = nil
+            return
+        }
         Task { [weak self] in
             guard let image = await ArtworkImageCache.shared.image(for: url),
-                  let data = image.jpegData(compressionQuality: 0.85) else { return }
+                  let data = Self.encodedWidgetArtworkData(from: image) else {
+                self?.dropStaleArtwork(for: raw)
+                return
+            }
             // Checked before the file is touched: after a quick skip an older cover can arrive
             // after the newer one, and must not overwrite the single shared file under it.
-            guard let self, self.lastArtworkURL == raw, var snapshot = self.lastWritten else { return }
+            guard let self, self.shouldPublish(), self.lastArtworkURL == raw, var snapshot = self.lastWritten else { return }
             let file = container.appending(path: NowPlayingSnapshot.artworkFileName)
             guard (try? data.write(to: file, options: .atomic)) != nil else { return }
+            self.savedArtworkURL = raw
             snapshot.artworkFileName = NowPlayingSnapshot.artworkFileName
             snapshot.save(to: self.defaults)
             self.lastWritten = snapshot
-            self.reload()
+            self.reloadImmediately()
+            self.preloadNextArtwork()
+        }
+    }
+
+    /// The new song's cover didn't load: the last song's, kept up while it was fetched, comes down.
+    private func dropStaleArtwork(for raw: String) {
+        guard shouldPublish(), lastArtworkURL == raw, savedArtworkURL != raw,
+              var snapshot = lastWritten, snapshot.artworkFileName != nil else { return }
+        snapshot.artworkFileName = nil
+        snapshot.save(to: defaults)
+        lastWritten = snapshot
+        reloadImmediately()
+    }
+
+    private static func encodedWidgetArtworkData(from image: UIImage, maxPixels: CGFloat = 600) -> Data? {
+        let w = image.size.width * image.scale
+        let h = image.size.height * image.scale
+        let longest = max(w, h)
+        let sized: UIImage
+        if longest > maxPixels, w > 0, h > 0 {
+            let ratio = maxPixels / longest
+            let target = CGSize(width: (w * ratio).rounded(), height: (h * ratio).rounded())
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = true
+            format.preferredRange = .standard
+            sized = UIGraphicsImageRenderer(size: target, format: format).image { _ in
+                image.draw(in: CGRect(origin: .zero, size: target))
+            }
+        } else {
+            sized = image
+        }
+        return sized.jpegData(compressionQuality: 0.88)
+    }
+
+    /// Pre-warms the next queued track's full-res cover into ArtworkImageCache so skips switch seamlessly.
+    private func preloadNextArtwork() {
+        guard let player, player.songs.indices.contains(player.currentIndex + 1) else { return }
+        let nextSong = player.songs[player.currentIndex + 1]
+        guard let raw = nextSong.artworkAt(ArtworkSize.player), let nextURL = URL(string: raw) else { return }
+        Task(priority: .utility) {
+            _ = await ArtworkImageCache.shared.image(for: nextURL)
         }
     }
 
     func playback(didStart song: Song, durationMs: Int64, isPlaying: Bool, previous: Song?, previousListened: Bool, previousPositionMs: Int64) {
-        write(playing: isPlaying)
+        // When skipping to a new track, engine.position can briefly carry the outgoing item's end position until the first checkpoint arrives.
+        let resetPosition: Int64? = (previous != nil && previous?.videoId != song.videoId) ? 0 : nil
+        write(playing: isPlaying, positionMsOverride: resetPosition, durationMsOverride: durationMs > 0 ? durationMs : nil)
     }
 
     func playback(didSwapTo song: Song) {
@@ -669,11 +861,27 @@ final class WidgetSnapshotObserver: PlaybackEventObserver {
     }
 
     func playback(progress song: Song, positionMs: Int64, durationMs: Int64, isPlaying: Bool) {
-        // Position only: saved for extrapolation, but not worth a widget reload.
-        guard let player, var snapshot = Self.snapshot(of: player, playing: isPlaying) else { return }
+        guard shouldPublish() else { return }
+        let now = Date()
+        guard let player, var snapshot = Self.snapshot(
+            of: player,
+            playing: isPlaying,
+            now: now,
+            positionMsOverride: positionMs,
+            durationMsOverride: durationMs > 0 ? durationMs : nil
+        ) else { return }
         snapshot.artworkFileName = lastWritten?.artworkFileName
+        let jumped: Bool = {
+            guard let prev = lastWritten, prev.videoId == snapshot.videoId else { return true }
+            let elapsed = prev.isPlaying ? max(0, now.timeIntervalSince(prev.updatedAt)) : 0
+            let expectedMs = min(prev.durationMs, max(0, prev.positionMs + Int64(elapsed * 1_000)))
+            return abs(expectedMs - positionMs) > 1_500 || prev.isPlaying != snapshot.isPlaying
+        }()
         snapshot.save(to: defaults)
         lastWritten = snapshot
+        if jumped {
+            scheduleReload()
+        }
     }
 
     func playback(didChangeLike status: LikeStatus, song: Song) {
@@ -681,7 +889,7 @@ final class WidgetSnapshotObserver: PlaybackEventObserver {
     }
 
     func playbackDidStop() {
-        write()
+        clearSnapshot(reloadWidgets: true)
     }
 }
 
@@ -689,7 +897,9 @@ private extension NowPlayingSnapshot {
     /// Whether two snapshots draw the same widget (position aside).
     func sameFace(as other: NowPlayingSnapshot) -> Bool {
         videoId == other.videoId && isPlaying == other.isPlaying && isLiked == other.isLiked
-            && artworkFileName == other.artworkFileName && shuffleEnabled == other.shuffleEnabled
-            && repeatMode == other.repeatMode && hasNext == other.hasNext && hasPrevious == other.hasPrevious
+            && isExplicit == other.isExplicit && artworkFileName == other.artworkFileName
+            && shuffleEnabled == other.shuffleEnabled && repeatMode == other.repeatMode
+            && hasNext == other.hasNext && hasPrevious == other.hasPrevious
+            && playbackStatus == other.playbackStatus && outputName == other.outputName
     }
 }

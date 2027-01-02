@@ -2,6 +2,7 @@ import BitChordCore
 import Downloads
 import InnerTube
 import SwiftUI
+import UIKit
 
 // The trailing items of MainActivity.kt's FrostedTopBar (the `actions` block, ~lines 3090–3200),
 // placed by RootTabView on every page of every tab: the update arrow (Home's own page only, while
@@ -38,6 +39,19 @@ struct TopBarPlacement: Equatable {
         showsItems && tab == .home && route == nil
     }
 
+    /// These pages place the account photo themselves, after their own buttons.
+    var hasLocalFolderToolbar: Bool {
+        switch route {
+        case .folder, .networkLibrary, .offlineBackup: true
+        default: false
+        }
+    }
+
+    var isPlaylist: Bool {
+        if case .playlist = route { return true }
+        return false
+    }
+
     enum SortButton: Equatable {
         case songs(browseId: String)
         case library
@@ -51,8 +65,8 @@ struct TopBarPlacement: Equatable {
         case .album(let browseId, _), .playlist(let browseId, _):
             let hasOwnControl = LocalBrowseID.isLocal(browseId) && !browseId.hasPrefix(LocalBrowseID.playlistPrefix)
             return hasOwnControl ? nil : .songs(browseId: browseId)
-        case .libraryShowAll:
-            return .library
+        case .libraryShowAll(let browseId, _):
+            return LibraryShelves.isSortable(browseId) ? .library : nil
         default:
             return nil
         }
@@ -72,36 +86,119 @@ private struct AppTopBarItems: ViewModifier {
 
     func body(content: Content) -> some View {
         let update = placement.showsUpdate ? AppUpdateNotice.shared.available : nil
-        content.toolbar {
-            if let update {
-                ToolbarItem(placement: .topBarTrailing) {
-                    TopBarUpdateButton(version: update.version)
-                }
-                // Its own glass, rather than one capsule with the photo.
-                if #available(iOS 26, *) {
-                    ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                }
+        content
+            .background {
+                TopBarNavigationRedraw(
+                    playerPresented: router.nowPlaying.isPresented,
+                    sheetPresented: router.sheet != nil,
+                    showsAccount: placement.showsItems
+                )
             }
-            if placement.showsItems {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    if placement.showsHistory {
-                        Button {
-                            router.open(.history)
-                        } label: {
-                            Image(systemName: AppSymbol.history)
+            .toolbar {
+                if let update {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        TopBarUpdateButton(version: update.version)
+                    }
+                    // Its own glass, rather than one capsule with the photo.
+                    if #available(iOS 26, *) {
+                        ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                    }
+                }
+                if placement.showsItems {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        if placement.showsHistory {
+                            Button {
+                                router.open(.history)
+                            } label: {
+                                Image(systemName: AppSymbol.history)
+                            }
+                            .accessibilityLabel(L10n.listeningHistory)
+                            .accessibilityIdentifier("topBar.history")
                         }
-                        .accessibilityLabel(L10n.listeningHistory)
-                        .accessibilityIdentifier("topBar.history")
+                        switch placement.sortButton {
+                        case .songs(let browseId):
+                            SongSortButton(browseId: browseId, isPlaylist: placement.isPlaylist)
+                        case .library: LibrarySortButton()
+                        case nil: EmptyView()
+                        }
+                        TopBarDownloadButton()
                     }
-                    switch placement.sortButton {
-                    case .songs(let browseId): SongSortButton(browseId: browseId)
-                    case .library: LibrarySortButton()
-                    case nil: EmptyView()
+                }
+                if (placement.route == nil || placement.showsItems) && !placement.hasLocalFolderToolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        TopBarAccountButton()
+                            .opacity(placement.showsItems ? 1 : 0)
+                            .allowsHitTesting(placement.showsItems)
+                            .accessibilityHidden(!placement.showsItems)
                     }
-                    TopBarDownloadButton()
-                    TopBarAccountButton()
                 }
             }
+    }
+}
+
+/// Forces UIKit's `UINavigationBar` to lay out trailing bar items after route pops, tab switches,
+/// and `.fullScreenCover` dismissals (with `.presentationBackground(.clear)`, UIKit does not fire
+/// `viewDidAppear` on the presenting navigation controller when closing Now Playing).
+private struct TopBarNavigationRedraw: UIViewControllerRepresentable {
+    let playerPresented: Bool
+    let sheetPresented: Bool
+    let showsAccount: Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        let wasPresented = context.coordinator.wasPlayerPresented
+        let wasSheet = context.coordinator.wasSheetPresented
+        let couldShowAccount = context.coordinator.wasShowingAccount
+        context.coordinator.wasPlayerPresented = playerPresented
+        context.coordinator.wasSheetPresented = sheetPresented
+        context.coordinator.wasShowingAccount = showsAccount
+
+        let coverJustClosed = wasPresented && !playerPresented
+        let sheetJustClosed = wasSheet && !sheetPresented
+        let accountRestored = !couldShowAccount && showsAccount
+        if coverJustClosed || sheetJustClosed || accountRestored {
+            controller.scheduleRedraw()
+        }
+    }
+
+    final class Coordinator {
+        var wasPlayerPresented = false
+        var wasSheetPresented = false
+        var wasShowingAccount = true
+    }
+
+    final class Controller: UIViewController {
+        private var pendingWork: [DispatchWorkItem] = []
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            redrawNow()
+        }
+
+        func scheduleRedraw() {
+            cancelPending()
+            redrawNow()
+            for delay in [0.06, 0.25] {
+                let work = DispatchWorkItem { [weak self] in
+                    self?.redrawNow()
+                }
+                pendingWork.append(work)
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+            }
+        }
+
+        private func cancelPending() {
+            for work in pendingWork { work.cancel() }
+            pendingWork.removeAll()
+        }
+
+        private func redrawNow() {
+            guard let navBar = navigationController?.navigationBar else { return }
+            navBar.setNeedsLayout()
+            navBar.layoutIfNeeded()
         }
     }
 }
@@ -131,7 +228,7 @@ private struct TopBarUpdateButton: View {
 /// profile's own photo — or a person glyph on a filled circle while signed out or before the photo
 /// is known, so the target never disappears.
 ///
-/// Tapping it signed in opens the account/profile selector; signed out it opens Settings, where the
+/// Tapping it signed in opens the account menu; signed out it opens Settings, where the
 /// account lives. A vertical swipe on it steps to the next (down) or previous (up) profile; at
 /// either end it nudges and springs back. VoiceOver reaches the same through adjustable actions.
 struct TopBarAccountButton: View {
@@ -139,27 +236,35 @@ struct TopBarAccountButton: View {
     @Environment(AppRouter.self) private var router
     @State private var nudge: CGFloat = 0
 
-    /// Android `AVATAR_SIZE`.
-    static let avatarSize: CGFloat = 28
+    /// Android's `AVATAR_SIZE` is 28; in iOS 26's glass circle the photo nearly fills it, as in
+    /// Apple's own apps.
+    private static var avatarSize: CGFloat {
+        if #available(iOS 26, *) { 36 } else { 28 }
+    }
+
+    /// What iOS 26's bar adds on each side of a button's label. Taken off again, its glass is a
+    /// 44 pt circle around the photo rather than an oval.
+    private static var barPadding: CGFloat {
+        if #available(iOS 26, *) { 10 } else { 0 }
+    }
 
     var body: some View {
         let identity = AccountIdentity(model.accounts)
-        AccountAvatar(url: identity.signedIn ? identity.account?.thumbnailUrl : nil, size: Self.avatarSize)
-            .frame(width: 44, height: 44)
-            .contentShape(Rectangle())
-            .offset(y: nudge)
-            .onTapGesture { tap(signedIn: identity.signedIn) }
-            .gesture(
+        Group {
+            if identity.signedIn {
+                AccountMenu(identity: identity) { photo(identity) }
+            } else {
+                Button { router.openSettings() } label: { photo(identity) }
+            }
+        }
+            .simultaneousGesture(
                 DragGesture(minimumDistance: 8)
                     .onEnded { value in
                         guard let forward = AvatarSwipe.direction(forVerticalDrag: value.translation.height) else { return }
                         step(forward: forward)
                     }
             )
-            .accessibilityElement()
             .accessibilityLabel(L10n.switchAccount)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { tap(signedIn: identity.signedIn) }
             .accessibilityAdjustableAction { direction in
                 switch direction {
                 case .increment: step(forward: true)
@@ -170,13 +275,12 @@ struct TopBarAccountButton: View {
             .accessibilityIdentifier("topBar.account")
     }
 
-    private func tap(signedIn: Bool) {
-        if signedIn {
-            Task { await model.accounts.loadChannels() }
-            router.present(.profileSwitcher)
-        } else {
-            router.open(.settings)
-        }
+    private func photo(_ identity: AccountIdentity) -> some View {
+        AccountAvatar(url: identity.signedIn ? identity.account?.thumbnailUrl : nil, size: Self.avatarSize)
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+            .padding(.horizontal, -Self.barPadding)
+            .offset(y: nudge)
     }
 
     private func step(forward: Bool) {

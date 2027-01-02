@@ -82,10 +82,14 @@ extension UIHostingController {
             .first { $0.window != nil && $0.line.text == text && $0.style.room == LyricsPanelMetrics.glowRoom }
     }
 
-    /// Where the line being sung rests, down from the panel's top: a quarter of the way down the list.
+    /// Where the line being sung rests, down from the panel's top: the panel's own follow top for
+    /// the list's height on screen.
     var lyricsRestTop: CGFloat {
-        let list = view.lyricsDescendants(of: UIScrollView.self).map(\.bounds.height).max() ?? 0
-        return max(30, (list * 0.25).rounded())
+        guard let list = view.lyricsDescendants(of: UIScrollView.self).map(\.bounds.height).max() else {
+            XCTFail("the lyrics panel has no list on screen")
+            return 0
+        }
+        return LyricsPanelMetrics.followTop(viewport: list)
     }
 
     /// The window-space tops of the rows showing `texts`, sampled every few milliseconds for

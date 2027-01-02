@@ -217,6 +217,19 @@ final class DiscordAccountTests: XCTestCase {
         XCTAssertNil(empty)
     }
 
+    func testAServerErrorIsNotARejectedToken() async throws {
+        let stub = URLProtocolStub()
+        stub.register(host: "discord.com", path: "/api/v9/users/@me", response: .status(503))
+        do {
+            _ = try await DiscordAccountService.lookUpUser(session: stub.makeSession(), token: "TOKEN")
+            XCTFail("a failing server says nothing about the token")
+        } catch {}
+        let refusing = URLProtocolStub()
+        refusing.register(host: "discord.com", path: "/api/v9/users/@me", response: .status(401))
+        let refused = try await DiscordAccountService.lookUpUser(session: refusing.makeSession(), token: "BAD")
+        XCTAssertNil(refused)
+    }
+
     func testExternalAssetUpload() async throws {
         let stub = URLProtocolStub()
         stub.register(host: "discord.com", path: "/api/v9/applications/123/external-assets", response: .json(
@@ -246,9 +259,9 @@ final class DiscordAccountTests: XCTestCase {
 
     func testRpcImageResolutionAndCache() async {
         let cache = DiscordArtworkCache()
-        var fetches = 0
+        let fetches = AttemptCounter()
         let resolve: @Sendable (String) async -> String? = { _ in
-            fetches += 1
+            fetches.record()
             return "mp:up/1"
         }
         let image = DiscordRpcImage.external("https://artwork/x.jpg")
@@ -256,7 +269,7 @@ final class DiscordAccountTests: XCTestCase {
         XCTAssertEqual(first, "mp:up/1")
         let second = await image.resolve(cache: cache, resolveExternal: resolve)
         XCTAssertEqual(second, "mp:up/1")
-        XCTAssertEqual(fetches, 1, "second resolve must hit the cache, not the network")
+        XCTAssertEqual(fetches.value, 1, "second resolve must hit the cache, not the network")
         let discord = await DiscordRpcImage.discord("up/2").resolve(cache: cache, resolveExternal: resolve)
         XCTAssertEqual(discord, "mp:up/2")
     }

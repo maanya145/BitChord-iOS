@@ -20,6 +20,7 @@ final class DownloadsScreenTests: XCTestCase {
 
         let state = LocalMusicState(isDownloads: true)
         let listed = service.songs(in: .downloads)
+        guard listed.count == 4 else { return XCTFail("Expected four downloads, found \(listed.count)") }
         // Hold the first row to start selecting, then tap two more.
         XCTAssertTrue(state.hold(listed[0], fromDrillDown: false))
         XCTAssertTrue(state.tap(listed[1]))
@@ -135,16 +136,47 @@ final class DownloadsScreenTests: XCTestCase {
         XCTAssertEqual(state.takeSelection(from: [other, shared]).map(\.videoId), ["o", "s"], "in list order")
     }
 
-    /// Render smoke test: the Downloads folder hosted in a navigation stack, with its search field,
-    /// tabs and every row drawn; the Albums tab and grid view draw too.
+    func testDeselectingAnAlbumKeepsTheSongsPickedOneByOne() throws {
+        let picked = DownloadsFixtures.song("p", "Picked")
+        let inAlbum = DownloadsFixtures.song("s", "In album")
+        let album = try XCTUnwrap(LocalLibraryListing.albums(in: [picked, inAlbum], collections: [
+            DownloadedCollection(id: "1", title: "Album", subtitle: "", thumbnailUrl: nil, playlist: false, songs: [inAlbum]),
+        ]).first { $0.key == "asked:1" })
+        let state = LocalMusicState(isDownloads: true)
+        XCTAssertTrue(state.hold(picked, fromDrillDown: false))
+        state.tap(album)
+        XCTAssertEqual(state.selectedIds, ["p", "s"])
+        state.tap(album)
+        XCTAssertEqual(state.selectedIds, ["p"])
+        XCTAssertTrue(state.isSelecting)
+    }
+
+    func testASongRemovedFromLocalMusicLeavesTheOpenAlbum() throws {
+        let songs = [DownloadsFixtures.song("a", "A", album: "X"), DownloadsFixtures.song("b", "B", album: "X")]
+        let state = LocalMusicState(isDownloads: false)
+        state.tap(try XCTUnwrap(LocalLibraryListing.albums(in: songs, collections: []).first))
+        state.refreshSelection(available: [songs[0]])
+        XCTAssertEqual(state.drillDown?.songs.map(\.videoId), ["a"])
+        XCTAssertEqual(state.drillDown?.isArtist, false, "an album without a cover is still an album")
+        state.refreshSelection(available: [])
+        XCTAssertFalse(state.inDrillDown)
+    }
+
+    /// Populated folders expose their tabs and keep the search field behind the toolbar button.
     func testTheDownloadsScreenRendersItsTabsAndRows() async throws {
+        await enableAccessibilityTree()
         let library = makeTestDownloadLibrary(self)
         _ = try await importTones(3, into: library, test: self)
         let service = FakeDownloadsService(library: library)
         let (model, _) = makeDownloadsTestModel(self, service: service)
 
-        let controller = await host(DownloadsScreen(), model: model, settle: 0.8)
+        let controller = await host(DownloadsScreen(), model: model, inScene: true, settle: 0.8)
         assertDrew(controller)
+        let tabs: Set<String> = ["downloads.tab.songs", "downloads.tab.artists", "downloads.tab.albums"]
+        await waitUntil("Downloads offers its tabs and search button") {
+            tabs.union(["downloads.searchToggle"]).isSubset(of: controller.view.renderedIdentifiers)
+        }
+        XCTAssertFalse(controller.view.renderedIdentifiers.contains("downloads.search"))
         XCTAssertEqual(service.folderReads.first, .downloads, "the page read its folder when it appeared")
         let listing = LocalMusicListing(songs: service.songs(in: .downloads), collections: [], sort: model.settings.downloadedMusicSort, query: "")
         XCTAssertEqual(listing.songs.map(\.title), ["Tone 1", "Tone 2", "Tone 3"])
@@ -152,8 +184,11 @@ final class DownloadsScreenTests: XCTestCase {
         model.settings.downloadedMusicViewType = .grid
         let grid = await host(DownloadsScreen(), model: model, colorScheme: .light, settle: 0.8)
         assertDrew(grid)
-        let local = await host(DownloadsScreen(folder: .localMusic), model: model, settle: 0.6)
+        let local = await host(DownloadsScreen(folder: .localMusic), model: model, inScene: true, settle: 0.6)
         assertDrew(local)
+        await waitUntil("Local Music offers its own additional tabs") {
+            tabs.union(["downloads.tab.playlists", "downloads.tab.folders"]).isSubset(of: local.view.renderedIdentifiers)
+        }
         XCTAssertTrue(service.folderReads.contains(.localMusic))
     }
 

@@ -45,6 +45,17 @@ final class DiscordPresenceScreenTests: XCTestCase {
         XCTAssertEqual(DiscordCard.accountSubtitle(settings), "@maya")
     }
 
+    func testATokenCheckThatNeverReachedDiscordIsNotARejection() async {
+        let settings = makeAccountTestSettings()
+        do {
+            _ = try await DiscordTokenCheck.verifyAndSave("good", settings: settings) { _ in throw URLError(.notConnectedToInternet) }
+            XCTFail("an unanswered check must not read as refused")
+        } catch {
+            XCTAssertEqual(BrowseErrorText.friendly(error), L10n.noInternetConnection)
+        }
+        XCTAssertEqual(settings.discordToken, "")
+    }
+
     func testTheWebLoginReadsTheTokenOnlyOnceTheSignInFlowIsLeft() {
         XCTAssertFalse(DiscordLogin.isSignedIn(URL(string: "https://discord.com/login")))
         XCTAssertFalse(DiscordLogin.isSignedIn(URL(string: "https://discord.com/register")))

@@ -58,7 +58,7 @@ public final class LyricsRepository: Sendable {
     private let recordings = LyricsISRCMemory(capacity: 100)
 
     /// - Parameters:
-    ///   - session: the session every built-in provider uses.
+    ///   - session: the session built-in providers use, except the verified BetterLyrics stream.
     ///   - innerTube: the client the two YouTube sources use; an anonymous
     ///     `LyricsWebRemixClient` on `session` by default.
     ///   - overrides: providers to use instead of the built-in ones, by source.
@@ -80,6 +80,7 @@ public final class LyricsRepository: Sendable {
             .biniLyrics: bini,
             .betterLyrics: BetterLyricsProvider(endpoint: .apple, session: session),
             .betterLyricsPortato: BetterLyricsProvider(endpoint: .portato, session: session),
+            .spicyLyrics: SpicyLyricsProvider(),
             .lyricsPlus: LyricsPlusProvider(session: session),
             .simpMusic: SimpMusicProvider(session: session),
             .unison: UnisonProvider(session: session),
@@ -240,7 +241,8 @@ public final class LyricsRepository: Sendable {
                 return nil
             }
             if let isrc = answer?.isrc { recordings[LyricsISRCMemory.key(videoId: request.videoId, durationMs: request.durationMs)] = isrc }
-            let found = answer.flatMap { $0.lines.isInstrumentalNotice ? nil : Self.result(source, $0.lines, machineTimed: $0.machineTimed) }
+            var found = answer.flatMap { $0.lines.isInstrumentalNotice ? nil : Self.result(source, $0.lines, machineTimed: $0.machineTimed) }
+            found?.spicyCredit = answer?.spicyCredit
             lyricsLog.debug("\(source.rawValue, privacy: .public): \(found.map { "\($0.lines.count) lines, word-synced \($0.isWordSynced)" } ?? "miss", privacy: .public)")
             await onEvent?(.finished(source, found))
             return found

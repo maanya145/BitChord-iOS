@@ -83,6 +83,20 @@ final class RemoteCoverLoaderTests: XCTestCase {
         XCTAssertEqual(CoverServer.requests(for: URL(string: cover)!), 2, "the refused page is not remembered")
     }
 
+    func testACoverThatFailedOnceIsFetchedAgain() async throws {
+        let cover = "https://dav.test/\(UUID().uuidString)/fails-once.jpg"
+        let loader = RemoteCoverLoader(directory: makeTemporaryDirectory(self), session: CoverServer.session())
+        let song = Song(videoId: WebDavConfig.idFor(fileUrl: "https://dav.test/music/f.flac"), title: "F", artist: "",
+                        thumbnailUrl: cover)
+        let access = RemoteLibraryAccess(smbClient: nil, smbShare: "",
+                                         webdav: WebDavCredentials(url: "https://dav.test", username: "me", password: "pw"),
+                                         settingsKey: "dav")
+        let failed = await loader.coverURL(for: song, access: access)
+        XCTAssertNil(failed)
+        let found = await loader.coverURL(for: song, access: access)
+        XCTAssertEqual(found?.isFileURL, true, "the server was only busy")
+    }
+
     /// A header that passes the type check but has no picture behind it. Kept, it would be served
     /// as the cover for good; the cache deletes its own copy of such a file and downloads it again.
     func testADamagedImageIsNotKeptAsTheCover() async throws {

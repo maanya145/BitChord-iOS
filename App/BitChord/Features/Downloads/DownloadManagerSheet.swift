@@ -1,36 +1,92 @@
 import BitChordCore
 import Downloads
+import PlaybackQueue
 import SwiftUI
 
-/// Ports ui/components/DownloadManagerSheet.kt: every track asked for this sitting, what became of
-/// it, and a way out of the ones still going.
-///
-/// A list rather than a single line because the thing being reported on is a batch: forty tracks
-/// were asked for, which of them arrived. Rows carry the cover, the title and the credit, because a
-/// batch download is precisely when a user can't tell from a name whether the right thing is being
-/// fetched. Closing the sheet marks the batch seen, which is what takes the top-bar indicator down.
-struct DownloadManagerSheet: View {
+/// Full-screen pushed Download Manager matching Android's queue view: top bar back + profile
+/// circles, summary strip + edge-to-edge progress, pure systemBackground track list, and mini-player clearance.
+struct DownloadManagerScreen: View {
     @Environment(AppModel.self) private var model
+    @Environment(PlayerController.self) private var player
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         let context = DownloadsContext.shared(for: model)
-        DownloadManagerList(session: context.service.session,
-                            waitingForWiFi: context.service.isWaitingForWiFi,
-                            onCancel: { context.service.cancelDownload($0) },
-                            onRetry: { context.service.retryDownload($0) },
-                            onClose: { dismiss() })
-            .onDisappear { context.service.session.markSeen() }
+        let session = context.service.session
+        DownloadManagerList(
+            session: session,
+            waitingForWiFi: context.service.isWaitingForWiFi,
+            onCancel: { context.service.cancelDownload($0) },
+            onRetry: { context.service.retryDownload($0) },
+            onRetryAll: { context.service.retryAllFailedDownloads() },
+            onClear: { context.service.clearDownloadSession() },
+            onClose: { dismiss() },
+            showsTitleHeader: false,
+            specsForSong: { context.service.downloadSpecs(for: $0) },
+            onPlay: { song in
+                Haptics.shared.play(.tap)
+                _ = player.play([song])
+            }
+        )
+        .background(Color(.systemBackground))
+        .collectionsListBottomInset()
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
+        .onDisappear { session.markSeen() }
+        .accessibilityIdentifier("screen.downloadManager")
     }
 }
 
-/// The sheet's body, over a session and the two row actions (so it can be drawn in tests).
+/// Modal sheet wrapper kept for callers/tests referencing `.downloadManager`.
+struct DownloadManagerSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(PlayerController.self) private var player
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let context = DownloadsContext.shared(for: model)
+        let session = context.service.session
+        DownloadManagerList(
+            session: session,
+            waitingForWiFi: context.service.isWaitingForWiFi,
+            onCancel: { context.service.cancelDownload($0) },
+            onRetry: { context.service.retryDownload($0) },
+            onRetryAll: { context.service.retryAllFailedDownloads() },
+            onClear: { context.service.clearDownloadSession() },
+            onClose: { dismiss() },
+            showsTitleHeader: true,
+            specsForSong: { context.service.downloadSpecs(for: $0) },
+            onPlay: { song in
+                Haptics.shared.play(.tap)
+                _ = player.play([song])
+            }
+        )
+        .background(Color(.systemBackground))
+        .presentationBackground(Color(.systemBackground))
+        .presentationDetents(detents(for: session.state))
+        .onDisappear { session.markSeen() }
+    }
+
+    private func detents(for state: DownloadSession.State) -> Set<PresentationDetent> {
+        let count = state.items.count
+        guard count > 0, count <= 3 else { return [.medium, .large] }
+        let base = 136 + count * 92
+        return [.height(CGFloat(min(420, base))), .large]
+    }
+}
+
+/// The queue's body, over a session and the row actions (shared by screen, sheet, and tests).
 struct DownloadManagerList: View {
     let session: DownloadSession
     var waitingForWiFi = false
     let onCancel: (String) -> Void
     let onRetry: (String) -> Void
+    var onRetryAll: (() -> Void)? = nil
+    var onClear: (() -> Void)? = nil
     let onClose: () -> Void
+    var showsTitleHeader: Bool = true
+    var specsForSong: ((Song) -> DownloadedAudioSpecs?)? = nil
+    var onPlay: ((Song) -> Void)? = nil
 
     var body: some View {
         let state = session.state
@@ -38,72 +94,113 @@ struct DownloadManagerList: View {
         let items = state.items.sorted { $0.sequence < $1.sequence }
         VStack(spacing: 0) {
             header(state, items: items)
-            // The batch's own bar, under the heading it belongs to: the per-row bars are about one
-            // track each; this one answers "how much longer".
             if state.busy {
                 ProgressView(value: state.fraction)
-                    .tint(.accentColor)
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 8)
+                    .tint(.primary)
+                    .padding(.horizontal, AppTheme.gutter)
+                    .padding(.bottom, 10)
                     .accessibilityLabel(L10n.downloadsProgress(Int(state.fraction * 100)))
                     .accessibilityIdentifier("downloadManager.progress")
             }
             Divider()
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(items) { item in
-                        DownloadManagerRow(item: item,
-                                           waitingForWiFi: waitingForWiFi,
-                                           onCancel: { onCancel(item.videoId) },
-                                           onRetry: { onRetry(item.videoId) })
+            if items.isEmpty {
+                MessageState(message: L10n.nothingDownloading)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(items) { item in
+                            DownloadManagerRow(
+                                item: item,
+                                waitingForWiFi: waitingForWiFi,
+                                onCancel: { onCancel(item.videoId) },
+                                onRetry: { onRetry(item.videoId) },
+                                specs: specsForSong?(item.song),
+                                onPlay: item.progress == .done ? onPlay.map { fn in { fn(item.song) } } : nil
+                            )
+                            if item.id != items.last?.id {
+                                Divider()
+                                    .padding(.leading, AppTheme.gutter + 60)
+                            }
+                        }
                     }
+                    .padding(.top, 4)
+                    .padding(.bottom, showsTitleHeader ? 20 : 12)
                 }
-                .padding(.bottom, 24)
+                .scrollBounceBehavior(.basedOnSize)
             }
         }
-        .padding(.top, 20)
+        .padding(.top, showsTitleHeader ? 18 : 8)
         .presentationDragIndicator(.visible)
         .environment(\.layoutDirection, LanguageBundle.layoutDirection)
         .accessibilityIdentifier("sheet.downloadManager")
     }
 
     private func header(_ state: DownloadSession.State, items: [DownloadSession.Item]) -> some View {
-        HStack(alignment: .center) {
+        HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(L10n.downloads)
-                    .font(.title3.bold())
-                    .accessibilityAddTraits(.isHeader)
+                if showsTitleHeader {
+                    Text(L10n.downloads)
+                        .font(.title3.bold())
+                        .accessibilityAddTraits(.isHeader)
+                }
                 Text(DownloadManagerSummary.text(for: state))
-                    .font(.subheadline)
+                    .font(.subheadline.weight(showsTitleHeader ? .regular : .medium))
                     .foregroundStyle(state.failed > 0 && !state.busy ? Color.red : .secondary)
                     .accessibilityIdentifier("downloadManager.summary")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if state.busy {
-                Button(L10n.cancelAll) {
-                    // Only what is still going. Cancelling a finished row would drop it from the
-                    // list, which is the one thing this sheet exists to still be showing.
+                headerAction(L10n.cancelAll, identifier: "downloadManager.cancelAll") {
                     items.filter { !$0.progress.settled }.forEach { onCancel($0.videoId) }
                 }
-                .accessibilityIdentifier("downloadManager.cancelAll")
-            } else {
-                Button(L10n.clear) {
-                    session.clear()
-                    onClose()
+            } else if !items.isEmpty {
+                HStack(spacing: 14) {
+                    if state.failed > 0 {
+                        headerAction(L10n.retry, tint: .red, identifier: "downloadManager.retryAll") {
+                            if let onRetryAll {
+                                onRetryAll()
+                            } else {
+                                items
+                                    .filter { if case .failed = $0.progress { return true }; return false }
+                                    .forEach { onRetry($0.videoId) }
+                            }
+                        }
+                    }
+                    headerAction(L10n.clear, identifier: "downloadManager.clear") {
+                        if let onClear {
+                            onClear()
+                        } else {
+                            session.clear()
+                        }
+                        onClose()
+                    }
                 }
-                .accessibilityIdentifier("downloadManager.clear")
             }
         }
-        .font(.body.weight(.semibold))
-        .padding(.leading, 20)
-        .padding(.trailing, 16)
-        .padding(.bottom, 8)
+        .padding(.horizontal, AppTheme.gutter)
+        .padding(.bottom, 10)
+    }
+
+    private func headerAction(
+        _ title: String,
+        tint: Color = .primary,
+        identifier: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(tint)
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(identifier)
     }
 }
 
-/// The one line under the heading — what state the batch as a whole is in. Counts rather than a
-/// percentage: the bar already draws the percentage, and what it can't say is that thirty-nine of
-/// forty arrived and one did not, which is the only outcome anybody needs to act on.
+/// The one line under the heading — what state the batch as a whole is in.
 enum DownloadManagerSummary {
     static func text(for state: DownloadSession.State) -> String {
         var parts: [String] = []
@@ -121,45 +218,44 @@ enum DownloadManagerSummary {
         case .queued: return DownloadNotice.queuedRowLabel(waitingForWiFi: waitingForWiFi)
         case .running(let fraction):
             return fraction > 0 ? L10n.downloadingProgress(Int(fraction * 100)) : L10n.starting
-        // Android said "Saved to Music/BitChord"; iOS keeps downloads inside the app, where the
-        // Downloads folder is the place to find them.
         case .done: return L10n.savedToDownloads
         case .failed(let reason): return reason
         }
     }
 }
 
-/// One track: its cover, what it is, and where it has got to (DownloadManagerRow).
+/// One track: its cover, what it is, where it has got to, and right-aligned status/controls.
 struct DownloadManagerRow: View {
     let item: DownloadSession.Item
-    /// The queue is holding for Wi-Fi: the queued row says so instead of a "Queued" that reads as
-    /// a stuck queue.
     var waitingForWiFi = false
     let onCancel: () -> Void
     let onRetry: () -> Void
+    var specs: DownloadedAudioSpecs? = nil
+    var onPlay: (() -> Void)? = nil
 
     private var failed: Bool {
         if case .failed = item.progress { return true }
         return false
     }
 
+    private var isDone: Bool { item.progress == .done }
+
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(alignment: failed ? .top : .center, spacing: 12) {
             ZStack {
                 ArtworkImage(song: item.song, pixels: ArtworkSize.row)
-                // A finished or failed track is stated over its own cover rather than in a fourth
-                // column: the list is scanned for the odd one out, and a mark on the artwork is what
-                // the eye lands on.
                 if item.progress.settled {
                     RoundedRectangle(cornerRadius: AppTheme.artCorner, style: .continuous)
                         .fill(.black.opacity(0.45))
-                    Image(systemName: failed ? "exclamationmark.circle" : "checkmark.circle")
-                        .font(.system(size: 18, weight: .semibold))
+                    Image(systemName: failed ? "exclamationmark.circle" : "checkmark")
+                        .font(.system(size: failed ? 18 : 16, weight: .bold))
                         .foregroundStyle(failed ? Color.red : .white)
                 }
             }
-            .frame(width: 44, height: 44)
+            .trackThumbnailFrame(isVideo: item.song.isVideo, height: 48)
+            .padding(.top, failed ? 2 : 0)
             .accessibilityHidden(true)
+
             VStack(alignment: .leading, spacing: 2) {
                 ExplicitSongTitle(song: item.song, font: .callout.weight(.semibold))
                 Text(credit)
@@ -170,16 +266,19 @@ struct DownloadManagerRow: View {
                     .padding(.top, 2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            action
+
+            trailing
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 8)
+        .padding(.horizontal, AppTheme.gutter)
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if isDone { onPlay?() }
+        }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("downloadManager.row")
     }
 
-    /// The release is worth naming where there is one: in forty rows off three albums, the credit
-    /// alone doesn't say which batch a row belongs to.
     private var credit: String {
         let parts = [item.song.artist.isEmpty ? nil : item.song.artist,
                      item.from.flatMap { $0.isEmpty || $0 == item.song.artist ? nil : $0 }].compactMap { $0 }
@@ -189,13 +288,14 @@ struct DownloadManagerRow: View {
     @ViewBuilder
     private var progress: some View {
         let status = Text(DownloadManagerSummary.status(of: item.progress, waitingForWiFi: waitingForWiFi))
-            .font(.caption.weight(.semibold))
-            .lineLimit(2)
+            .font(.caption.weight(.medium))
+            .lineLimit(3)
+            .fixedSize(horizontal: false, vertical: true)
         switch item.progress {
         case .running(let fraction):
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
                 ProgressView(value: fraction)
-                    .tint(.accentColor)
+                    .tint(.primary)
                 status.foregroundStyle(.secondary)
             }
         case .failed:
@@ -205,26 +305,51 @@ struct DownloadManagerRow: View {
         }
     }
 
-    /// One control, following the row's state: a running track can be stopped, a failed one asked
-    /// for again, and a finished one needs nothing.
     @ViewBuilder
-    private var action: some View {
+    private var trailing: some View {
         if failed {
             rowButton(symbol: "arrow.clockwise", label: L10n.retry, identifier: "downloadManager.retry", perform: onRetry)
+                .padding(.top, 2)
         } else if !item.progress.settled {
             rowButton(symbol: AppSymbol.close, label: L10n.cancel, identifier: "downloadManager.cancel", perform: onCancel)
         } else {
-            Color.clear.frame(width: 36, height: 36)
+            completedTrailing
+        }
+    }
+
+    @ViewBuilder
+    private var completedTrailing: some View {
+        let resolvedSpecs = specs ?? DownloadedAudioSpecs.fallback(for: item.song, fileURL: nil)
+        let badge = resolvedSpecs.shortBadge
+        let duration = item.song.durationText
+        if badge != nil || (duration != nil && duration?.isEmpty == false) {
+            HStack(spacing: 8) {
+                if let badge {
+                    QualityTierBadge(tier: resolvedSpecs.tier, label: badge)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                if let duration, !duration.isEmpty {
+                    Text(duration)
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+        } else {
+            Image(systemName: "play.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 28, height: 28)
+                .background(.fill.tertiary, in: Circle())
         }
     }
 
     private func rowButton(symbol: String, label: String, identifier: String, perform: @escaping () -> Void) -> some View {
         Button(action: perform) {
             Image(systemName: symbol)
-                .font(.system(size: 16, weight: .semibold))
+                .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(.secondary)
-                .frame(width: 36, height: 36)
-                .contentShape(Circle())
+                .frame(width: 30, height: 30)
+                .background(.fill.tertiary, in: Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)

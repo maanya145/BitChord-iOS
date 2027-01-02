@@ -144,6 +144,17 @@ final class ListenTogetherFlowTests: XCTestCase {
         XCTAssertTrue(service.joins.isEmpty)
     }
 
+    /// The alert clears the pending switch as it goes down, which can be before its button's work runs.
+    func testSwitchAndJoinKeepsTheInviteWhenTheAlertHasAlreadyGone() async throws {
+        let service = FakePartyService()
+        let model = model(service)
+        await model.handleInvite(code: "ABC123", server: "https://party.friend.example/")
+        let shown = try XCTUnwrap(model.pendingServerSwitch)
+        model.declineServerSwitch()
+        await model.acceptServerSwitch(shown)
+        XCTAssertEqual(service.previews.first?.server, "https://party.friend.example")
+    }
+
     func testAnOfficialInviteWhileOnACustomServerAsksToSwitchBack() async {
         let service = FakePartyService()
         service.customServer = "https://mine.example"

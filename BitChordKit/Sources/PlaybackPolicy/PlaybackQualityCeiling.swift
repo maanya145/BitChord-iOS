@@ -76,8 +76,8 @@ public final class PlaybackQualityCeiling: Observable, @unchecked Sendable {
     /// `DirectSourceGate.isActive`): a party seeks every member to the host's position and expects
     /// the track to be there, and a start held for the sources would leave this phone behind.
     public var currentRequest: StreamRequest {
-        let (directSource, inParty) = lock.withLock { (self.directSource, self.inParty) }
-        return .playback(effectiveQuality, directSource: inParty ? .off : directSource)
+        let (sourceChoice, partyActive) = lock.withLock { (self.directSource, self.inParty) }
+        return .playback(effectiveQuality, directSource: partyActive ? .off : sourceChoice)
     }
 
     /// Whether this device is in a Listen Together party; the app keeps it in step.

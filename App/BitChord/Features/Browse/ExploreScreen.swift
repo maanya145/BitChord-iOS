@@ -31,6 +31,7 @@ struct ExploreScreen: View {
             }
             .padding(.bottom, 16)
         }
+        .collectionsListBottomInset()
         .refreshable { await explore.refresh(model.repository) }
         #if DEBUG
         .onChange(of: explore.state.value?.first?.items.first) { _, first in
@@ -85,6 +86,8 @@ struct MoodGenreTile: View {
     let onTap: () -> Void
 
     @Environment(\.layoutDirection) private var layoutDirection
+    /// Two lines of the name at the reader's text size.
+    @ScaledMetric(relativeTo: .headline) private var nameHeight: CGFloat = 46
 
     var body: some View {
         let color = MoodColor.color(for: item.title)
@@ -113,7 +116,7 @@ struct MoodGenreTile: View {
                     .padding(12)
             }
             .frame(maxWidth: .infinity)
-            .frame(height: 100)
+            .frame(height: max(100, nameHeight + 24))
             .clipShape(shape)
             .contentShape(shape)
         }

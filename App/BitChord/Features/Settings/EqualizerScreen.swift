@@ -23,13 +23,7 @@ struct EqualizerScreen: View {
         let enabled = settings.equalizerEnabled
         List {
             SettingsGroup(footer: L10n.equalizerFooter, topSpacing: 8) {
-                SettingsToggleRow(symbol: "slider.horizontal.3", title: L10n.equalizer, isOn: Binding(
-                    get: { settings.equalizerEnabled },
-                    set: { on in
-                        Haptics.shared.play(on ? .toggleOn : .toggleOff)
-                        settings.equalizerEnabled = on
-                    }
-                ))
+                SettingsToggleRow(symbol: "slider.horizontal.3", title: L10n.equalizer, isOn: $settings.equalizerEnabled)
                 .accessibilityIdentifier("equalizer.enabled")
             }
 
@@ -46,7 +40,7 @@ struct EqualizerScreen: View {
                     .labelsHidden()
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
-                    .sensoryFeedback(.selection, trigger: settings.equalizerMode)
+                    .selectionHaptic(trigger: settings.equalizerMode)
                 }
 
                 switch settings.equalizerMode {
@@ -367,8 +361,8 @@ private struct BandFader: View {
         .accessibilityValue(L10n.loudnessGainDb(EqualizerMath.formatGain(value)))
         .accessibilityAdjustableAction { direction in
             switch direction {
-            case .increment: onChange(EqualizerMath.snapGain(value + 0.5))
-            case .decrement: onChange(EqualizerMath.snapGain(value - 0.5))
+            case .increment: onChange(EqualizerMath.stepped(value, up: true))
+            case .decrement: onChange(EqualizerMath.stepped(value, up: false))
             @unknown default: break
             }
         }

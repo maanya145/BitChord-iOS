@@ -13,6 +13,9 @@ import SwiftUI
 /// passes ``YTMusicRepository`` (which conforms as is), and the app-hosted tests also run the real
 /// repository over a stubbed `URLSession`.
 protocol BrowseCatalog: Sendable {
+    func recentHistory() async -> [Song]
+    func watchQueue(_ target: WatchTarget) async throws -> [Song]
+    func artistLanding(browseId: String) async throws -> ArtistPage
     func home() async throws -> HomeFeed
     func homeRecentlyPlayed() async throws -> HomeShelf?
     func homeSupplement(browseId: String) async throws -> [HomeShelf]
@@ -23,7 +26,44 @@ protocol BrowseCatalog: Sendable {
     func searchPage(query: String, filter: SearchFilter) async throws -> InnerTubeParser.SearchPage
     func searchContinuation(token: String, filter: SearchFilter) async throws -> InnerTubeParser.SearchPage
     func searchSuggestions(input: String) async throws -> [String]
+    func searchCompletions(input: String) async throws -> (queries: [String], rows: [SearchResult])
     func searchTypeahead(input: String) async throws -> InnerTubeParser.SearchPage
+}
+
+extension BrowseCatalog {
+    /// Catalogues with only text completions still use the separate media lookup.
+    func searchCompletions(input: String) async throws -> (queries: [String], rows: [SearchResult]) {
+        do {
+            return (try await searchSuggestions(input: input), [])
+        } catch {
+            if !(error is CancellationError) { DebugLog.w("Search", "Could not load text suggestions", error: error) }
+            throw error
+        }
+    }
+
+    func playlistAsAudio(playlistId: String) async throws -> [Song] {
+        guard let repo = self as? YTMusicRepository else { return [] }
+        return try await repo.playlistAsAudio(playlistId: playlistId)
+    }
+
+    func mixedForYou() async throws -> [ShelfItem] {
+        guard let repo = self as? YTMusicRepository else { return [] }
+        return try await repo.mixedForYou()
+    }
+
+    func mixedForYouKeyed() async throws -> [KeyedMix] {
+        guard let repo = self as? YTMusicRepository else {
+            return try await mixedForYou().map { KeyedMix(item: $0, englishTitle: $0.title) }
+        }
+        return try await repo.mixedForYouKeyed()
+    }
+
+    func browseSongs(browseId: String) async throws -> YTMusicRepository.SongPage {
+        guard let repo = self as? YTMusicRepository else {
+            return YTMusicRepository.SongPage(songs: [], continuation: nil)
+        }
+        return try await repo.browseSongs(browseId: browseId)
+    }
 }
 
 extension YTMusicRepository: BrowseCatalog {}
@@ -66,6 +106,47 @@ enum BrowseStrings {
 
     static var topResult: String { tr("search_top_result") }
     static var sectionMore: String { tr("search_section_more") }
+    static var filterLibrary: String { tr("search_filter_library") }
+
+    static var topPicksForYou: String { tr("top_picks_for_you") }
+    static var topPickMadeForYou: String { tr("top_pick_made_for_you") }
+    static var topPickMoodForYou: String { tr("top_pick_mood_for_you") }
+    static var topPickYourStation: String { tr("top_pick_your_station") }
+    static var topPickDiscoveryStation: String { tr("top_pick_discovery_station") }
+    static var findYourMood: String { tr("find_your_mood") }
+    static var hideTopPicks: String { tr("hide_top_picks") }
+    static var hideTopPicksSubtitle: String { tr("hide_top_picks_subtitle") }
+    static var radio: String { tr("radio") }
+    static var mixesYours: String { tr("mixes_yours") }
+    static var mixesNone: String { tr("mixes_none") }
+
+    static func topPickFeaturing(_ artist: String) -> String {
+        String(format: tr("top_pick_featuring"), locale: LanguageBundle.locale, artist)
+    }
+
+    static func topPickAndSimilar(_ artist: String) -> String {
+        String(format: tr("top_pick_and_similar"), locale: LanguageBundle.locale, artist)
+    }
+
+    static func topPickNamedStation(_ name: String) -> String {
+        String(format: tr("top_pick_named_station"), locale: LanguageBundle.locale, name)
+    }
+
+    static func topPickNewFrom(_ artist: String) -> String {
+        String(format: tr("top_pick_new_from"), locale: LanguageBundle.locale, artist)
+    }
+
+    static func replayYearOpen(_ year: String) -> String {
+        String(format: tr("replay_year_open"), locale: LanguageBundle.locale, year)
+    }
+
+    static func moodTitle(_ mood: TopPickMood) -> String {
+        tr("mood_\(mood.rawValue.lowercased())")
+    }
+
+    static func moodLine(_ mood: TopPickMood) -> String {
+        tr("mood_\(mood.rawValue.lowercased())_line")
+    }
 
     static func filterLabel(_ filter: SearchFilter) -> String {
         switch filter {
@@ -104,19 +185,20 @@ enum BrowseMetrics {
 
 /// The Material type roles the Android screens use, as Dynamic Type text styles so they scale with
 /// the reader's text size (Theme.kt's sizes are the default-size equivalents).
+@MainActor
 enum BrowseFont {
     /// `headlineMedium`: section headings.
-    static let headline = Font.title2.weight(.bold)
+    static var headline: Font { AppTheme.Typeface.styled(.title2, .bold) }
     /// `titleLarge`: hero card and top-result titles.
-    static let titleLarge = Font.title3.weight(.bold)
+    static var titleLarge: Font { AppTheme.Typeface.styled(.title3, .bold) }
     /// `titleMedium`: row and card titles.
-    static let title = Font.body.weight(.semibold)
+    static var title: Font { AppTheme.Typeface.styled(.body, .semibold) }
     /// `titleSmall`: the "Show all" link and search section titles.
-    static let titleSmall = Font.subheadline.weight(.semibold)
+    static var titleSmall: Font { AppTheme.Typeface.styled(.subheadline, .semibold) }
     /// `bodyMedium`: subtitles.
     static let body = Font.subheadline
     /// `labelLarge`: filter pills and the "Top result" label.
-    static let label = Font.subheadline.weight(.semibold)
+    static var label: Font { AppTheme.Typeface.styled(.subheadline, .semibold) }
 }
 
 extension ShelfItem {
@@ -124,7 +206,8 @@ extension ShelfItem {
     /// ("Song • Chelsea Wolfe" → "Chelsea Wolfe"), or nil when the card is a collection.
     var shelfSong: Song? {
         guard let videoId, !videoId.isEmpty else { return nil }
-        return Song(videoId: videoId, title: title, artist: InnerTubeParser.artistFromSubtitle(subtitle), thumbnailUrl: thumbnailUrl)
+        return Song(videoId: videoId, title: title, artist: InnerTubeParser.artistFromSubtitle(subtitle),
+                    thumbnailUrl: thumbnailUrl, isVideo: isVideo)
     }
 
     /// The page a collection card opens, typed from its browse id (MainViewModel.browseTypeOf).
@@ -138,7 +221,8 @@ extension ShelfItem {
 /// A search history entry for what was tapped (MainActivity's `recordEntity` payloads).
 extension SearchHistoryEntity {
     init(song: Song) {
-        self.init(id: song.videoId, title: song.title, subtitle: song.artist, artworkUrl: song.thumbnailUrl, entityType: .track)
+        self.init(id: song.videoId, title: song.title, subtitle: song.artist, artworkUrl: song.thumbnailUrl,
+                  entityType: .track, isVideo: song.isVideo)
     }
 
     init(item: BrowseItem) {

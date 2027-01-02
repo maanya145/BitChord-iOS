@@ -76,9 +76,9 @@ extension Array where Element == Song {
         guard !needle.isEmpty else { return all }
         return all.filter { entry in
             let song = entry.element
-            return song.title.localizedCaseInsensitiveContains(query)
-                || song.artist.localizedCaseInsensitiveContains(query)
-                || (song.albumName?.localizedCaseInsensitiveContains(query) ?? false)
+            return song.title.localizedCaseInsensitiveContains(needle)
+                || song.artist.localizedCaseInsensitiveContains(needle)
+                || (song.albumName?.localizedCaseInsensitiveContains(needle) ?? false)
         }
     }
 
@@ -101,6 +101,48 @@ extension Array where Element == Song {
         if minutes <= 0 { return nil }
         if minutes < 60 { return L10n.minutesShort(minutes) }
         return L10n.hoursMinutesShort(minutes / 60, minutes % 60)
+    }
+}
+
+/// Android's PlaylistSuggestions uses playlist order, independent of the user's display sort.
+enum PlaylistSuggestions {
+    static func seeds(from songs: [Song]) -> [String] {
+        var seen = Set<String>()
+        let ids = songs.compactMap { song -> String? in
+            guard song.localUri == nil, !song.isPodcast,
+                  song.videoId.wholeMatch(of: #/[A-Za-z0-9_-]{11}/#) != nil,
+                  seen.insert(song.videoId).inserted else { return nil }
+            return song.videoId
+        }
+        guard let newest = ids.last else { return [] }
+        return [newest] + ids.dropLast().shuffled().prefix(2)
+    }
+
+    /// A reissue or a featured credit can give the same recording another YouTube ID.
+    private static func recording(_ song: Song) -> String {
+        let title = song.title.lowercased()
+        let name = title.split(separator: #/ \(| \[/#, maxSplits: 1).first ?? title[...]
+        let artist = song.primaryArtist.lowercased()
+        let lead = artist.split(separator: #/ (x |feat|ft\.)/#, maxSplits: 1).first ?? artist[...]
+        return name.trimmingCharacters(in: .whitespaces) + "|" + lead.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Take one track per station in turn. A single native shelf keeps its original order.
+    static func merge(_ stations: [[Song]], excluding songs: [Song], limit: Int = 10) -> [Song] {
+        guard let count = stations.map(\.count).max(), count > 0 else { return [] }
+        var ids = Set(songs.map(\.videoId))
+        var recordings = Set(songs.map(recording))
+        var picks: [Song] = []
+        for index in 0..<count {
+            for station in stations where index < station.count {
+                let song = station[index]
+                guard !song.isVideo, !song.isPodcast, !song.videoId.isEmpty,
+                      ids.insert(song.videoId).inserted, recordings.insert(recording(song)).inserted else { continue }
+                picks.append(song)
+                if picks.count == limit { return picks }
+            }
+        }
+        return picks
     }
 }
 

@@ -125,11 +125,7 @@ struct ReplayStories: View {
             GeometryReader { proxy in
                 let fitted = Self.fittedSize(in: proxy.size)
                 let scale = Self.canvasScale(forWidth: fitted.width)
-                // A story is a fixed canvas (Android's StoryFrame): its type sizes, the collage and
-                // the room each band gets are set against one phone-width card. On a frame
-                // narrower than that — a phone on its side, where the 9:16 card is ~220 pt wide —
-                // it is drawn at that width and shrunk to fit, rather than laid out again in a
-                // column its contents overflow into the share button.
+                // Scale the whole canvas so type, artwork and controls keep their proportions.
                 stage
                     .frame(width: fitted.width / scale, height: fitted.height / scale)
                     .scaleEffect(scale)
@@ -156,8 +152,7 @@ struct ReplayStories: View {
 
     // MARK: Stage
 
-    /// The narrowest card the stage is laid out at: the narrowest phone held upright, so every
-    /// phone in portrait draws it at its own size and only a sideways one shrinks it.
+    /// Minimum layout width before scaling the stage into its fitted 9:16 frame.
     static let canvasWidth: CGFloat = 360
 
     /// The largest 9:16 box that fits in `size` — letterboxed rather than cropped.
@@ -167,10 +162,12 @@ struct ReplayStories: View {
         return CGSize(width: width, height: width * 16 / 9)
     }
 
-    /// How far a card `width` wide is shrunk from the canvas (1 when it is at least that wide).
+    /// Both story players shrink for narrow frames. Only iPad enlarges the stage, with
+    /// room beyond the cap going to layout instead of ever larger text and buttons.
     static func canvasScale(forWidth width: CGFloat) -> CGFloat {
         guard width > 0 else { return 1 }
-        return min(1, width / canvasWidth)
+        let maximumScale: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 1.75 : 1
+        return min(maximumScale, width / canvasWidth)
     }
 
     private var stage: some View {
@@ -302,8 +299,8 @@ private struct ReplayStoryChrome: View {
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                ReplayLogo(height: 17)
-                    .opacity(0.9)
+                WaveMark(height: 17, tint: .white.opacity(0.9))
+                    .fixedSize()
                 Text(verbatim: "BitChord")
                     .font(.headline.weight(.bold))
                     .foregroundStyle(.white.opacity(0.9))

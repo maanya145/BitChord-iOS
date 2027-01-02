@@ -1,8 +1,10 @@
 import AudioDSP
+import Automix
 import AVFoundation
 import BitChordCore
 import os
 import Playback
+import PlaybackPolicy
 
 // Plugs the AudioDSP chain into the engine's processing tap (Playback report: "DSP"), one chain
 // per deck, and maps the listener's settings onto it.
@@ -36,36 +38,68 @@ final class StreamFactsBook: @unchecked Sendable {
 
     /// YouTube's figure per video id, whichever copy plays: an add-on's FLAC carries none of its
     /// own, and a track replayed from disk after a relaunch resolves nothing. Kept on disk.
-    private let tracks: OSAllocatedUnfairLock<[String: Double]>
-    private let defaults: UserDefaults?
+    private struct TrackState {
+        var values: [String: Double]
+        var dirty = false
+    }
+
+    private let tracks: OSAllocatedUnfairLock<TrackState>
+    private let writer = DispatchQueue(label: "com.music.bitchord.loudness", qos: .utility)
+    private let saveIfNeeded: (() -> Void)?
     static let tracksKey = "loudness_db_by_track"
     static let trackLimit = 5_000
 
     init(defaults: UserDefaults? = nil) {
-        self.defaults = defaults
-        tracks = OSAllocatedUnfairLock(initialState: defaults?.dictionary(forKey: Self.tracksKey) as? [String: Double] ?? [:])
+        let saved = defaults?.dictionary(forKey: Self.tracksKey) as? [String: Double] ?? [:]
+        let tracks = OSAllocatedUnfairLock(initialState: TrackState(values: saved))
+        self.tracks = tracks
+        // Capture the shared lock, not the book. A delayed save must not keep it
+        // alive or run its deinitializer on the writer queue.
+        saveIfNeeded = defaults.map { defaults in
+            {
+                let snapshot = tracks.withLock { state -> [String: Double]? in
+                    guard state.dirty else { return nil }
+                    state.dirty = false
+                    return state.values
+                }
+                if let snapshot { defaults.set(snapshot, forKey: Self.tracksKey) }
+            }
+        }
+    }
+
+    deinit { flushLoudness() }
+
+    /// Drain any in-flight save and commit newer values before suspension.
+    func flushLoudness() {
+        guard let saveIfNeeded else { return }
+        writer.sync(execute: saveIfNeeded)
     }
 
     /// Records YouTube's figure for `videoId`. True when it's news, so a deck already playing the
     /// track without one can take it up.
     @discardableResult
     func noteLoudness(_ db: Double, forTrack videoId: String) -> Bool {
-        let snapshot: [String: Double]? = tracks.withLock { book in
-            guard book[videoId] != db else { return nil }
-            // ponytail: past the bound one arbitrary figure goes, not the oldest; an LRU if the
-            // wrong one being forgotten ever matters.
-            if book.count >= Self.trackLimit, book[videoId] == nil, let victim = book.keys.first { book.removeValue(forKey: victim) }
-            book[videoId] = db
-            return book
+        let (changed, schedule) = tracks.withLock { state in
+            guard state.values[videoId] != db else { return (false, false) }
+            if state.values.count >= Self.trackLimit, state.values[videoId] == nil,
+               let victim = state.values.keys.first {
+                state.values.removeValue(forKey: victim)
+            }
+            state.values[videoId] = db
+            let schedule = !state.dirty
+            state.dirty = true
+            return (true, schedule)
         }
-        guard let snapshot else { return false }
-        defaults?.set(snapshot, forKey: Self.tracksKey)
-        return true
+        // Start one bounded window on the first change, even if skips never stop.
+        if schedule, let saveIfNeeded {
+            writer.asyncAfter(deadline: .now() + 1, execute: DispatchWorkItem(block: saveIfNeeded))
+        }
+        return changed
     }
 
     /// Render-thread safe: never blocks.
     func trackLoudness(_ videoId: String) -> Double? {
-        tracks.withLockIfAvailable { $0[videoId] } ?? nil
+        tracks.withLockIfAvailable { $0.values[videoId] } ?? nil
     }
 
     /// The figure for `item`: its own stream's, else its recording's.
@@ -86,6 +120,19 @@ final class StreamFactsBook: @unchecked Sendable {
     }
 }
 
+extension AppSettings {
+    /// Read the live route inside the player's settings tracker so changing outputs updates both decks.
+    @MainActor
+    var effectiveLoudnessNormalization: Bool {
+        guard !pureAudio, loudnessNormalization else { return false }
+        guard loudnessOffOnSpeaker else { return true }
+        // The phone route kind also includes the receiver. Only bypass a speaker-only route.
+        let outputs = AudioOutputStatus.shared.current.outputs
+        let speakerOnly = outputs.count == 1 && outputs.first?.portType == .builtInSpeaker
+        return !speakerOnly
+    }
+}
+
 extension AudioDSPSettings {
     /// The chain's settings from the listener's: EQ, stereo widening and loudness normalization.
     /// Skip silence is left to the engine's own live detector and look-ahead scan, so the chain's
@@ -94,7 +141,7 @@ extension AudioDSPSettings {
     static func from(_ settings: AppSettings) -> AudioDSPSettings {
         AudioDSPSettings(
             equalizer: EqualizerSettings(
-                isEnabled: settings.equalizerEnabled,
+                isEnabled: !settings.pureAudio && settings.equalizerEnabled,
                 mode: EqualizerSettings.Mode(rawValue: settings.equalizerMode.rawValue) ?? .dynamic,
                 toneX: settings.equalizerToneX,
                 toneY: settings.equalizerToneY,
@@ -102,8 +149,8 @@ extension AudioDSPSettings {
                 balance: settings.equalizerBalance,
                 bandsDb: settings.equalizerBands
             ),
-            spatialAudio: settings.spatialAudio,
-            loudnessNormalization: settings.loudnessNormalization,
+            spatialAudio: !settings.pureAudio && settings.spatialAudio,
+            loudnessNormalization: settings.effectiveLoudnessNormalization,
             skipSilence: false
         )
     }
@@ -112,6 +159,7 @@ extension AudioDSPSettings {
 /// One deck's DSP: the AudioDSP chain behind Playback's processor protocol.
 final class AudioDSPProcessor: PlaybackAudioProcessor, @unchecked Sendable {
     let chain: DSPChain
+    let karaoke = KaraokeMixer()
     private let facts: StreamFactsBook
     /// Settings as last applied, read on the main actor to answer ``altersSignal(for:loudnessDb:)``.
     private let state = OSAllocatedUnfairLock(initialState: (settings: AudioDSPSettings(), automix: false))
@@ -134,6 +182,7 @@ final class AudioDSPProcessor: PlaybackAudioProcessor, @unchecked Sendable {
     }
 
     func beginItem(_ item: PlayableItem, loudnessDb: Double?) {
+        karaoke.begin(item: item.id)
         let figure = loudnessDb ?? facts.loudness(for: item)
         _ = began.withLockIfAvailable { $0 = (item.trackID, figure != nil) }
         chain.loudness.setTrackLoudness(figure)
@@ -157,20 +206,22 @@ final class AudioDSPProcessor: PlaybackAudioProcessor, @unchecked Sendable {
     }
 
     func process(_ buffers: UnsafeMutableAudioBufferListPointer, frameCount: Int, format: AudioTapFormat, timing: AudioTapTiming) {
+        if karaoke.needsRender, let audio = DSPChannels(bufferList: buffers.unsafeMutablePointer, frameCount: frameCount) {
+            karaoke.render(audio, rate: format.sampleRate, position: timing.sourceFramePosition,
+                           end: timing.sourceFramePosition.flatMap { start in timing.sourceFrameCount.map { start + $0 } },
+                           isEndOfStream: timing.isEndOfStream)
+        }
         chain.process(bufferList: buffers.unsafeMutablePointer, frameCount: frameCount,
                       sourceFramePosition: timing.sourceFramePosition, sourceFrameCount: timing.sourceFrameCount)
         if timing.isEndOfStream { chain.finish() }
     }
 
-    func setTransitionFilter(_ cutoffs: TransitionFilterCutoffs) {
-        if cutoffs.isOpen {
-            chain.transition.open()
-        } else {
-            chain.transition.setCutoffs(lowPassHz: cutoffs.lowPassHz, highPassHz: cutoffs.highPassHz)
-        }
+    func setTransitionEffects(_ effects: TransitionEffects) {
+        chain.transition.apply(effects)
     }
 
     func reset() {
+        karaoke.reset()
         chain.reset()
     }
 
@@ -179,7 +230,7 @@ final class AudioDSPProcessor: PlaybackAudioProcessor, @unchecked Sendable {
     /// this is false plays with no tap, so the pipeline dialog can honestly say "unaltered".
     func altersSignal(for item: PlayableItem, loudnessDb: Double?) -> Bool {
         let (settings, automix) = state.withLock { $0 }
-        return Self.alters(settings: settings, automix: automix, loudnessDb: loudnessDb ?? facts.loudness(for: item))
+        return karaoke.targets(item.id) || Self.alters(settings: settings, automix: automix, loudnessDb: loudnessDb ?? facts.loudness(for: item))
     }
 
     static func alters(settings: AudioDSPSettings, automix: Bool, loudnessDb: Double?) -> Bool {

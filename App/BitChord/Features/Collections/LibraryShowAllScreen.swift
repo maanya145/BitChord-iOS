@@ -8,7 +8,8 @@ import SwiftUI
 ///
 /// The same cards, at the grid width (as many columns as fit, two to five), run down the screen.
 /// Pins are re-read live, so a pin toggled from this page's own long-press menu moves the card at
-/// once; an explicit sort outranks the pins and orders the whole grid. The Playlists shelf keeps its
+/// once; an explicit sort outranks the pins and orders the whole grid, except on the On device shelf
+/// and a Home shelf's page, which keep their own order. The Playlists shelf keeps its
 /// New playlist tile at the head of the grid.
 ///
 /// `browseId` is a Library shelf's key (`LibraryShelves.key(for:)`), read live from the library;
@@ -40,6 +41,13 @@ struct LibraryShowAllScreen: View {
             // Signed out, the Library's Playlists shelf holds only the playlists kept on this device.
             return .success(HomeShelf(title: shelfTitle, items: LibraryShelves.cards(store.devicePlaylists.playlists)))
         }
+        if shelfTitle == L10n.downloadedPlaylist {
+            return .success(LibraryShelves.downloadedPlaylists(store.service.downloadedPlaylists))
+        }
+        if shelfTitle == L10n.importedPlaylists {
+            return .success(LibraryShelves.localPlaylists(store.service.localPlaylists))
+        }
+        guard store.service.isSignedIn else { return .error(L10n.signInYoutubeMusic) }
         switch store.library {
         case .success(let page):
             return .success(page.shelves.first { $0.title == shelfTitle } ?? HomeShelf(title: shelfTitle, items: []))
@@ -58,9 +66,11 @@ struct LibraryShowAllScreen: View {
                 case .loading:
                     ListSkeleton()
                 case .error(let message):
-                    MessageState(message: message, actionLabel: L10n.retry) { Task { await reload() } }
+                    MessageState(message: message, actionLabel: isLibraryShelf && !store.service.isSignedIn ? nil : L10n.retry) { Task { await reload() } }
                 case .success(let loaded):
-                    let sorted = loaded.pinnedFirst(settings.pinnedPlaylists).sortedForLibrary(settings.librarySort)
+                    let sorted = LibraryShelves.isSortable(browseId)
+                        ? loaded.pinnedFirst(settings.pinnedPlaylists).sortedForLibrary(settings.librarySort) : loaded
+                    let playing = PlayingMatch.shelf(sorted.items, current: model.player.currentSong)
                     LazyVGrid(columns: columns, spacing: 20) {
                         if isPlaylists && store.service.isSignedIn {
                             NewShelfCard(label: L10n.newPlaylist, subtitle: L10n.savedToYoutubeMusic, width: nil) {
@@ -68,7 +78,7 @@ struct LibraryShowAllScreen: View {
                             }
                         }
                         ForEach(Array(sorted.items.enumerated()), id: \.offset) { index, item in
-                            LibraryShelfCard(item: item, width: nil, isPinned: item.browseId.map(settings.pinnedPlaylists.contains) ?? false)
+                            LibraryShelfCard(item: item, isCurrent: playing.contains(index), width: nil, isPinned: item.browseId.map(settings.pinnedPlaylists.contains) ?? false)
                                 .onTapGesture { open(item) }
                                 .shelfCardContextMenu(item)
                                 .accessibilityAddTraits(.isButton)

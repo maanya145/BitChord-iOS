@@ -35,18 +35,32 @@ public struct LastFMConfiguration: Hashable, Sendable {
     ///   - bundle: the bundle whose `Info.plist` carries `LASTFM_API_KEY` / `LASTFM_API_SECRET`.
     @MainActor
     public static func resolved(settings: AppSettings, bundle: Bundle = .main) -> LastFMConfiguration {
-        let bundledKey = (bundle.object(forInfoDictionaryKey: "LASTFM_API_KEY") as? String) ?? ""
-        let bundledSecret = (bundle.object(forInfoDictionaryKey: "LASTFM_API_SECRET") as? String) ?? ""
-        let apiKey = settings.lastfmApiKey.isEmpty ? bundledKey : settings.lastfmApiKey
-        let secret = settings.lastfmSecret.isEmpty ? bundledSecret : settings.lastfmSecret
-        let endpoint = settings.lastfmEndpoint.isEmpty ? defaultEndpoint : settings.lastfmEndpoint
-        let sessionKey = settings.lastfmSessionKey.isEmpty ? nil : settings.lastfmSessionKey
+        let bundledKey = (bundle.object(forInfoDictionaryKey: "LASTFM_API_KEY") as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let bundledSecret = (bundle.object(forInfoDictionaryKey: "LASTFM_API_SECRET") as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let overrideKey = settings.lastfmApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let overrideSecret = settings.lastfmSecret.trimmingCharacters(in: .whitespacesAndNewlines)
+        let overrideEndpoint = settings.lastfmEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        let apiKey = overrideKey.isEmpty ? bundledKey : overrideKey
+        let secret = overrideSecret.isEmpty ? bundledSecret : overrideSecret
+        let endpoint = overrideEndpoint.isEmpty ? defaultEndpoint : overrideEndpoint
+        let sessionKey = settings.lastfmSessionKey.trimmingCharacters(in: .whitespacesAndNewlines)
         return LastFMConfiguration(
             endpoint: (try? normalizeEndpoint(endpoint)) ?? defaultEndpoint,
             apiKey: apiKey,
             secret: secret,
-            sessionKey: sessionKey
+            sessionKey: sessionKey.isEmpty ? nil : sessionKey
         )
+    }
+
+    /// Whether both `LASTFM_API_KEY` and `LASTFM_API_SECRET` are present in `bundle`.
+    public static func hasBundledCredentials(in bundle: Bundle = .main) -> Bool {
+        let key = (bundle.object(forInfoDictionaryKey: "LASTFM_API_KEY") as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let secret = (bundle.object(forInfoDictionaryKey: "LASTFM_API_SECRET") as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return !key.isEmpty && !secret.isEmpty
     }
 
     /// Whether API calls can be signed: both the key and the secret are present.
@@ -157,7 +171,7 @@ private struct LastFMTokenResponse: Decodable {
 private struct LastFMSession: Decodable {
     var name: String
     var key: String
-    var subscriber: Int
+    var subscriber: Int?
 }
 
 private struct LastFMAuthentication: Decodable {
@@ -219,11 +233,30 @@ public actor LastFMClient {
         configuration.authorizationURL(for: token)
     }
 
+    /// The web approval URL that redirects back to `callbackURL` with `?token=…` once approved.
+    public func webAuthorizationURL(callbackURL: URL) -> URL? {
+        guard configuration.isConfigured else { return nil }
+        let base = configuration.endpoint == LastFMConfiguration.libreFmEndpoint
+            ? "https://libre.fm/api/auth/"
+            : "https://www.last.fm/api/auth/"
+        var components = URLComponents(string: base)
+        components?.queryItems = [
+            URLQueryItem(name: "api_key", value: configuration.apiKey),
+            URLQueryItem(name: "cb", value: callbackURL.absoluteString),
+        ]
+        return components?.url
+    }
+
     /// `auth.getSession` — the second step of browser login.
     public func fetchSession(token: String) async throws -> LastFMSessionInfo {
         guard configuration.isConfigured else { throw LastFMError.missingCredentials }
-        let auth: LastFMAuthentication = try await postAndDecode(method: "auth.getSession", extra: ["token": token])
-        return LastFMSessionInfo(username: auth.session.name, sessionKey: auth.session.key)
+        do {
+            let auth: LastFMAuthentication = try await postAndDecode(method: "auth.getSession", extra: ["token": token])
+            return LastFMSessionInfo(username: auth.session.name, sessionKey: auth.session.key)
+        } catch {
+            TrackLog.w("Scrobbling", "Last.fm auth.getSession failed", error: error)
+            throw error
+        }
     }
 
     /// Waits for the person to approve `token` on the page `authorizationURL(for:)` opened, asking
@@ -263,6 +296,21 @@ public actor LastFMClient {
             return true
         default:
             return false
+        }
+    }
+
+    /// `auth.getMobileSession` — username/password login.
+    public func fetchMobileSession(username: String, password: String) async throws -> LastFMSessionInfo {
+        guard configuration.isConfigured else { throw LastFMError.missingCredentials }
+        do {
+            let auth: LastFMAuthentication = try await postAndDecode(
+                method: "auth.getMobileSession",
+                extra: ["username": username, "password": password]
+            )
+            return LastFMSessionInfo(username: auth.session.name, sessionKey: auth.session.key)
+        } catch {
+            TrackLog.w("Scrobbling", "Last.fm auth.getMobileSession failed", error: error)
+            throw error
         }
     }
 

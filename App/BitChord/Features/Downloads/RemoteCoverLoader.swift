@@ -38,7 +38,7 @@ actor RemoteCoverLoader {
     /// Fetches running, per track.
     private var running: [String: Task<Fetched, Never>] = [:]
 
-    /// What a fetch came to. A download refused as a page, or as an image that doesn't decode, is
+    /// What a fetch came to. A download that failed on the way, one refused as a page, or as an image that doesn't decode, is
     /// not remembered as a miss: once the user signs in to the portal, or a cut-off transfer is
     /// retried, the cover should appear without a relaunch.
     private struct Fetched {
@@ -87,6 +87,8 @@ actor RemoteCoverLoader {
             return await cached(thumbnail) { [session] in
                 let (data, response) = try await session.data(for: request)
                 if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                    // Refused or not there: an answer, unlike a server that is failing just now.
+                    if [401, 403, 404, 410].contains(http.statusCode) { return Data() }
                     throw URLError(.badServerResponse)
                 }
                 return data
@@ -101,7 +103,8 @@ actor RemoteCoverLoader {
         let name = SHA256.hash(data: Data(source.utf8)).map { String(format: "%02x", $0) }.joined()
         let file = directory.appending(path: name)
         if FileManager.default.fileExists(atPath: file.path) { return Fetched(url: file) }
-        guard let data = try? await load(), !data.isEmpty else { return Fetched() }
+        guard let data = try? await load() else { return Fetched(retryable: true) }
+        guard !data.isEmpty else { return Fetched() }
         // Only a picture: a captive portal answers with its sign-in page, which, once written here,
         // was the track's cover for good. And one that decodes, as ``ArtworkImageCache``
         // requires: a damaged image kept here would be served for good, while the cache deletes its

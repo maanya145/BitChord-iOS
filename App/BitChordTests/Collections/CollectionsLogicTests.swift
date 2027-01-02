@@ -51,6 +51,12 @@ final class SortOptionsTests: XCTestCase {
         XCTAssertEqual(shelf.sortedForLibrary(.titleDesc).items.map(\.title), ["Gamma", "beta", "Alpha"])
         XCTAssertEqual(shelf.sortedForLibrary(.default).items.map(\.title), ["beta", "Alpha", "Gamma"])
     }
+
+    func testOnlyTheLibrarysOwnShelvesTakeItsSort() {
+        XCTAssertTrue(LibraryShelves.isSortable(LibraryShelves.keyPrefix + "Albums"))
+        XCTAssertFalse(LibraryShelves.isSortable(LibraryShelves.keyPrefix + L10n.onDevice), "its fixed tiles lead")
+        XCTAssertFalse(LibraryShelves.isSortable("FEmusic_home_more"), "a Home shelf keeps the feed's order")
+    }
 }
 
 @MainActor
@@ -61,6 +67,7 @@ final class DetailPageLogicTests: XCTestCase {
         let matches = CollectionsFixtures.albumSongs.matching("love")
         XCTAssertEqual(matches.map(\.offset), [2])
         XCTAssertEqual(matches.map(\.element.title), ["Digital Love"])
+        XCTAssertEqual(CollectionsFixtures.albumSongs.matching("love ").map(\.offset), [2], "the keyboard adds a space after a word")
         XCTAssertEqual(CollectionsFixtures.albumSongs.matching("  ").count, 4)
         XCTAssertEqual(CollectionsFixtures.albumSongs.matching("DAFT").count, 4)
     }
@@ -164,6 +171,10 @@ final class LibraryShelfLogicTests: XCTestCase {
     /// up), each playlist downloaded whole, then each playlist kept on this device.
     func testTheOnDeviceShelfListsTheFoldersSharesAndDownloadedPlaylists() {
         let settings = makeTestSettings()
+        let folders = LibraryShelves.onDevice(settings: settings, downloadedPlaylists: [])
+        XCTAssertEqual(folders.items.map(\.browseId), [LocalBrowseID.downloads, LocalBrowseID.all,
+                                                       LocalBrowseID.webDAV, LocalBrowseID.smb])
+        settings.showCacheFolder = true
         let kept = DevicePlaylist(id: "sp_local_2", title: "Kept", songs: [
             Song(videoId: "a", title: "A", artist: ""), Song(videoId: "b", title: "B", artist: "", thumbnailUrl: "https://img/b"),
         ])

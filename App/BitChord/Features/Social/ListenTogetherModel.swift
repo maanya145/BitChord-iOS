@@ -373,8 +373,10 @@ final class ListenTogetherModel {
 
     /// The server-switch dialog's "Switch and join": consent to talk to another server at all. The
     /// next step is the same confirm sheet as any other invite, not a join.
-    func acceptServerSwitch() async {
-        guard let pending = pendingServerSwitch else { return }
+    /// The alert hands over the invite it showed: its dismissal clears `pendingServerSwitch`, and may
+    /// do so before this runs.
+    func acceptServerSwitch(_ shown: PendingServerSwitch? = nil) async {
+        guard let pending = shown ?? pendingServerSwitch else { return }
         pendingServerSwitch = nil
         await openPartyPreview(code: pending.code, server: pending.server.isEmpty ? nil : pending.server)
     }
@@ -538,7 +540,7 @@ enum PartyHealthProbe {
         request.httpMethod = "GET"
         let start = ContinuousClock.now
         do {
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await session.musicSession().data(for: request)
             guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
                   String(decoding: data, as: UTF8.self).contains("\"ok\":true")
             else { return PartyProbeResult(isOnline: false) }

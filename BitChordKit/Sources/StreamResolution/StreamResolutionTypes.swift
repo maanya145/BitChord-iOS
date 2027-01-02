@@ -114,8 +114,12 @@ public enum StreamResolutionError: Error, Hashable, LocalizedError {
     /// everything above the resolver has to tell it apart from a failure worth retrying.
     /// Port of `StreamResolver.PermanentlyUnplayableException`.
     case permanentlyUnplayable(reason: String)
+    /// An anonymous age prompt is actionable, but cannot establish an account restriction.
+    case signInRequired(message: String)
     /// Every client was tried and none produced a URL that served bytes. Worth retrying later.
     case noPlayableStream(detail: String)
+    /// Every player explicitly returned UNPLAYABLE. Skip this attempt without caching a restriction.
+    case allClientsRefused(detail: String)
     /// The download path ran out of its required container ladder; the message is user-facing.
     case downloadUnavailable(message: String)
     /// Not an 11-character YouTube video id.
@@ -124,16 +128,18 @@ public enum StreamResolutionError: Error, Hashable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .permanentlyUnplayable(let reason): return reason
-        case .noPlayableStream(let detail): return "Couldn't load this track just now: \(detail)"
-        case .downloadUnavailable(let message): return message
+        case .noPlayableStream(let detail), .allClientsRefused(let detail): return "Couldn't load this track just now: \(detail)"
+        case .downloadUnavailable(let message), .signInRequired(let message): return message
         case .invalidVideoId(let id): return "\"\(id)\" is not a YouTube video id"
         }
     }
 
     /// Whether retrying cannot change the answer (the caller should skip the track).
     public var isPermanent: Bool {
-        if case .permanentlyUnplayable = self { return true }
-        return false
+        switch self {
+        case .permanentlyUnplayable, .signInRequired: return true
+        default: return false
+        }
     }
 }
 

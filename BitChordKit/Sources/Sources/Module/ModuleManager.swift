@@ -51,7 +51,7 @@ final class ModuleManager: @unchecked Sendable {
         await indexes.get(sourceUrl, describe: { "▶ fetchIndex(\(Self.redact(sourceUrl)))" }) { [session] in
             do {
                 guard let url = URL(string: sourceUrl) else { throw URLError(.badURL) }
-                let (data, response) = try await session.data(from: url)
+                let (data, response) = try await session.musicSession().data(from: url)
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 200
                 guard (200..<300).contains(status) else {
                     throw URLError(.badServerResponse, userInfo: [NSLocalizedDescriptionKey: "HTTP \(status) from \(Self.redact(sourceUrl))"])
@@ -93,7 +93,7 @@ final class ModuleManager: @unchecked Sendable {
         do {
             let downloadUrl = module.download.hasPrefix("http") ? module.download : "\(indexBase)/\(module.download)"
             guard let url = URL(string: downloadUrl) else { throw URLError(.badURL) }
-            let (data, response) = try await session.data(from: url)
+            let (data, response) = try await session.musicSession().data(from: url)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 200
             guard (200..<300).contains(status) else {
                 throw URLError(.badServerResponse, userInfo: [NSLocalizedDescriptionKey: "HTTP \(status) downloading module \(module.id)"])

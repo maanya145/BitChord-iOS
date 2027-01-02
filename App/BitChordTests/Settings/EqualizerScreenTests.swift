@@ -26,6 +26,9 @@ final class EqualizerScreenTests: XCTestCase {
         XCTAssertEqual(EqualizerMath.snapGain(0.7), 0.5)
         XCTAssertEqual(EqualizerMath.snapGain(3.26), 3.5)
         XCTAssertEqual(EqualizerMath.snapGain(40), 12)
+        XCTAssertEqual(EqualizerMath.stepped(0, up: true), 0.5, "VoiceOver can move a flat band")
+        XCTAssertEqual(EqualizerMath.stepped(0, up: false), -0.5)
+        XCTAssertEqual(EqualizerMath.stepped(12, up: true), 12)
         XCTAssertEqual(EqualizerMath.balance(atFraction: 0.51), 0)
         XCTAssertEqual(EqualizerMath.balance(atFraction: 0), -1)
     }

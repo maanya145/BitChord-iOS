@@ -66,6 +66,12 @@ final class CoverServer: URLProtocol {
             client?.urlProtocolDidFinishLoading(self)
             return
         }
+        if url.lastPathComponent == "fails-once.jpg", count == 1 {
+            let busy = HTTPURLResponse(url: url, statusCode: 503, httpVersion: "HTTP/1.1", headerFields: nil)!
+            client?.urlProtocol(self, didReceive: busy, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
         let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "image/png"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Self.picture(for: url))

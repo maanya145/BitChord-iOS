@@ -1,11 +1,14 @@
 import Foundation
+import OSLog
 import Observation
+
+private let appSettingsLog = Logger(subsystem: "com.music.bitchord", category: "AppSettings")
 
 // Ports data/settings/AppSettings.kt.
 //
 // Dropped as Android-only (PORTING.md §3 and §4): export_downloads, output_pcm_mode,
-// prefer_usb_dac, high_performance_mode, performance_refresh_rate, liquid_glass,
-// stop_on_task_removed, filter_non_music_audio and local_music_folder_uri (MediaStore scanning),
+// prefer_usb_dac, high_performance_mode, performance_refresh_rate,
+// stop_on_task_removed and local_music_folder_uri (MediaStore scanning),
 // audioSessionId. `meteredConnection` is replaced by NetworkMonitor (pass its status to the
 // derived-value methods). The Automix runtime flows (smartMixInProgress, smartAnalysis, …) were
 // never settings and belong to Playback/Automix; their value types live in SettingsEnums.swift.
@@ -32,6 +35,7 @@ public final class AppSettings {
     // MARK: Constants
 
     nonisolated public static let defaultAudioCacheLimitBytes: Int64 = 512 * 1_024 * 1_024
+    /// Largest fixed budget. Unlimited uses the same stored value as Android's Long.MAX_VALUE.
     nonisolated public static let maxAudioCacheLimitBytes: Int64 = 10 * 1_024 * 1_024 * 1_024
     /// The cache limit meaning "Unlimited": only free storage bounds the cache.
     nonisolated public static let unlimitedAudioCacheLimitBytes: Int64 = .max
@@ -40,6 +44,9 @@ public final class AppSettings {
     nonisolated public static let upgradeLengthSlackRange: ClosedRange<Int> = 0...10
     /// PORTING: crossfade 0–12 s.
     nonisolated public static let crossfadeRange: ClosedRange<Int> = 0...12
+    /// Blur radius (in points) for live looping Canvas artwork behind fullscreen lyrics.
+    nonisolated public static let defaultLyricsCanvasBlurRadius = 28
+    nonisolated public static let lyricsCanvasBlurRange: ClosedRange<Int> = 0...60
     /// PORTING Q10: 0.5×–2×.
     nonisolated public static let playbackSpeedRange: ClosedRange<Float> = 0.5...2.0
     /// How many playlists ``pinnedPlaylists`` can hold.
@@ -92,11 +99,43 @@ public final class AppSettings {
         didSet { write(.downloadQuality, downloadQuality.rawValue) }
     }
 
+    /// Stream higher-quality authenticated YouTube audio when signed in with Premium.
+    /// Off by default: claiming Premium without an entitlement falls back past the faster
+    /// anonymous clients.
+    public var youtubePremiumAudio: Bool = false {
+        didSet { write(.youtubePremiumAudio, youtubePremiumAudio) }
+    }
+
+    /// Preferred codec for YouTube playback and downloads without the AAC override.
+    public var youtubeAudioCodec: YouTubeAudioCodec = .auto {
+        didSet { write(.youtubeAudioCodec, youtubeAudioCodec.rawValue) }
+    }
+
     /// Refuse to start a download while the connection is metered (see ``downloadsAllowed(on:)``).
     /// On by default: with Lossless downloads a tap can cost 35 MB, and of silently overspending a
     /// data plan or refusing with a sentence naming this switch, only the second is recoverable.
     public var wifiOnlyDownloads: Bool = true {
         didSet { write(.wifiOnlyDownloads, wifiOnlyDownloads) }
+    }
+
+    /// Request AAC in M4A for new YouTube downloads, independently of the streaming codec.
+    public var exportCompatibleDownloads: Bool = false {
+        didSet { write(.exportCompatibleDownloads, exportCompatibleDownloads) }
+    }
+
+    /// Keep available Canvas clips alongside audio when animated covers are enabled.
+    public var downloadCanvas: Bool = true {
+        didSet { write(.downloadCanvas, downloadCanvas) }
+    }
+
+    /// Automatically download tracks when liked and keep the Liked Music feed downloaded offline.
+    public var keepLikedDownloaded: Bool = false {
+        didSet { write(.keepLikedDownloaded, keepLikedDownloaded) }
+    }
+
+    /// Automatically keep selected playlists downloaded offline when tracks are added or synced.
+    public var autoSyncPlaylists: Bool = false {
+        didSet { write(.autoSyncPlaylists, autoSyncPlaylists) }
     }
 
     // MARK: Playback
@@ -110,11 +149,35 @@ public final class AppSettings {
         }
     }
 
+    /// Override playback only. The listener's original preferences remain available on exit.
+    public var pureAudio: Bool = false {
+        didSet { write(.pureAudio, pureAudio) }
+    }
+
+    public var effectiveAutomix: Bool { !pureAudio && smartFadeEnabled }
+    public var effectiveCrossfadeSeconds: Int { pureAudio ? 0 : crossfadeSeconds }
+    public var effectivePlaybackSpeed: Float { pureAudio ? 1 : playbackSpeed }
+
     /// Automix: let the analyser pick each transition's timing and length. ``crossfadeSeconds`` is
     /// only the fallback while a pair is still being analysed. Off by default: analysis costs a
     /// background decode per track.
     public var smartFadeEnabled: Bool = false {
         didSet { write(.smartFadeEnabled, smartFadeEnabled) }
+    }
+
+    /// Whether Automix also blends songs in a row from one album, instead of leaving them gapless.
+    public var automixSameAlbum: Bool = false {
+        didSet { write(.automixSameAlbum, automixSameAlbum) }
+    }
+
+    /// Whether the player's cover dissolves into the next one during a mix.
+    public var automixArtTransition: Bool = false {
+        didSet { write(.automixArtTransition, automixArtTransition) }
+    }
+
+    /// The same for the mini player's cover.
+    public var automixMiniArtTransition: Bool = false {
+        didSet { write(.automixMiniArtTransition, automixMiniArtTransition) }
     }
 
     /// CPU budget for Automix's beat and vocal analysis.
@@ -126,12 +189,32 @@ public final class AppSettings {
         didSet { write(.skipSilence, skipSilence) }
     }
 
+    /// Allow BitChord to play haptics for controls, playback commands and Replay.
+    public var hapticFeedbackEnabled: Bool = true {
+        didSet { write(.hapticFeedbackEnabled, hapticFeedbackEnabled) }
+    }
+
+    /// Fade the player during the final ten seconds of a timed sleep countdown.
+    public var sleepTimerFadeOut: Bool = true {
+        didSet { write(.sleepTimerFadeOut, sleepTimerFadeOut) }
+    }
+
+    /// Allow a newly connected Bluetooth output to resume a paused queue.
+    public var bluetoothAutoPlay: Bool = false {
+        didSet { write(.bluetoothAutoPlay, bluetoothAutoPlay) }
+    }
+
     /// Level every track to the same loudness using YouTube's per-track loudness figure
     /// (``ResolvedStream/loudnessDb``). On by default: a queue drawn from several sources spans
     /// mastering eras fifteen decibels apart. It is still a gain, so the audio pipeline readout
     /// names it as the first stage altering samples.
     public var loudnessNormalization: Bool = true {
         didSet { write(.loudnessNormalization, loudnessNormalization) }
+    }
+
+    /// Keep the original track level when playing through the built-in speaker.
+    public var loudnessOffOnSpeaker: Bool = true {
+        didSet { write(.loudnessOffOnSpeaker, loudnessOffOnSpeaker) }
     }
 
     /// Whether a source offering a Dolby Atmos rendition may serve it. The listener's answer,
@@ -153,6 +236,43 @@ public final class AppSettings {
     /// The app's own stereo widening (not object-based spatial audio).
     public var spatialAudio: Bool = false {
         didSet { write(.spatialAudio, spatialAudio) }
+    }
+
+    /// Offer the microphone in Lyrics. Starting separation is always a session-only choice.
+    public var karaokeFeature = false {
+        didSet { write(.karaokeFeature, karaokeFeature) }
+    }
+
+    public var karaokeVocals: Float = 0.2 {
+        didSet {
+            let clamped = karaokeVocals.isFinite ? karaokeVocals.clamped(to: 0...1) : 0.2
+            if clamped != karaokeVocals { karaokeVocals = clamped; return }
+            write(.karaokeVocals, karaokeVocals)
+        }
+    }
+
+    public var karaokeDrums: Float = 1 {
+        didSet {
+            let clamped = karaokeDrums.isFinite ? karaokeDrums.clamped(to: 0...1) : 1
+            if clamped != karaokeDrums { karaokeDrums = clamped; return }
+            write(.karaokeDrums, karaokeDrums)
+        }
+    }
+
+    public var karaokeBass: Float = 1 {
+        didSet {
+            let clamped = karaokeBass.isFinite ? karaokeBass.clamped(to: 0...1) : 1
+            if clamped != karaokeBass { karaokeBass = clamped; return }
+            write(.karaokeBass, karaokeBass)
+        }
+    }
+
+    public var karaokeInstruments: Float = 1 {
+        didSet {
+            let clamped = karaokeInstruments.isFinite ? karaokeInstruments.clamped(to: 0...1) : 1
+            if clamped != karaokeInstruments { karaokeInstruments = clamped; return }
+            write(.karaokeInstruments, karaokeInstruments)
+        }
     }
 
     /// Playback rate, clamped to ``playbackSpeedRange``.
@@ -311,6 +431,21 @@ public final class AppSettings {
         didSet { write(.hideVolumeBar, hideVolumeBar) }
     }
 
+    /// Hide the handle at the top of Now Playing while keeping the close action available.
+    public var hidePlayerHandle: Bool = false {
+        didSet { write(.hidePlayerHandle, hidePlayerHandle) }
+    }
+
+    /// Prevent Auto-Lock during playback while Now Playing is expanded.
+    public var keepScreenOn: Bool = false {
+        didSet { write(.keepScreenOn, keepScreenOn) }
+    }
+
+    /// Hide the system status bar while Now Playing is expanded.
+    public var hideStatusBarInPlayer: Bool = false {
+        didSet { write(.hideStatusBarInPlayer, hideStatusBarInPlayer) }
+    }
+
     /// Shows up to 25 previously played songs above Now playing in the queue.
     public var showQueueHistory: Bool = false {
         didSet { write(.showQueueHistory, showQueueHistory) }
@@ -321,16 +456,83 @@ public final class AppSettings {
         didSet { write(.hideSongStatus, hideSongStatus) }
     }
 
+    public var homeLayout = HomeLayout() {
+        didSet {
+            guard !isLoading else { return }
+            do {
+                let data = try JSONEncoder().encode(homeLayout)
+                write(.homeLayout, String(decoding: data, as: UTF8.self))
+            } catch {
+                appSettingsLog.error("Could not save Home layout: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
+    /// Hides the personalized "Top Picks for You" shelf on Home.
+    public var hideTopPicks: Bool = false {
+        didSet { write(.hideTopPicks, hideTopPicks) }
+    }
+
+    /// Show YouTube Music's Listen again shelf as a grid at the top of Home.
+    public var homeSpeedDial = false {
+        didSet { write(.homeSpeedDial, homeSpeedDial) }
+    }
+
+    public var hideHomeChips = false {
+        didSet { write(.hideHomeChips, hideHomeChips) }
+    }
+
+    public var hideRecents = false {
+        didSet { write(.hideRecents, hideRecents) }
+    }
+
+    public var hideHomeVideos = false {
+        didSet { write(.hideHomeVideos, hideHomeVideos) }
+    }
+
+    public var hideHomeMoods = false {
+        didSet { write(.hideHomeMoods, hideHomeMoods) }
+    }
+
+    public var squareVideoThumbnails = false {
+        didSet { write(.squareVideoThumbnails, squareVideoThumbnails) }
+    }
+
     /// Cover art as a full-bleed banner off the top of the screen rather than a square card.
     public var fullBleedArtwork: Bool = true {
         didSet { write(.fullBleedArtwork, fullBleedArtwork) }
     }
 
-    /// v1.5's backdrop: four quantised blobs drifting behind the player. Off by default (a mostly
-    /// black cover with a red stripe quantises to a red screen, and drifting blobs are a full-screen
-    /// blur redrawn while they move); kept because people asked for the old look.
-    public var legacyMeshGradient: Bool = false {
-        didSet { write(.legacyMeshGradient, legacyMeshGradient) }
+    public var portraitCoverArt: Bool = false {
+        didSet { write(.portraitCoverArt, portraitCoverArt) }
+    }
+
+    /// Extend album and playlist covers to the page edges in tall windows.
+    public var fullBleedDetailArtwork: Bool = false {
+        didSet { write(.fullBleedDetailArtwork, fullBleedDetailArtwork) }
+    }
+
+    public var playerTheme: PlayerTheme = .default {
+        didSet {
+            write(.playerTheme, playerTheme.rawValue)
+            write(.legacyMeshGradient, playerTheme == .legacy)
+        }
+    }
+
+    /// Older callers and backups use the original two-state mesh setting.
+    public var legacyMeshGradient: Bool {
+        get { playerTheme == .legacy }
+        set { playerTheme = newValue ? .legacy : .default }
+    }
+
+    public var showListenTogetherButton = false {
+        didSet { write(.showListenTogetherButton, showListenTogetherButton) }
+    }
+
+    /// The scrubber's right-hand label shows the song's full length instead of the time left
+    /// (Android's show_total_duration).
+    public var showTotalDuration: Bool = false {
+        didSet { write(.showTotalDuration, showTotalDuration) }
     }
 
     /// Restores the expanded player to the surface the listener left open.
@@ -340,9 +542,22 @@ public final class AppSettings {
 
     // MARK: Canvas
 
+    /// Opt-in stays local so restoring a backup cannot send artist names to a new server.
+    public var signatureAPIEnabled = false {
+        didSet { write(.signatureAPIEnabled, signatureAPIEnabled) }
+    }
+
+    public var signatureAPIURL = "" {
+        didSet { write(.signatureAPIURL, signatureAPIURL) }
+    }
+
     /// A looping video behind the cover when one is published for the track.
     public var animatedCanvas: Bool = true {
         didSet { write(.animatedCanvas, animatedCanvas) }
+    }
+
+    public var disableArtistVideo: Bool = false {
+        didSet { write(.disableArtistVideo, disableArtistVideo) }
     }
 
     /// Whether ``animatedCanvas`` may stream on a metered connection. Off by default: a clip loops
@@ -361,6 +576,11 @@ public final class AppSettings {
         didSet { write(.prioritizeSpotifyCanvas, prioritizeSpotifyCanvas) }
     }
 
+    /// Keep the saved Spotify session and preferences while using other artwork providers.
+    public var disableSpotifyCanvas: Bool = false {
+        didSet { write(.disableSpotifyCanvas, disableSpotifyCanvas) }
+    }
+
     // MARK: Lyrics
 
     /// Time-synced lyrics on the player. Reaches third-party databases for every track, so it stays
@@ -369,9 +589,23 @@ public final class AppSettings {
         didSet { write(.syncedLyrics, syncedLyrics) }
     }
 
+    /// Hide the line above the progress bar while keeping the full lyrics panel available.
+    public var hideLyricsPreview: Bool = false {
+        didSet { write(.hideLyricsPreview, hideLyricsPreview) }
+    }
+
     /// Blurs unfocused lyric lines, keeping the active line sharp.
     public var lyricsBlur: Bool = true {
         didSet { write(.lyricsBlur, lyricsBlur) }
+    }
+
+    /// Blur radius (in points) for live looping Canvas artwork behind fullscreen lyrics.
+    public var lyricsCanvasBlurRadius: Int = AppSettings.defaultLyricsCanvasBlurRadius {
+        didSet {
+            let clamped = lyricsCanvasBlurRadius.clamped(to: Self.lyricsCanvasBlurRange)
+            if clamped != lyricsCanvasBlurRadius { lyricsCanvasBlurRadius = clamped; return }
+            write(.lyricsCanvasBlurRadius, lyricsCanvasBlurRadius)
+        }
     }
 
     /// Positive values delay synced lyrics, negative bring them forward. Clamped to ±5 s.
@@ -433,6 +667,59 @@ public final class AppSettings {
         didSet { write(.downloadedMusicSort, downloadedMusicSort.rawValue) }
     }
 
+    public var cachedMusicSort: CachedMusicSort = .recent {
+        didSet { write(.cachedMusicSort, cachedMusicSort.rawValue) }
+    }
+
+    public var cachedMusicViewType: LibraryViewType = .list {
+        didSet { write(.cachedMusicViewType, cachedMusicViewType.rawValue) }
+    }
+
+    public var cachedMusicOrder: [String] = [] {
+        didSet { write(.cachedMusicOrder, Self.encodeStringList(cachedMusicOrder)) }
+    }
+
+    /// Saved custom track ID sequence for Local Music when `localMusicSort == .custom`.
+    public var localMusicOrder: [String] = [] {
+        didSet { write(.localMusicOrder, Self.encodeStringList(localMusicOrder)) }
+    }
+
+    /// Saved custom track ID sequence for Downloads when `downloadedMusicSort == .custom`.
+    public var downloadedMusicOrder: [String] = [] {
+        didSet { write(.downloadedMusicOrder, Self.encodeStringList(downloadedMusicOrder)) }
+    }
+
+    /// Whether Library's On-device list shows the Cached songs folder (`KEY_SHOW_CACHE_FOLDER`).
+    public var showCacheFolder: Bool = false {
+        didSet { write(.showCacheFolder, showCacheFolder) }
+    }
+
+    /// Applies only to folder scans. Explicit file picks always use the playable-file rules.
+    public var filterNonMusicAudio: Bool = true {
+        didSet { write(.filterNonMusicAudio, filterNonMusicAudio) }
+    }
+
+    /// Persistent security-scoped bookmark for the user-linked Files folder auto-synced into Local Music.
+    public private(set) var localMusicFolderBookmark: Data? = nil {
+        didSet {
+            if let localMusicFolderBookmark {
+                write(.localMusicFolderBookmark, localMusicFolderBookmark.base64EncodedString())
+            } else {
+                defaults.removeObject(forKey: Key.localMusicFolderBookmark.rawValue)
+            }
+        }
+    }
+
+    /// Display name of the linked Files folder shown in Local Music and Storage settings.
+    public private(set) var localMusicFolderName: String = "" {
+        didSet { write(.localMusicFolderName, localMusicFolderName) }
+    }
+
+    /// Whether optional Apple Music / Media Library (`MPMediaLibrary`) syncing is enabled for Local Music.
+    public var localMusicMediaLibraryEnabled: Bool = false {
+        didSet { write(.localMusicMediaLibraryEnabled, localMusicMediaLibraryEnabled) }
+    }
+
     public var localMusicViewType: LibraryViewType = .list {
         didSet { write(.localMusicViewType, localMusicViewType.rawValue) }
     }
@@ -466,6 +753,11 @@ public final class AppSettings {
     /// means). At most ``maxPinnedPlaylists``; change with ``togglePinnedPlaylist(_:)``.
     public private(set) var pinnedPlaylists: [String] = [] {
         didSet { write(.pinnedPlaylists, pinnedPlaylists.joined(separator: ",")) }
+    }
+
+    /// Normalized browse ids of playlists opted into automatic offline syncing.
+    public private(set) var syncedPlaylistIds: [String] = [] {
+        didSet { write(.syncedPlaylistIds, syncedPlaylistIds.joined(separator: ",")) }
     }
 
     // MARK: WebDAV and SMB
@@ -677,7 +969,7 @@ public final class AppSettings {
     ///     build), used when the user hasn't entered their own.
     public init(
         defaults: UserDefaults = .standard,
-        credentials: CredentialStoring = KeychainStore(),
+        credentials: CredentialStoring = ResilientCredentialStore(),
         bundledLastfmAPIKey: String = "",
         bundledLastfmSecret: String = ""
     ) {
@@ -732,6 +1024,13 @@ public final class AppSettings {
 
     public var isWebDAVConfigured: Bool { !webdavUrl.isEmpty }
     public var isSMBConfigured: Bool { !smbHost.isEmpty && !smbShare.isEmpty }
+    public var isLocalMusicFolderLinked: Bool { localMusicFolderBookmark != nil && !localMusicFolderName.isEmpty }
+
+    /// Stores or clears the security-scoped bookmark and display name for the linked Local Music folder.
+    public func setLinkedLocalFolder(bookmark: Data?, name: String) {
+        localMusicFolderBookmark = bookmark
+        localMusicFolderName = bookmark == nil ? "" : name.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     // MARK: Actions
 
@@ -751,6 +1050,18 @@ public final class AppSettings {
         detailSongSorts[browseId] = sort
     }
 
+    public func localMusicOrder(isDownloads: Bool) -> [String] {
+        isDownloads ? downloadedMusicOrder : localMusicOrder
+    }
+
+    public func setLocalMusicOrder(_ videoIds: [String], isDownloads: Bool) {
+        if isDownloads {
+            downloadedMusicOrder = videoIds
+        } else {
+            localMusicOrder = videoIds
+        }
+    }
+
     /// Pins or unpins `browseId`; returns whether it is pinned afterwards. Pinning past
     /// ``maxPinnedPlaylists`` is refused rather than evicting the oldest pin — a playlist pinned on
     /// purpose must not vanish because a sixth was pinned. Unpinning always succeeds.
@@ -763,6 +1074,52 @@ public final class AppSettings {
         guard pinnedPlaylists.count < Self.maxPinnedPlaylists else { return false }
         pinnedPlaylists.append(browseId)
         return true
+    }
+
+    /// Normalizes a playlist identifier (`PL...`, `VLPL...`, or `local:playlist:...`) to `VL...`.
+    public static func normalizedSyncedPlaylistId(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("local:playlist:") {
+            return normalizedSyncedPlaylistId(String(trimmed.dropFirst("local:playlist:".count)))
+        }
+        guard !trimmed.isEmpty else { return "" }
+        return trimmed.hasPrefix("VL") ? trimmed : "VL\(trimmed)"
+    }
+
+    public func isPlaylistSynced(_ browseId: String) -> Bool {
+        let normalized = Self.normalizedSyncedPlaylistId(browseId)
+        guard !normalized.isEmpty else { return false }
+        return syncedPlaylistIds.contains(normalized)
+    }
+
+    public func setPlaylistSynced(_ browseId: String, synced: Bool) {
+        let normalized = Self.normalizedSyncedPlaylistId(browseId)
+        guard !normalized.isEmpty else { return }
+        if synced {
+            if !syncedPlaylistIds.contains(normalized) {
+                syncedPlaylistIds.append(normalized)
+            }
+        } else {
+            syncedPlaylistIds.removeAll { $0 == normalized }
+        }
+    }
+
+    @discardableResult
+    public func togglePlaylistSynced(_ browseId: String) -> Bool {
+        let next = !isPlaylistSynced(browseId)
+        setPlaylistSynced(browseId, synced: next)
+        return next
+    }
+
+    /// Release only the deleted playlist's pin and remote sync selection.
+    public func clearDeletedPlaylistPreferences(_ browseId: String) {
+        if pinnedPlaylists.contains(browseId) {
+            pinnedPlaylists.removeAll { $0 == browseId }
+        }
+        // Normalizing a local ID can map it to a separate YouTube playlist.
+        if !LocalBrowseID.isLocal(browseId), isPlaylistSynced(browseId) {
+            setPlaylistSynced(browseId, synced: false)
+        }
     }
 
     /// Saves the WebDAV connection. The URL is trimmed with trailing slashes removed, the username
@@ -858,17 +1215,18 @@ public final class AppSettings {
         return out
     }
 
-    /// Replaces the stored settings with `values` and re-reads them.
-    ///
-    /// A replace, not a merge: a partial restore leaves the device holding half of one
-    /// configuration and half of another. Credentials and device-local keys survive untouched (the
+    /// File imports replace the stored settings. Pass `replacing: false` to apply just the
+    /// compatible values supplied by a Drive device snapshot, preserving missing preferences.
+    /// Credentials and device-local keys survive untouched (the
     /// backup has nothing to say about them). Unknown keys — Android-only settings, or ones from a
     /// newer build — and values that can't be the key's type are skipped. Returns the number of
     /// settings applied. Call ``SearchHistory/reload()`` afterwards.
     @discardableResult
-    public func importPrefs(_ values: [String: SettingValue]) -> Int {
-        for key in Key.allCases where !key.isDeviceLocal {
-            defaults.removeObject(forKey: key.rawValue)
+    public func importPrefs(_ values: [String: SettingValue], replacing: Bool = true) -> Int {
+        if replacing {
+            for key in Key.allCases where !key.isDeviceLocal {
+                defaults.removeObject(forKey: key.rawValue)
+            }
         }
         var applied = 0
         for (name, value) in values {
@@ -879,6 +1237,9 @@ public final class AppSettings {
                 ? value.stringSetValue.map { $0.sorted().prefix(Self.maxPinnedPlaylists).joined(separator: ",") }
                 : nil
             guard let object = restored ?? value.defaultsObject(as: key.kind) else { continue }
+            if key == .legacyMeshGradient, values[Key.playerTheme.rawValue] == nil {
+                defaults.removeObject(forKey: Key.playerTheme.rawValue)
+            }
             defaults.set(object, forKey: name)
             applied += 1
         }
@@ -890,7 +1251,6 @@ public final class AppSettings {
 
     private func readAll() {
         isLoading = true
-        defer { isLoading = false }
 
         migrateSingleQuality()
         audioQualityWifi = readEnum(.audioQualityWifi, default: .lossless)
@@ -898,17 +1258,36 @@ public final class AppSettings {
         upgradeLengthSlackSeconds = readInt(.upgradeLengthSlackSeconds, default: Self.defaultUpgradeLengthSlackSeconds)
         migrateDownloadQuality()
         downloadQuality = readEnum(.downloadQuality, default: .lossless)
+        youtubePremiumAudio = readBool(.youtubePremiumAudio, default: false)
+        youtubeAudioCodec = readEnum(.youtubeAudioCodec, default: .auto)
         wifiOnlyDownloads = readBool(.wifiOnlyDownloads, default: true)
+        exportCompatibleDownloads = readBool(.exportCompatibleDownloads, default: false)
+        downloadCanvas = readBool(.downloadCanvas, default: true)
+        keepLikedDownloaded = readBool(.keepLikedDownloaded, default: false)
+        autoSyncPlaylists = readBool(.autoSyncPlaylists, default: false)
 
         crossfadeSeconds = readInt(.crossfadeSeconds, default: 0)
+        pureAudio = readBool(.pureAudio, default: false)
         smartFadeEnabled = readBool(.smartFadeEnabled, default: false)
+        automixSameAlbum = readBool(.automixSameAlbum, default: false)
+        automixArtTransition = readBool(.automixArtTransition, default: false)
+        automixMiniArtTransition = readBool(.automixMiniArtTransition, default: false)
         automixPerformanceMode = readEnum(.automixPerformanceMode, default: .balanced)
         skipSilence = readBool(.skipSilence, default: false)
+        hapticFeedbackEnabled = readBool(.hapticFeedbackEnabled, default: true)
+        sleepTimerFadeOut = readBool(.sleepTimerFadeOut, default: true)
+        bluetoothAutoPlay = readBool(.bluetoothAutoPlay, default: false)
         loudnessNormalization = readBool(.loudnessNormalization, default: true)
+        loudnessOffOnSpeaker = readBool(.loudnessOffOnSpeaker, default: true)
         dolbyAtmos = readBool(.dolbyAtmos, default: true)
         migrateDirectSourceStream()
         directSourceStream = readEnum(.directSourceStream, default: .off)
         spatialAudio = readBool(.spatialAudio, default: false)
+        karaokeFeature = readBool(.karaokeFeature, default: false)
+        karaokeVocals = readFloat(.karaokeVocals, default: 0.2)
+        karaokeDrums = readFloat(.karaokeDrums, default: 1)
+        karaokeBass = readFloat(.karaokeBass, default: 1)
+        karaokeInstruments = readFloat(.karaokeInstruments, default: 1)
         playbackSpeed = readFloat(.playbackSpeed, default: 1.0)
         autoplay = readBool(.autoplay, default: true)
         shuffleEnabled = readBool(.shuffleEnabled, default: false)
@@ -940,19 +1319,47 @@ public final class AppSettings {
         reduceAnimation = readBool(.reduceAnimation, default: false)
         reduceDynamicBlur = readBool(.reduceDynamicBlur, default: false)
         hideVolumeBar = readBool(.hideVolumeBar, default: false)
+        hidePlayerHandle = readBool(.hidePlayerHandle, default: false)
+        keepScreenOn = readBool(.keepScreenOn, default: false)
+        hideStatusBarInPlayer = readBool(.hideStatusBarInPlayer, default: false)
         showQueueHistory = readBool(.showQueueHistory, default: false)
         hideSongStatus = readBool(.hideSongStatus, default: false)
+        do {
+            let json = readString(.homeLayout) ?? "{}"
+            homeLayout = try JSONDecoder().decode(HomeLayout.self, from: Data(json.utf8))
+        } catch {
+            appSettingsLog.error("Could not read Home layout: \(error.localizedDescription, privacy: .public)")
+            homeLayout = HomeLayout()
+        }
+        hideTopPicks = readBool(.hideTopPicks, default: false)
+        homeSpeedDial = readBool(.homeSpeedDial, default: false)
+        hideHomeChips = readBool(.hideHomeChips, default: false)
+        hideRecents = readBool(.hideRecents, default: false)
+        hideHomeVideos = readBool(.hideHomeVideos, default: false)
+        hideHomeMoods = readBool(.hideHomeMoods, default: false)
+        squareVideoThumbnails = readBool(.squareVideoThumbnails, default: false)
         fullBleedArtwork = readBool(.fullBleedArtwork, default: true)
         legacyMeshGradient = readBool(.legacyMeshGradient, default: false)
+        portraitCoverArt = readBool(.portraitCoverArt, default: false)
+        showTotalDuration = readBool(.showTotalDuration, default: false)
+        fullBleedDetailArtwork = readBool(.fullBleedDetailArtwork, default: false)
+        playerTheme = readEnum(.playerTheme, default: legacyMeshGradient ? .legacy : .default)
+        showListenTogetherButton = readBool(.showListenTogetherButton, default: false)
         lastPlayerScreen = readEnum(.lastPlayerScreen, default: .main)
 
         animatedCanvas = readBool(.animatedCanvas, default: true)
+        disableArtistVideo = readBool(.disableArtistVideo, default: false)
+        signatureAPIEnabled = readBool(.signatureAPIEnabled, default: false)
+        signatureAPIURL = readString(.signatureAPIURL) ?? ""
         canvasOverCellular = readBool(.canvasOverCellular, default: false)
         spotifyCanvasAutoHide = readBool(.spotifyCanvasAutoHide, default: true)
         prioritizeSpotifyCanvas = readBool(.prioritizeSpotifyCanvas, default: false)
+        disableSpotifyCanvas = readBool(.disableSpotifyCanvas, default: false)
 
         syncedLyrics = readBool(.syncedLyrics, default: true)
+        hideLyricsPreview = readBool(.hideLyricsPreview, default: false)
         lyricsBlur = readBool(.lyricsBlur, default: true)
+        lyricsCanvasBlurRadius = readInt(.lyricsCanvasBlurRadius, default: Self.defaultLyricsCanvasBlurRadius)
         lyricsOffsetMs = readInt(.lyricsOffsetMs, default: 0)
         translationLanguage = readString(.translationLanguage) ?? ""
         lyricsSources = readLyricsSources()
@@ -962,6 +1369,16 @@ public final class AppSettings {
         replayGenres = readBool(.replayGenres, default: true)
         localMusicSort = readEnum(.localMusicSort, default: .titleAsc)
         downloadedMusicSort = readEnum(.downloadedMusicSort, default: .titleAsc)
+        cachedMusicSort = readEnum(.cachedMusicSort, default: .recent)
+        cachedMusicViewType = readEnum(.cachedMusicViewType, default: .list)
+        cachedMusicOrder = Self.decodeStringList(readString(.cachedMusicOrder))
+        localMusicOrder = Self.decodeStringList(readString(.localMusicOrder))
+        downloadedMusicOrder = Self.decodeStringList(readString(.downloadedMusicOrder))
+        filterNonMusicAudio = readBool(.filterNonMusicAudio, default: true)
+        showCacheFolder = readBool(.showCacheFolder, default: false)
+        localMusicFolderBookmark = readString(.localMusicFolderBookmark).flatMap { Data(base64Encoded: $0) }
+        localMusicFolderName = readString(.localMusicFolderName) ?? ""
+        localMusicMediaLibraryEnabled = readBool(.localMusicMediaLibraryEnabled, default: false)
         localMusicViewType = readEnum(.localMusicViewType, default: .list)
         downloadedMusicViewType = readEnum(.downloadedMusicViewType, default: .list)
         homeRecentsViewType = readEnum(.homeRecentsViewType, default: .list)
@@ -969,6 +1386,10 @@ public final class AppSettings {
         detailSongSorts = readDetailSongSorts()
         pinnedPlaylists = (readString(.pinnedPlaylists) ?? "")
             .split(separator: ",").map(String.init).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        syncedPlaylistIds = (readString(.syncedPlaylistIds) ?? "")
+            .split(separator: ",")
+            .map { Self.normalizedSyncedPlaylistId(String($0)) }
+            .filter { !$0.isEmpty }
 
         webdavUrl = readString(.webdavUrl) ?? ""
         webdavUsername = readString(.webdavUsername) ?? ""
@@ -995,6 +1416,8 @@ public final class AppSettings {
         listenBrainzToken = readCredential(.listenBrainzToken)
         listenBrainzPrimaryArtistOnly = readBool(.listenBrainzPrimaryArtistOnly, default: false)
         spotifySpdcToken = readCredential(.spotifySpdcToken)
+        // PaxSenix is gone from the app, so nothing can show or clear the key a listener gave it.
+        try? credentials.removeValue(forKey: "paxsenix_api_key")
 
         discordToken = readCredential(.discordToken)
         discordUsername = readString(.discordUsername) ?? ""
@@ -1012,6 +1435,52 @@ public final class AppSettings {
         discordButton2Text = readString(.discordButton2Text) ?? ""
         discordButton2Visible = readBool(.discordButton2Visible, default: true)
         discordInfoDismissed = readBool(.discordInfoDismissed, default: false)
+
+        isLoading = false
+        persistNormalised()
+    }
+
+    /// Writes back what the readers clamped, so storage and the effective value cannot disagree.
+    /// A value saved out of range by another build is clamped in memory, and a backup exported
+    /// afterwards has to carry the clamp rather than the raw number it replaced — otherwise every
+    /// export re-ships the bad value and every import repeats the cycle. Keys the store has never
+    /// held are left alone, so a fresh install still exports only what was actually chosen.
+    private func persistNormalised() {
+        persistIfClamped(.upgradeLengthSlackSeconds,
+                         stored: readInt(.upgradeLengthSlackSeconds, default: Self.defaultUpgradeLengthSlackSeconds),
+                         effective: upgradeLengthSlackSeconds) { $0 }
+        persistIfClamped(.crossfadeSeconds,
+                         stored: readInt(.crossfadeSeconds, default: 0),
+                         effective: crossfadeSeconds) { $0 }
+        persistIfClamped(.playbackSpeed,
+                         stored: readFloat(.playbackSpeed, default: 1.0),
+                         effective: playbackSpeed) { $0 }
+        persistIfClamped(.audioCacheLimitBytes,
+                         stored: readInt64(.audioCacheLimitBytes, default: Self.defaultAudioCacheLimitBytes),
+                         effective: audioCacheLimitBytes) { $0 }
+        persistIfClamped(.equalizerToneX,
+                         stored: readInt(.equalizerToneX, default: 0),
+                         effective: equalizerToneX) { $0 }
+        persistIfClamped(.equalizerToneY,
+                         stored: readInt(.equalizerToneY, default: 0),
+                         effective: equalizerToneY) { $0 }
+        persistIfClamped(.equalizerBalance,
+                         stored: readFloat(.equalizerBalance, default: 0),
+                         effective: equalizerBalance) { $0 }
+        persistIfClamped(.lyricsOffsetMs,
+                         stored: readInt(.lyricsOffsetMs, default: 0),
+                         effective: lyricsOffsetMs) { $0 }
+        persistIfClamped(.equalizerBands,
+                         stored: readString(.equalizerBands),
+                         effective: equalizerBands.map { $0.description }.joined(separator: ",")) { $0 }
+        persistIfClamped(.lyricsSourceOrder,
+                         stored: readString(.lyricsSourceOrder),
+                         effective: Self.joinNames(lyricsSourceOrder)) { $0 }
+    }
+
+    private func persistIfClamped<T: Equatable>(_ key: Key, stored: T?, effective: T, _ encode: (T) -> Any) {
+        guard let stored, stored != effective else { return }
+        write(key, encode(effective))
     }
 
     /// A ceiling saved when there was only one applies to both connections: someone who picked Low
@@ -1065,6 +1534,33 @@ public final class AppSettings {
         return out
     }
 
+    private static func encodeStringList(_ list: [String]) -> String {
+        do {
+            let data = try JSONEncoder().encode(list)
+            return String(decoding: data, as: UTF8.self)
+        } catch {
+            appSettingsLog.error("Failed to encode string list: \(error.localizedDescription, privacy: .public)")
+            return ""
+        }
+    }
+
+    private static func decodeStringList(_ raw: String?) -> [String] {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return []
+        }
+        if trimmed.hasPrefix("["), let data = trimmed.data(using: .utf8) {
+            do {
+                return try JSONDecoder().decode([String].self, from: data)
+            } catch {
+                appSettingsLog.error("Failed to decode string list JSON: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        return trimmed
+            .split(separator: ",")
+            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
     private func readBool(_ key: Key, default fallback: Bool) -> Bool {
         (defaults.object(forKey: key.rawValue) as? NSNumber)?.boolValue ?? fallback
     }
@@ -1079,6 +1575,13 @@ public final class AppSettings {
 
     private func readFloat(_ key: Key, default fallback: Float) -> Float {
         (defaults.object(forKey: key.rawValue) as? NSNumber)?.floatValue ?? fallback
+    }
+
+    private func readDouble(_ key: Key, default fallback: Double) -> Double {
+        guard let value = (defaults.object(forKey: key.rawValue) as? NSNumber)?.doubleValue, value.isFinite else {
+            return fallback
+        }
+        return value
     }
 
     private func readString(_ key: Key) -> String? {

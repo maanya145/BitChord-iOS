@@ -104,9 +104,13 @@ struct ListenTogetherPage: View {
             sheetContent(sheet)
                 .fittedSheet()
         }
+        .onChange(of: model.inParty) { _, inParty in
+            // Nothing left to invite anybody to.
+            if !inParty, model.sheet == .invite { model.sheetDismissed() }
+        }
         .alert(serverSwitchTitle, isPresented: serverSwitchPresented, presenting: model.pendingServerSwitch) { pending in
             Button(L10n.listenTogetherCustomServerSwitchAndJoin) {
-                Task { await model.acceptServerSwitch() }
+                Task { await model.acceptServerSwitch(pending) }
             }
             .keyboardShortcut(.defaultAction)
             Button(L10n.cancel, role: .cancel) { model.declineServerSwitch() }
@@ -220,7 +224,8 @@ struct ListenTogetherPage: View {
 
     private func copyCode(toast: Bool) -> () -> Void {
         {
-            UIPasteboard.general.string = model.state.code
+            guard let code = model.state.code else { return }
+            UIPasteboard.general.string = code
             Haptics.shared.play(.select)
             if toast { player.notice = QueueNotice(message: L10n.copyCode, symbol: nil) }
         }
@@ -320,6 +325,7 @@ private struct InAPartySections: View {
                         }
                     }
                 }
+                .tint(AppTheme.switchTint)
                 .accessibilityIdentifier("party.hostOnly")
             }
             ForEach(state.members, id: \.memberId) { member in

@@ -9,10 +9,11 @@ final class BestPartHeatmapTests: XCTestCase {
     private let segment = 2_400
 
     /// A youtube.com `next` answer with a chapters entity first (same shape, to be skipped) and then
-    /// `markers` as the entity of `type`.
-    private func nextAnswer(_ markers: [Float], type: String = "MARKER_TYPE_HEATMAP") -> InnerTubeJSON {
+    /// `markers` as the entity of `type`. The marker at `unreadable` has a start that isn't a number.
+    private func nextAnswer(_ markers: [Float], type: String = "MARKER_TYPE_HEATMAP", unreadable: Int? = nil) -> InnerTubeJSON {
         let items = markers.enumerated().map { index, heat in
-            #"{"startMillis":"\#(index * segment)","durationMillis":"\#(segment)","intensityScoreNormalized":\#(heat)}"#
+            let start = index == unreadable ? "soon" : "\(index * segment)"
+            return #"{"startMillis":"\#(start)","durationMillis":"\#(segment)","intensityScoreNormalized":\#(heat)}"#
         }.joined(separator: ",")
         return json("""
         {"frameworkUpdates":{"entityBatchUpdate":{"mutations":[
@@ -40,6 +41,11 @@ final class BestPartHeatmapTests: XCTestCase {
 
     func testAVideoWithTooFewMarkersHasNoCurve() {
         XCTAssertNil(BestPartHeatmap.parse(from: nextAnswer(Array(repeating: 0.5, count: 6))))
+    }
+
+    /// Each marker is a slot in time, so a curve missing one would put every later slot early.
+    func testACurveWithAnUnreadableMarkerIsNotUsed() {
+        XCTAssertNil(BestPartHeatmap.parse(from: nextAnswer(curve, unreadable: 5)))
     }
 
     func testHeatIsHeldToZeroThroughOne() throws {

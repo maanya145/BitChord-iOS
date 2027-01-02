@@ -31,6 +31,27 @@ import BitChordCore
 @Observable
 public final class PlaybackQueueController {
 
+    /// What the last remove or clear did, so Undo can reverse it. `removedTitle` is nil for a clear.
+    public struct UndoRecord: Equatable, Sendable {
+        let before: [Song]
+        let beforeIndex: Int
+        let afterIds: [String?]
+        let afterIndex: Int
+        let positionMs: Int64
+        public let removedTitle: String?
+    }
+
+    /// The edit Undo would reverse. Nil once the queue has changed in any other way.
+    public var undoRecord: UndoRecord? {
+        guard let record = undoStore, !controlsLocked, record.afterIds == state.songs.map(\.queueEntryId),
+              record.afterIndex == state.currentIndex else { return nil }
+        return record
+    }
+    private var undoStore: UndoRecord?
+
+    /// Drops the Undo offer (its pill timed out).
+    public func dismissUndo() { undoStore = nil }
+
     /// The queue. Replaced as a whole on every change.
     public private(set) var state: PlaybackQueueState {
         didSet {
@@ -254,9 +275,15 @@ public final class PlaybackQueueController {
     /// playlist page, where the queue it applies to is the one about to replace this one. Call
     /// ``playFrom(_:index:source:)`` (with a random index) right after; that queue is built shuffled.
     public func enableShuffleForNextQueue() {
+        setShuffleForNextQueue(true)
+    }
+
+    /// Select the next queue's order without rearranging the current timeline or its queued tracks.
+    public func setShuffleForNextQueue(_ enabled: Bool) {
+        guard !controlsLocked else { return }
         shuffleOriginal = []
-        state.shuffleEnabled = true
-        settings.shuffleEnabled = true
+        state.shuffleEnabled = enabled
+        settings.shuffleEnabled = enabled
     }
 
     // MARK: - Stations
@@ -371,6 +398,49 @@ public final class PlaybackQueueController {
         settings.swipeToPlayNext ? playNext(song) : addToQueue(song)
     }
 
+    /// A right-swipe inside the Queue panel (`PlaybackService`'s promote action):
+    /// - Upcoming rows (`index > currentIndex`) are re-tiered to `.userQueue` and moved cleanly
+    ///   out of Context/AutoPlay so no duplicate stays behind below.
+    /// - History rows (`index < currentIndex`) copy a fresh `.userQueue` entry forward while
+    ///   keeping listening history intact.
+    @discardableResult
+    public func promoteInQueue(at index: Int) -> QueueEditResult {
+        promoteInQueue(at: index, next: settings.swipeToPlayNext)
+    }
+
+    /// The revealed action may target either end, independently of the full-swipe preference.
+    @discardableResult
+    public func promoteInQueue(at index: Int, next: Bool) -> QueueEditResult {
+        guard !controlsLocked else { return .refusedByHost }
+        guard state.songs.indices.contains(index), index != state.currentIndex else { return .ignored }
+        if index < state.currentIndex {
+            return next ? playNext(state.songs[index]) : addToQueue(state.songs[index])
+        }
+        let item = state.songs[index]
+        let insertion = QueueCoordinator.findUserQueueInsertionIndex(
+            timeline: state.songs,
+            currentIndex: state.currentIndex,
+            isNext: next
+        )
+        let target = index < insertion ? insertion - 1 : insertion
+        if item.queueTier == .userQueue && index == target {
+            return .ignored
+        }
+        let current = state.currentSong
+        var timeline = state.songs
+        var promoted = timeline.remove(at: index).asQueueEntry(.userQueue)
+        if promoted.playbackSource == nil {
+            promoted.radioName = current?.radioName
+            promoted.playbackSource = current?.playbackSource ?? queueLabel
+            promoted.playbackSourceType = current?.playbackSourceType ?? .queue
+            promoted.playbackSourceId = current?.playbackSourceId
+        }
+        timeline.insert(promoted, at: min(max(target, 0), timeline.count))
+        onLocalIntent?()
+        commit(timeline, currentIndex: state.currentIndex)
+        return .added(count: 1)
+    }
+
     private func queue(_ songs: [Song], next: Bool, startIfEmpty: Bool) -> QueueEditResult {
         guard !songs.isEmpty else { return .ignored }
         guard !controlsLocked else { return .refusedByHost }
@@ -437,7 +507,54 @@ public final class PlaybackQueueController {
         guard !controlsLocked else { return .refusedByHost }
         guard state.songs.indices.contains(index) else { return .ignored }
         onLocalIntent?()
+        let (before, beforeIndex, position) = (state.songs, state.currentIndex, playheadMs)
         removeItems(in: index..<(index + 1))
+        recordUndo(before, beforeIndex, position, title: before[index].title)
+        return .done
+    }
+
+    private func recordUndo(_ before: [Song], _ beforeIndex: Int, _ position: Int64, title: String?) {
+        undoStore = UndoRecord(before: before, beforeIndex: beforeIndex, afterIds: state.songs.map(\.queueEntryId),
+                               afterIndex: state.currentIndex, positionMs: position, removedTitle: title)
+    }
+
+    /// Puts back what the last remove or clear took out. Refused once anything else changed the queue.
+    @discardableResult
+    public func undoLastRemoval() -> QueueEditResult {
+        guard !controlsLocked else { return .refusedByHost }
+        guard let record = undoRecord else { return .ignored }
+        onLocalIntent?()
+        undoStore = nil
+        if let playing = state.currentSong?.queueEntryId, record.before[record.beforeIndex].queueEntryId == playing {
+            // The same entry keeps playing, at its old index.
+            commit(record.before, currentIndex: record.beforeIndex)
+        } else {
+            // The playing row was removed, and the one after it took over: play it again from where it was.
+            commit(record.before, currentIndex: record.beforeIndex, change: .init(reason: .jump, playback: .keep, force: true, positionMs: record.positionMs))
+        }
+        return .done
+    }
+
+    /// Removes every entry at `indices` in one timeline update. Removing the playing row advances
+    /// to the next surviving entry cleanly.
+    @discardableResult
+    public func removeFromQueue(at indices: IndexSet) -> QueueEditResult {
+        guard !controlsLocked else { return .refusedByHost }
+        let valid = IndexSet(indices.filter { state.songs.indices.contains($0) })
+        guard !valid.isEmpty else { return .ignored }
+        onLocalIntent?()
+        removeItems(at: valid)
+        return .done
+    }
+
+    /// Restores a previously captured timeline snapshot (used to undo queue removals or Clear).
+    @discardableResult
+    public func restoreTimeline(_ songs: [Song], currentIndex: Int) -> QueueEditResult {
+        guard !controlsLocked else { return .refusedByHost }
+        guard !songs.isEmpty else { return .ignored }
+        onLocalIntent?()
+        let clamped = min(max(currentIndex, 0), songs.count - 1)
+        commit(songs, currentIndex: clamped)
         return .done
     }
 
@@ -462,7 +579,9 @@ public final class PlaybackQueueController {
         onLocalIntent?()
         var songs = state.songs
         for index in indices.reversed() { songs.remove(at: index) }
+        let (before, beforeIndex, position) = (state.songs, state.currentIndex, playheadMs)
         commit(songs, currentIndex: state.currentIndex)
+        recordUndo(before, beforeIndex, position, title: nil)
         return .done
     }
 
@@ -713,6 +832,20 @@ public final class PlaybackQueueController {
             commit(timeline, currentIndex: current - bounds.count)
         } else {
             replacePlayingEntry(timeline, from: bounds.lowerBound)
+        }
+    }
+
+    private func removeItems(at indices: IndexSet) {
+        var timeline = state.songs
+        for index in indices.reversed() {
+            timeline.remove(at: index)
+        }
+        let current = state.currentIndex
+        let removedBefore = indices.count { $0 < current }
+        if indices.contains(current) {
+            replacePlayingEntry(timeline, from: current - removedBefore)
+        } else {
+            commit(timeline, currentIndex: max(0, current - removedBefore))
         }
     }
 

@@ -46,6 +46,12 @@ enum EqualizerMath {
         return min(max((raw * 2).rounded() / 2, -range), range)
     }
 
+    /// One half-decibel step up or down, for VoiceOver. Without the wider step at zero, which a
+    /// single step could never leave.
+    static func stepped(_ value: Float, up: Bool, range: Float = rangeDb) -> Float {
+        min(max(((value + (up ? 0.5 : -0.5)) * 2).rounded() / 2, -range), range)
+    }
+
     /// Balance from a touch `fraction` of the way across (0 = full left), with a detent at centre.
     static func balance(atFraction fraction: CGFloat) -> Float {
         let raw = Float(min(max(fraction, 0), 1)) * 2 - 1
