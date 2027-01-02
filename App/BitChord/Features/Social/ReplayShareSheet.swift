@@ -181,7 +181,7 @@ struct ShareActionLabel: View {
             Image(systemName: symbol).font(.system(size: 17, weight: .semibold))
             Text(title).font(.headline).lineLimit(1)
         }
-        .foregroundStyle(accent ? Color.white : Color.primary)
+        .foregroundStyle(accent ? AppTheme.onAccent : Color.primary)
         .frame(maxWidth: .infinity)
         .padding(.vertical, 15)
         .background((accent ? Color.accentColor : Color(.secondarySystemFill)).opacity(enabled ? 1 : 0.4),

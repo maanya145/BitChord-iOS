@@ -172,6 +172,29 @@ final class CurrentTrackLyricsTests: XCTestCase {
         XCTAssertEqual(holder.trackId, "lyr-f")
     }
 
+    /// A source turned on while the matched track's copy is still opening applies at once, not
+    /// only when the copy lands.
+    func testTogglingALyricsSourceWhileTheCopyOpensReloadsTheCurrentTrack() async throws {
+        let settings = oneSourceSettings()
+        let harness = PlayerHarness(test: self, settings: settings)
+        let counter = Counter()
+        let holder = makeHolder(counter: counter)
+        holder.follow(player: harness.player, settings: settings)
+        defer { holder.stopFollowing() }
+        let song = try harness.song("lyr-g")
+        let gate = harness.resolver.gate("lyr-g")
+        defer { gate.open() }
+        harness.player.play([song], source: QueueSource(title: "An Album", type: .browse, id: "MPREb_lyr"))
+        await waitUntil("loaded") { holder.session.isChecked }
+        await settle()
+        XCTAssertNil(harness.player.copyDuration, "the copy is still opening")
+        XCTAssertEqual(counter.count, 1)
+
+        settings.lyricsSources = [BitChordCore.LyricsSource.lrcLib, BitChordCore.LyricsSource.betterLyrics]
+        await waitUntil("looked up again") { counter.count > 1 }
+        XCTAssertEqual(holder.trackId, "lyr-g")
+    }
+
     /// The key Android's LaunchedEffect is keyed on.
     func testTheKeyIsTheTrackThePlayersLengthAndTheLyricSettings() {
         let settings = oneSourceSettings()

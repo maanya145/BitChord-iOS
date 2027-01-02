@@ -61,14 +61,16 @@ public enum PlayerQualityMenu {
     ///   YouTube's own copy (``QualityUpgrade/isKnownToBePlayingYouTubesOwn(_:rendition:streamChoice:)``).
     /// - "Upgrade quality" is the way back: for a pinned track, and for one that got back onto
     ///   YouTube's copy without the listener asking — a broken upgrade takes the track off the
-    ///   automatic path for the session, and only this clears that. Never for a local file.
+    ///   automatic path for the session, and only this clears that. Never for a local file or
+    ///   when no higher-ranked source is enabled (`hasUpgradeSources`).
     public static func row(
         for song: Song,
         openedFromPlayer: Bool,
         currentItem: CurrentItem?,
         originalVersion: OriginalVersion = .shared,
         streamChoice: StreamChoice = .shared,
-        nerdStats: NerdStats = .shared
+        nerdStats: NerdStats = .shared,
+        hasUpgradeSources: Bool = true
     ) -> Row? {
         guard openedFromPlayer, let currentItem, currentItem.mediaId == song.videoId else { return nil }
         let pinned = originalVersion.isPinned(song.videoId)
@@ -80,7 +82,7 @@ public enum PlayerQualityMenu {
             !playingYouTubesOwn
         if offersRevert { return .revertToOriginal }
 
-        let offersUpgrade = (pinned || playingYouTubesOwn) && song.localUri == nil
+        let offersUpgrade = (pinned || playingYouTubesOwn) && song.localUri == nil && hasUpgradeSources
         if offersUpgrade {
             return .upgradeQuality(enabled: !nerdStats.isRacing(song.videoId))
         }

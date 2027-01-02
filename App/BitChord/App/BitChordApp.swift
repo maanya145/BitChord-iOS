@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import WidgetKit
 
 // Ports MainActivity.kt's entry point and BitChordApplication.kt's process start.
 
@@ -30,6 +31,20 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             }
             let done = UncheckedSendableBox(completionHandler)
             model.downloads.handleBackgroundEvents(identifier: identifier) { done.value() }
+        }
+    }
+
+    /// Stops playback and resets widgets to idle when the user removes the app from the App Switcher.
+    func application(_ application: UIApplication, didDiscardSceneSessions sceneSessions: Set<UISceneSession>) {
+        MainActor.assumeIsolated {
+            guard sceneSessions.contains(where: { $0.role == .windowApplication }) else { return }
+            if let model = AppModel.current {
+                model.handleWindowSceneRemoved(excludingSessions: sceneSessions, disconnectedScene: nil)
+            } else {
+                NowPlayingSnapshot.clear()
+                NowPlayingSnapshot.clearArtwork()
+                WidgetCenter.shared.reloadAllTimelines()
+            }
         }
     }
 }

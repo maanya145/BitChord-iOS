@@ -38,10 +38,17 @@ enum EnhancedLRC {
         // served parsing it as one.
         if !rows.contains(where: { !$0.words.isEmpty }) { return [] }
 
+        if lrc.range(of: "[bg:", options: .caseInsensitive) != nil {
+            return LRCFormat.parse(lrc).withInstrumentalGaps().endingLastWordsAtLinePace(parser: "Enhanced LRC")
+        }
+        let vocals = rows.map { LRCFormat.vocal($0.plain) }
+        let sides = lineAlignments(singers: vocals.map(\.singer), types: [:])
         return rows.enumerated().compactMap { index, row -> LyricLine? in
+            let vocal = vocals[index]
+            let alignment = vocal.singer == nil ? vocal.alignment : sides[index]
             if row.words.isEmpty {
-                let text = decodeEntities(row.plain)
-                return text.isEmpty ? nil : LyricLine(timeMs: row.timeMs, text: text)
+                let text = decodeEntities(vocal.text).kTrimmed
+                return text.isEmpty ? nil : LyricLine(timeMs: row.timeMs, text: text, alignment: alignment)
             }
             // A word runs until the next one starts; the last runs until the next line does,
             // which `endingLastWordsAtLinePace` then brings in to the line's own pace.
@@ -56,7 +63,8 @@ enum EnhancedLRC {
             return LyricLine(
                 timeMs: min(row.timeMs, first.startMs),
                 text: words.map(\.text).joined(separator: " "),
-                words: words
+                words: words,
+                alignment: alignment
             )
         // Breaks first, from the ends as given: a guessed end must not open one (see the helper).
         }.withInstrumentalGaps().endingLastWordsAtLinePace(parser: "Enhanced LRC")
@@ -66,31 +74,28 @@ enum EnhancedLRC {
         LRCFormat.milliseconds(match.groupValues[1], match.groupValues[2], match.groupValues[3])
     }
 
-    /// SimpMusic serves its rich sync HTML-escaped, so an apostrophe arrives as `&#x27;` and
-    /// would be sung literally. Metrolist shipped that bug; this is the fix.
-    ///
-    /// iOS difference: a numeric reference beyond the BMP decodes to its real character
-    /// (Kotlin's `Int.toChar()` truncated it to 16 bits).
+    /// Replace references in a single pass so even a numeric ampersand cannot trigger a second decode.
     static func decodeEntities(_ text: String) -> String {
-        if !text.contains("&") { return text }
-        var out = hexReference.replacing(in: text) { match in
-            UInt32(match.groupValues[1], radix: 16).flatMap(Unicode.Scalar.init).map { String($0) } ?? match.value
+        guard text.contains("&") else { return text }
+        return entity.replacing(in: text) { match in
+            switch match.value {
+            case "&apos;": return "'"
+            case "&quot;": return "\""
+            case "&nbsp;": return " "
+            case "&lt;": return "<"
+            case "&gt;": return ">"
+            case "&amp;": return "&"
+            default:
+                let hex = !match.groupValues[1].isEmpty
+                let digits = match.groupValues[hex ? 1 : 2]
+                guard let value = UInt32(digits, radix: hex ? 16 : 10),
+                      let scalar = Unicode.Scalar(value) else { return match.value }
+                return String(scalar)
+            }
         }
-        out = decimalReference.replacing(in: out) { match in
-            UInt32(match.groupValues[1]).flatMap(Unicode.Scalar.init).map { String($0) } ?? match.value
-        }
-        return out
-            .replacingOccurrences(of: "&apos;", with: "'")
-            .replacingOccurrences(of: "&quot;", with: "\"")
-            .replacingOccurrences(of: "&nbsp;", with: " ")
-            .replacingOccurrences(of: "&lt;", with: "<")
-            .replacingOccurrences(of: "&gt;", with: ">")
-            // Last, so "&amp;#x27;" doesn't decode twice into an apostrophe.
-            .replacingOccurrences(of: "&amp;", with: "&")
     }
 
-    private static let hexReference = LyricsRegex("&#x([0-9a-fA-F]+);")
-    private static let decimalReference = LyricsRegex("&#([0-9]+);")
+    private static let entity = LyricsRegex(#"&(?:apos|quot|nbsp|lt|gt|amp|#[xX]([0-9a-fA-F]+)|#([0-9]+));"#)
 }
 
 /// QQ/QRC and NetEase YRC: millisecond line and word ranges (Android: `KaraokeLrc`).

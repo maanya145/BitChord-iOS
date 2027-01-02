@@ -51,8 +51,9 @@ public enum AutomixAnalysisBudget: String, Sendable, CaseIterable {
 
 /// The two models Automix ships as module resources.
 enum AutomixModel: String {
-    /// Beat This! (CPJKU, ISMIR 2024), int8. MIT code and weights.
-    case beatThis = "beat_this_int8"
+    /// Beat This! (CPJKU, ISMIR 2024), final0, with only its MatMuls quantized. The earlier
+    /// `beat_this_int8` quantized the convolutions too and found no beats. MIT code and weights.
+    case beatThis = "beat_this_final0_q8"
     /// open-unmix "vocals" target (Inria/SigSep), int8. MIT weights.
     case vocals = "vocals_umxhq_int8"
 
@@ -187,11 +188,22 @@ final class AutomixModelSession: @unchecked Sendable {
         if let session, sessionThreads == wanted { return (session, inputName, outputNames) }
         session = nil
         guard let modelURL, let environment = Self.environment else { return nil }
-        do {
+        func open(_ level: ORTGraphOptimizationLevel) throws -> ORTSession {
             let options = try ORTSessionOptions()
             try options.setIntraOpNumThreads(Int32(wanted))
-            try options.setGraphOptimizationLevel(.all)
-            let opened = try ORTSession(env: environment, modelPath: modelURL.path, sessionOptions: options)
+            try options.setGraphOptimizationLevel(level)
+            return try ORTSession(env: environment, modelPath: modelURL.path, sessionOptions: options)
+        }
+        do {
+            let opened: ORTSession
+            do {
+                opened = try open(.all)
+            } catch {
+                // `.all` fuses nodes into operators the runtime may lack; `.basic` keeps the
+                // model's own, so Automix runs a little slower instead of not at all.
+                Self.logger.warning("Model \(modelURL.lastPathComponent, privacy: .public) failed fully optimised, retrying: \(error.localizedDescription, privacy: .public)")
+                opened = try open(.basic)
+            }
             guard let firstInput = try opened.inputNames().first else { return nil }
             let outputs = try opened.outputNames()
             session = opened

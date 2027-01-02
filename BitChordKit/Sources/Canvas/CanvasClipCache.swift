@@ -81,10 +81,11 @@ public final class CanvasClipCache: Sendable {
         guard let primary = candidates.first else {
             return URL(string: "about:blank")!
         }
+        if primary.isFileURL { return primary }
         if primary.isCanvasHLS { return primary }
         if let cached = localFile(for: primary) { return cached }
         do {
-            let (data, response) = try await session.data(from: primary)
+            let (data, response) = try await session.musicSession().data(from: primary)
             let status = (response as? HTTPURLResponse)?.statusCode ?? -1
             if status / 100 == 2, !data.isEmpty, let stored = store(data, for: primary) {
                 return stored
@@ -105,6 +106,10 @@ public final class CanvasClipCache: Sendable {
     ) async -> URL? {
         // The fallback rendition gets its turn when the primary can't be had, as on the player.
         for url in artwork.playbackURLs where !Task.isCancelled {
+            if url.isFileURL {
+                if FileManager.default.fileExists(atPath: url.path) { return url }
+                continue
+            }
             if url.isCanvasHLS {
                 let key = url.appendingPathExtension("mp4")
                 if let cached = localFile(for: key) { return cached }
@@ -122,9 +127,45 @@ public final class CanvasClipCache: Sendable {
     /// clip is on disk.
     public func cachedLocalClip(for artwork: CanvasArtwork) -> URL? {
         for url in artwork.playbackURLs {
+            if url.isFileURL {
+                if FileManager.default.fileExists(atPath: url.path) { return url }
+                continue
+            }
             if let cached = localFile(for: url.isCanvasHLS ? url.appendingPathExtension("mp4") : url) { return cached }
         }
         return nil
+    }
+
+    /// A 3:4 portrait MP4 suitable for the iOS lock screen's `3x4` animated artwork key, cropping
+    /// narrower portrait clips (e.g. 9:16 Spotify Canvas) once and caching the result on disk.
+    public func fetchTallCroppedClip(
+        for artwork: CanvasArtwork, session: URLSession = BitChordHTTP.session
+    ) async -> URL? {
+        do {
+            guard let primary = artwork.playbackURLs.first else { return nil }
+            let cropKey = primary.appendingPathExtension("3x4.mp4")
+            if let cached = localFile(for: cropKey) { return cached }
+            guard let sourceFile = await fetchLocalClip(for: artwork, session: session),
+                  !Task.isCancelled else { return nil }
+
+            let tempURL = FileManager.default.temporaryDirectory
+                .appending(path: "bitchord-crop-\(UUID().uuidString).mp4")
+            defer { try? FileManager.default.removeItem(at: tempURL) }
+
+            switch await CanvasClipCropper.cropTo3x4IfNeeded(sourceURL: sourceFile, destinationURL: tempURL) {
+            case .alreadyValidTall:
+                return sourceFile
+            case .cropped:
+                let data = try Data(contentsOf: tempURL)
+                guard !data.isEmpty else { return nil }
+                return store(data, for: cropKey)
+            case .unsuitable:
+                return nil
+            }
+        } catch {
+            canvasLogWarning("CanvasClipCache: tall crop storage failed: \(error.localizedDescription)")
+            return nil
+        }
     }
 
     /// Drops every cached clip.

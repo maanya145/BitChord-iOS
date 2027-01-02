@@ -105,12 +105,16 @@ public final class DiagnosticLog: @unchecked Sendable {
     /// returns, as it is about to be shared.
     public func saveCrashReport(_ report: Data) {
         guard isEnabled else { return }
-        record(.error, category: "App", track: nil, message: "the last run crashed; iOS's report is in \(Self.crashFileName)")
-        queue.sync {
+        let saved: Bool = queue.sync {
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try? report.write(to: crashFileURL, options: .atomic)
+            guard (try? report.write(to: crashFileURL, options: .atomic)) != nil else { return false }
             Self.excludeFromBackup(crashFileURL)
+            return true
         }
+        record(.error, category: "App", track: nil, message: saved
+            ? "the last run crashed; iOS's report is in \(Self.crashFileName)"
+            : "the last run crashed; iOS's report could not be saved")
+        waitUntilWritten()
     }
 
     /// Returns once everything queued so far is on disk. For tests, and for reading the files.
@@ -131,7 +135,7 @@ public final class DiagnosticLog: @unchecked Sendable {
 
     private static let queryString = try! NSRegularExpression(pattern: #"(https?://[^\s"'<>?#]*)\?[^\s"'<>]*"#)
     private static let secretPair = try! NSRegularExpression(
-        pattern: #"(?i)\b((?:[a-z_]*(?:token|cookie|password|passwd|secret|sapisid|spdc|api[_-]?key|api[_-]?sig|authorization|session[_-]?key)|sk)["']?\s*[:=]\s*["']?)[^\s"',;&)\]}]+"#
+        pattern: #"(?i)\b((?:[a-z_]*(?:token|cookie|password|passwd|secret|sapisid|spdc|api[_-]?key|api[_-]?sig|authorization|session[_-]?key)|(?:[a-z_]*_)?sk)["']?\s*[:=]\s*["']?)[^\s"',;&)\]}]+"#
     )
     private static let bearer = try! NSRegularExpression(pattern: #"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]+"#)
 

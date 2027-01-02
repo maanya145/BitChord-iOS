@@ -85,8 +85,11 @@ public protocol AutomixRenditionProvider: AnyObject, Sendable {
     func cacheKey(of uri: URL) -> String
 
     /// Asks the cache to fetch the opening of `uri` for analysis. Expected to be a no-op after the
-    /// first call and for anything that isn't YouTube-backed.
+    /// first call, except to retry one that failed, and for anything that isn't YouTube-backed.
     func requestAnalysisHead(for uri: URL)
+
+    /// Whether that copy couldn't be had when it was last asked for.
+    func analysisHeadFailed(for uri: URL) -> Bool
 
     /// Deletes a rendition the cache calls complete but which decoded short, so a clean copy can
     /// replace it. Returns false when refused (for example, it is what the player is reading).

@@ -170,6 +170,54 @@ final class LyricsPanelShiftTests: XCTestCase {
         XCTAssertGreaterThan(heights.count, 1, "the song covers rows of different heights (\(heights))")
     }
 
+    /// The player's controls slide in under the lyrics, taking height from the panel on every
+    /// frame. The words must hold still meanwhile: with the list's margins made from the panel's
+    /// height, the page moved under the finger that had just scrolled the controls up.
+    func testTheWordsHoldStillWhileTheControlsSlideIn() throws {
+        let clock = LyricFrameClock()
+        clock.reset(positionMs: 500, isPlaying: false)
+        var chrome = LyricsPanelChrome()
+        chrome.listHeight = 852 - 120
+        let deck = Deck()
+        let host = renderLyricsView(DeckedPanel(deck: deck, clock: clock, chrome: chrome), settings: makeTestSettings())
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        let list = try XCTUnwrap(host.view.lyricsDescendants(of: UIScrollView.self).first)
+        let words = lyricsHandoverLines[0].text
+        let top = try XCTUnwrap(host.lyricsVoice(words)).drawnTopInWindow
+        let content = list.contentSize.height
+
+        withAnimation(.linear(duration: 0.4)) { deck.height = 300 }
+        let frames = host.recordLyricsTops(of: [words], seconds: 0.8)
+
+        XCTAssertGreaterThan(frames.count, 10, "the slide was watched")
+        XCTAssertLessThanOrEqual(frames.map { abs($0[0] - top) }.max() ?? .infinity, 0.5, "the words moved")
+        // The lazy list corrects its guess for rows it had not drawn by a point or so; margins that
+        // followed the panel took 309 points off the page.
+        XCTAssertEqual(list.contentSize.height, content, accuracy: 5, "the page changed length")
+    }
+
+    @Observable
+    final class Deck { var height: CGFloat = 0 }
+
+    private struct DeckedPanel: View {
+        let deck: Deck
+        let clock: LyricFrameClock
+        let chrome: LyricsPanelChrome
+
+        var body: some View {
+            VStack(spacing: 0) {
+                Color.clear.frame(height: 120)
+                LyricsPanelContent(lines: lyricsHandoverLines, subLines: nil, looking: false, trackKey: "t", clock: clock,
+                                   isPlaying: false, translation: LyricsTranslationController(), onSeek: { _ in })
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                Color.clear.frame(height: deck.height)
+            }
+            .padding(.horizontal, LyricsPanelMetrics.gutter)
+            .ignoresSafeArea()
+            .environment(\.lyricsPanelChrome, chrome)
+        }
+    }
+
     /// How far `scrollTo(_:anchor:)` scrolls sideways to put `anchor` of a row at `anchor` of the viewport.
     private static func sideways(anchor: UnitPoint, rowMinX: CGFloat, rowWidth: CGFloat, viewport: CGFloat) -> CGFloat {
         (rowMinX + anchor.x * rowWidth) - anchor.x * viewport

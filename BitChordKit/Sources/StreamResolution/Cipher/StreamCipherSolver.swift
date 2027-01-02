@@ -223,7 +223,7 @@ public actor StreamCipherSolver {
             var request = URLRequest(url: PlayerScriptLocator.iframeAPIURL)
             request.setValue(StreamPlayerClient.webUserAgent, forHTTPHeaderField: "User-Agent")
             request.timeoutInterval = 10
-            let (data, _) = try await session.data(for: request)
+            let (data, _) = try await session.musicSession().data(for: request)
             found = PlayerScriptLocator.hash(inIframeAPI: String(decoding: data, as: UTF8.self))
         } catch {
             streamLog.warning("iframe API fetch failed: \(error.localizedDescription, privacy: .public)")
@@ -245,7 +245,7 @@ public actor StreamCipherSolver {
         var request = URLRequest(url: PlayerScriptLocator.scriptURL(hash: hash))
         request.setValue(StreamPlayerClient.webUserAgent, forHTTPHeaderField: "User-Agent")
         request.timeoutInterval = 30
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.musicSession().data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty else {
             throw CipherError.unsupportedPlayer("player \(hash) download failed")
         }
@@ -304,7 +304,7 @@ public actor StreamCipherSolver {
             request.setValue(etag, forHTTPHeaderField: "If-None-Match")
         }
         do {
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await session.musicSession().data(for: request)
             let http = response as? HTTPURLResponse
             if http?.statusCode == 304 {
                 remoteFetchedAt = now()

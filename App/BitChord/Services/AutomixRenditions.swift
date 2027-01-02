@@ -3,6 +3,7 @@ import Automix
 import BitChordCore
 import CryptoKit
 import Foundation
+import Sources
 
 // Ports the Automix half of playback/AudioCache.kt (`renditionsOf`, `cacheKeyOf`,
 // `requestAnalysisHead`, `discardBadRendition`): the analyzer and the version aligner read the
@@ -38,6 +39,9 @@ final class AudioCacheRenditions: AutomixRenditionProvider, @unchecked Sendable 
     // cache would free them at once if that ever matters.
     static let sweepInterval: TimeInterval = 60
 
+    /// How long a head that couldn't be had is left alone before it is asked for again.
+    static let headRetryInterval: TimeInterval = 60
+
     let cache: AudioStreamCache
     let linkDirectory: URL
     /// A byte source for YouTube's own copy of a video id, for fetching an analysis head. Nil
@@ -49,6 +53,7 @@ final class AudioCacheRenditions: AutomixRenditionProvider, @unchecked Sendable 
 
     private struct Snapshot {
         var renditions: [AutomixRendition]
+        var headFailed = false
         var takenAt: Date
         /// Insertion order, for evicting the oldest (two snapshots can share a `takenAt`).
         var order = 0
@@ -57,7 +62,7 @@ final class AudioCacheRenditions: AutomixRenditionProvider, @unchecked Sendable 
     private let lock = NSLock()
     private var snapshots: [String: Snapshot] = [:]
     private var refreshing: Set<String> = []
-    private var headsAsked: Set<String> = []
+    private var headsAsked: [String: Date] = [:]
     /// Link extension per cache file base: the index is read once per rendition, not per refresh.
     private var extensions: [String: String] = [:]
     /// The link file names each track currently owns, so pruning never lists the directory.
@@ -108,27 +113,40 @@ final class AudioCacheRenditions: AutomixRenditionProvider, @unchecked Sendable 
 
     func cacheKey(of uri: URL) -> String {
         guard let trackID = Self.trackID(of: uri) else { return uri.absoluteString }
-        return playingKey?(trackID) ?? trackID
+        return playingKey?(Self.rowID(of: uri) ?? trackID) ?? trackID
     }
 
     func requestAnalysisHead(for uri: URL) {
-        guard let trackID = Self.trackID(of: uri), let headSource else { return }
-        guard lock.withLock({ headsAsked.insert(trackID).inserted }) else { return }
-        guard let source = headSource(trackID) else { return }
+        // Only YouTube's copy is fetched for analysis: an add-on's is measured once the player has it.
+        guard let trackID = Self.trackID(of: uri), Self.value("v", in: uri) != nil, let headSource else { return }
+        let asks = lock.withLock {
+            let time = now()
+            if let asked = headsAsked[trackID] {
+                guard snapshots[trackID]?.headFailed == true, time.timeIntervalSince(asked) >= Self.headRetryInterval else { return false }
+            }
+            headsAsked[trackID] = time
+            return true
+        }
+        guard asks, let source = headSource(trackID) else { return }
         let cache = self.cache
         Task.detached(priority: .utility) {
             await cache.requestAnalysisHead(for: .youtube(videoId: trackID), source: source)
         }
     }
 
+    func analysisHeadFailed(for uri: URL) -> Bool {
+        guard let trackID = Self.trackID(of: uri) else { return false }
+        return lock.withLock { snapshots[trackID]?.headFailed ?? false }
+    }
+
     func discardBadRendition(for uri: URL, key: String) -> Bool {
         guard let trackID = Self.trackID(of: uri) else { return false }
         // The copy the player is reading is fine by definition: the decode that failed was of a
         // sibling. AudioCache applies the same rule; answering here keeps the protocol synchronous.
-        if let playing = playingKey?(trackID), playing == key { return false }
+        if let playing = playingKey?(Self.rowID(of: uri) ?? trackID), playing == key { return false }
         lock.withLock {
             snapshots[trackID]?.renditions.removeAll { $0.key == key }
-            headsAsked.remove(trackID)
+            headsAsked[trackID] = nil
         }
         let cache = self.cache
         Task.detached(priority: .utility) { [self] in
@@ -145,6 +163,7 @@ final class AudioCacheRenditions: AutomixRenditionProvider, @unchecked Sendable 
     @discardableResult
     func refresh(trackID: String) async -> [AutomixRendition] {
         let onDisk = await cache.renditions(ofTrack: trackID)
+        let headFailed = await cache.analysisHeadFailed(for: .youtube(videoId: trackID))
         var result: [AutomixRendition] = []
         var kept: Set<String> = []
         for rendition in onDisk {
@@ -165,7 +184,7 @@ final class AudioCacheRenditions: AutomixRenditionProvider, @unchecked Sendable 
                 snapshots[oldest] = nil
             }
             snapshotOrder += 1
-            snapshots[trackID] = Snapshot(renditions: result, takenAt: now(), order: snapshotOrder)
+            snapshots[trackID] = Snapshot(renditions: result, headFailed: headFailed, takenAt: now(), order: snapshotOrder)
             refreshing.remove(trackID)
         }
         return result
@@ -264,9 +283,18 @@ final class AudioCacheRenditions: AutomixRenditionProvider, @unchecked Sendable 
 
     // MARK: Identity
 
-    /// The video id a playback URI (`bitchord://watch?v=…`) names; nil for anything else.
+    /// The track a playback URI's copies are cached under: the video id of `bitchord://watch?v=…`, or
+    /// the source's own track for `bitchord://source?id=…`; nil for anything else.
     static func trackID(of uri: URL) -> String? {
-        let value = URLComponents(url: uri, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "v" }?.value
+        if let videoId = value("v", in: uri) { return videoId }
+        return value("id", in: uri).flatMap(SourceRegistry.parseTrackKey).map { AudioCacheKey.source($0.configId, track: $0.trackId).trackID }
+    }
+
+    /// The id of the queue row behind `uri`, which is what the player's own copy is looked up by.
+    private static func rowID(of uri: URL) -> String? { value("v", in: uri) ?? value("id", in: uri) }
+
+    private static func value(_ name: String, in uri: URL) -> String? {
+        let value = URLComponents(url: uri, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == name }?.value
         return value?.isEmpty == false ? value : nil
     }
 

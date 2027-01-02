@@ -155,8 +155,14 @@ final class SourceFormatDetectionTests: XCTestCase {
     }
 
     func testIdentifyRefusesSomethingThatIsNotAWebAddress() async throws {
-        let found = try await SourceFormats.identify("ftp://files.example/x", session: URLProtocolStub().makeSession())
-        XCTAssertTrue(reason(found).contains("not a web address"))
+        let stub = URLProtocolStub()
+        do {
+            _ = try await SourceFormats.identify("ftp://files.example/x", session: stub.makeSession())
+            XCTFail("A non-web address must fail validation")
+        } catch let error as AddonAddress.Failure {
+            XCTAssertEqual(error, .invalid)
+        }
+        XCTAssertTrue(stub.requests.isEmpty)
     }
 
     /// PORTING Q4: a module index can't be *added* on iOS; an existing custom-module config can be

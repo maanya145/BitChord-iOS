@@ -40,6 +40,12 @@ struct LibraryShowAllScreen: View {
             // Signed out, the Library's Playlists shelf holds only the playlists kept on this device.
             return .success(HomeShelf(title: shelfTitle, items: LibraryShelves.cards(store.devicePlaylists.playlists)))
         }
+        if shelfTitle == L10n.downloadedPlaylist {
+            return .success(LibraryShelves.downloadedPlaylists(store.service.downloadedPlaylists))
+        }
+        if shelfTitle == L10n.importedPlaylists {
+            return .success(LibraryShelves.localPlaylists(store.service.localPlaylists))
+        }
         switch store.library {
         case .success(let page):
             return .success(page.shelves.first { $0.title == shelfTitle } ?? HomeShelf(title: shelfTitle, items: []))
@@ -61,6 +67,7 @@ struct LibraryShowAllScreen: View {
                     MessageState(message: message, actionLabel: L10n.retry) { Task { await reload() } }
                 case .success(let loaded):
                     let sorted = loaded.pinnedFirst(settings.pinnedPlaylists).sortedForLibrary(settings.librarySort)
+                    let playing = PlayingMatch.shelf(sorted.items, current: model.player.currentSong)
                     LazyVGrid(columns: columns, spacing: 20) {
                         if isPlaylists && store.service.isSignedIn {
                             NewShelfCard(label: L10n.newPlaylist, subtitle: L10n.savedToYoutubeMusic, width: nil) {
@@ -68,7 +75,7 @@ struct LibraryShowAllScreen: View {
                             }
                         }
                         ForEach(Array(sorted.items.enumerated()), id: \.offset) { index, item in
-                            LibraryShelfCard(item: item, width: nil, isPinned: item.browseId.map(settings.pinnedPlaylists.contains) ?? false)
+                            LibraryShelfCard(item: item, isCurrent: playing.contains(index), width: nil, isPinned: item.browseId.map(settings.pinnedPlaylists.contains) ?? false)
                                 .onTapGesture { open(item) }
                                 .shelfCardContextMenu(item)
                                 .accessibilityAddTraits(.isButton)

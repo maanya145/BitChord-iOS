@@ -33,15 +33,15 @@ import os
 /// One JSON file per track in an injectable directory, named by track id rather than written into
 /// a single index, so a write cannot corrupt anything but its own entry and a prune is a file
 /// delete. Coordinates are seconds on the track's own timeline, identical across renditions of the
-/// same recording. Only fields the planner reads are stored, and the curves are rounded to
-/// milliseconds: they are the bulk of the payload and nothing downstream can tell the difference.
+/// same recording. Only fields the planner reads are stored, and the curves are rounded:
+/// they are the bulk of the payload and nothing downstream can tell the difference.
 public final class AutomixAnalysisStore: @unchecked Sendable {
     private static let logger = Logger(subsystem: "com.music.bitchord", category: "Automix")
 
     /// Bump whenever a stored number starts being computed differently. Entries from an older
     /// schema are ignored rather than migrated: a re-analysis costs seconds, and a beat grid
     /// interpreted under the wrong assumptions is silently wrong for the life of the file.
-    static let schemaVersion = 1
+    static let schemaVersion = 2
 
     /// A few thousand tracks' worth, at tens of kilobytes each.
     static let defaultMaxEntries = 2_000
@@ -132,7 +132,7 @@ public final class AutomixAnalysisStore: @unchecked Sendable {
             let modified = (try? file.resourceValues(forKeys: Set(keys)).contentModificationDate) ?? .distantPast
             return (file, modified)
         }
-        for (file, _) in dated.stableSorted(by: { $0.1 < $1.1 }).prefix(files.count - maxEntries) {
+        for (file, _) in dated.sorted(by: { $0.1 < $1.1 }).prefix(files.count - maxEntries) {
             try? FileManager.default.removeItem(at: file)
         }
     }
@@ -188,6 +188,10 @@ public final class AutomixAnalysisStore: @unchecked Sendable {
         var lowEnergyCurve: [StoredEnergy] = []
         var vocalActivityMask: [Double] = []
         var vocalProbability = 0.0
+        var headBeats: StoredBeats?
+        var tailBeats: StoredBeats?
+        var vocalWindows: [StoredCurve] = []
+        var levelWindows: [StoredCurve] = []
 
         init(_ analysis: TrackAnalysis) {
             duration = analysis.duration
@@ -212,6 +216,10 @@ public final class AutomixAnalysisStore: @unchecked Sendable {
             lowEnergyCurve = analysis.lowEnergyCurve.map(StoredEnergy.init)
             vocalActivityMask = analysis.vocalActivityMask.map(AutomixAnalysisStore.round)
             vocalProbability = analysis.vocalProbability
+            headBeats = analysis.headBeats.map(StoredBeats.init)
+            tailBeats = analysis.tailBeats.map(StoredBeats.init)
+            vocalWindows = analysis.vocalWindows.map(StoredCurve.init)
+            levelWindows = analysis.levelWindows.map(StoredCurve.init)
         }
 
         init(from decoder: Decoder) throws {
@@ -239,6 +247,10 @@ public final class AutomixAnalysisStore: @unchecked Sendable {
             lowEnergyCurve = try c.decodeIfPresent([StoredEnergy].self, forKey: .lowEnergyCurve) ?? []
             vocalActivityMask = try c.decodeIfPresent([Double].self, forKey: .vocalActivityMask) ?? []
             vocalProbability = try c.decodeIfPresent(Double.self, forKey: .vocalProbability) ?? 0
+            headBeats = try c.decodeIfPresent(StoredBeats.self, forKey: .headBeats)
+            tailBeats = try c.decodeIfPresent(StoredBeats.self, forKey: .tailBeats)
+            vocalWindows = try c.decodeIfPresent([StoredCurve].self, forKey: .vocalWindows) ?? []
+            levelWindows = try c.decodeIfPresent([StoredCurve].self, forKey: .levelWindows) ?? []
         }
 
         func toAnalysis(trackId: String) -> TrackAnalysis {
@@ -266,7 +278,11 @@ public final class AutomixAnalysisStore: @unchecked Sendable {
                 energyCurve: energyCurve.map(\.sample),
                 lowEnergyCurve: lowEnergyCurve.map(\.sample),
                 vocalActivityMask: vocalActivityMask,
-                vocalProbability: vocalProbability
+                vocalProbability: vocalProbability,
+                headBeats: headBeats?.side,
+                tailBeats: tailBeats?.side,
+                vocalWindows: vocalWindows.compactMap(\.window),
+                levelWindows: levelWindows.compactMap(\.window)
             )
         }
     }
@@ -295,5 +311,40 @@ public final class AutomixAnalysisStore: @unchecked Sendable {
         }
 
         var sample: EnergySample { EnergySample(time: time, energy: energy) }
+    }
+
+    struct StoredBeats: Codable, Equatable {
+        var beats: [Double]
+        var downbeats: [Double]
+        var bpm: Double
+        var confidence: Double
+
+        init(_ side: BeatSide) {
+            beats = side.beats.map(AutomixAnalysisStore.round)
+            downbeats = side.downbeats.map(AutomixAnalysisStore.round)
+            bpm = side.bpm
+            confidence = side.confidence
+        }
+
+        var side: BeatSide { BeatSide(beats: beats, downbeats: downbeats, bpm: bpm, confidence: confidence) }
+    }
+
+    /// Hundredths as integers: a window is hundreds of values, and nothing reads them finer.
+    struct StoredCurve: Codable, Equatable {
+        var start: Double
+        var rate: Double
+        var values: [Int]
+
+        init(_ window: CurveWindow) {
+            start = AutomixAnalysisStore.round(window.startTime)
+            rate = window.frameRate
+            values = window.values.map { $0.isFinite ? Int((min(max($0, 0), 1) * 100).rounded()) : 0 }
+        }
+
+        /// Nil for a window with no usable frame rate, which nothing could be looked up in.
+        var window: CurveWindow? {
+            guard rate.isFinite, rate > 0, start.isFinite else { return nil }
+            return CurveWindow(startTime: start, frameRate: rate, values: values.map { Float($0) / 100 })
+        }
     }
 }

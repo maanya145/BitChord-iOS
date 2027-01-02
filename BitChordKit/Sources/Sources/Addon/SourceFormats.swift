@@ -25,13 +25,11 @@ public enum SourceFormats {
     /// Three passes, cheapest first: the link as given when it names a `.json` document; then
     /// `{base}/manifest.json`; then `{base}/search`, which makes a manifest optional.
     public static func identify(_ rawUrl: String, session: URLSession, atmosWanted: @escaping @Sendable () async -> Bool = { false }) async throws -> DetectedSourceFormat {
-        // A query is an addon's token, so only the path loses a trailing slash on the way in.
+        // A query is an addon's token, so a link with one is left as typed; `normalizeBase` still
+        // trims its path for the base.
         let typed = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)
         let url = typed.contains("?") ? typed : typed.trimmingTrailing("/")
-        guard let parsed = URL(string: url), let scheme = parsed.scheme?.lowercased(),
-              scheme == "http" || scheme == "https", parsed.host()?.isEmpty == false else {
-            return .unsupported(reason: "That is not a web address BitChord can open")
-        }
+        if let failure = AddonAddress.issue(for: URL(string: url)) { throw failure }
 
         let base = AddonClient.normalizeBase(url)
         let isDocument = url.before("?").lowercased().hasSuffix(".json")
@@ -45,6 +43,10 @@ public enum SourceFormats {
             let body: Data
             do {
                 body = try await fetch(attemptURL, session: session)
+            } catch let failure as AddonAddress.Failure {
+                throw failure
+            } catch AddonError.verificationRequired {
+                throw AddonError.verificationRequired
             } catch {
                 lastFailure = error
                 continue
@@ -60,9 +62,13 @@ public enum SourceFormats {
         // Nothing readable was published. Ask the endpoints — the pass that lets an addon with no
         // manifest be added at all.
         let probe = AddonClient(baseUrl: base, session: session, atmosWanted: atmosWanted)
-        if case .success = await probe.probeSearch() {
+        switch await probe.probeSearch() {
+        case .success:
             SourcesLog.d("identify(\(AddonClient.redact(base))) — no manifest, but /search answered")
             return .addon(manifest: synthesised(base), baseUrl: base)
+        case .failure(let failure as AddonAddress.Failure): throw failure
+        case .failure(AddonError.verificationRequired): throw AddonError.verificationRequired
+        case .failure: break
         }
         // What was actually found beats the transport error from a URL the user never typed.
         if let firstUnsupported { return firstUnsupported }
@@ -133,10 +139,10 @@ public enum SourceFormats {
         request.setValue(BitChordHTTP.UserAgent.addon, forHTTPHeaderField: "User-Agent")
         request.timeoutInterval = AddonClient.callTimeout
         do {
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await AddonAddress.data(for: request, using: session)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 200
             guard (200..<300).contains(status) else {
-                throw status >= 500 ? AddonError.unavailable("HTTP \(status)") : AddonError.rejected("HTTP \(status)")
+                throw AddonClient.httpError(status: status, response: response as? HTTPURLResponse)
             }
             guard String(data: data, encoding: .utf8)?.nonBlank != nil else { throw AddonError.rejected("Empty response") }
             return data

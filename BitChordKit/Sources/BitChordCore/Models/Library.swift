@@ -188,6 +188,9 @@ public struct ArtistPage: Codable, Hashable, Sendable {
     public var monthlyListenerCount: String?
     /// The header's subscribe button, when the page carries one.
     public var subscription: SubscriptionState?
+    /// Artist Mix (`RDEM…`) and Shuffle (`RDAO…`) watch endpoints from the artist header.
+    public var radio: WatchTarget?
+    public var shuffle: WatchTarget?
 
     public init(
         songs: [Song],
@@ -198,7 +201,9 @@ public struct ArtistPage: Codable, Hashable, Sendable {
         description: String? = nil,
         subscriberCountText: String? = nil,
         monthlyListenerCount: String? = nil,
-        subscription: SubscriptionState? = nil
+        subscription: SubscriptionState? = nil,
+        radio: WatchTarget? = nil,
+        shuffle: WatchTarget? = nil
     ) {
         self.songs = songs
         self.moreSongsBrowseId = moreSongsBrowseId
@@ -209,6 +214,8 @@ public struct ArtistPage: Codable, Hashable, Sendable {
         self.subscriberCountText = subscriberCountText
         self.monthlyListenerCount = monthlyListenerCount
         self.subscription = subscription
+        self.radio = radio
+        self.shuffle = shuffle
     }
 }
 
@@ -238,6 +245,19 @@ public enum PlaylistPrivacy: String, Codable, Hashable, Sendable, CaseIterable {
 
     /// The value the playlist create/edit endpoints take.
     public var apiValue: String { rawValue }
+}
+
+/// Editable fields from the playlist header. Missing visibility must never default to public or private.
+public struct PlaylistMetadata: Equatable, Sendable {
+    public var title: String
+    public var description: String
+    public var privacy: PlaylistPrivacy?
+
+    public init(title: String, description: String, privacy: PlaylistPrivacy?) {
+        self.title = title
+        self.description = description
+        self.privacy = privacy
+    }
 }
 
 /// One of the account's own playlists, as the picker lists them.
@@ -280,6 +300,64 @@ public struct SongMenu: Codable, Hashable, Sendable {
         self.inLibrary = inLibrary
         self.addToLibraryToken = addToLibraryToken
         self.removeFromLibraryToken = removeFromLibraryToken
+    }
+}
+
+/// One credit entry extracted from track metadata (e.g. Composer, Lyricist, Producer).
+public struct MediaCredit: Codable, Hashable, Sendable {
+    public var role: String
+    public var value: String
+
+    public init(role: String, value: String) {
+        self.role = role
+        self.value = value
+    }
+}
+
+/// Extended track metadata, engagement stats, and music credits displayed in Song Info.
+public struct MediaDetails: Codable, Hashable, Sendable {
+    public var videoId: String
+    public var title: String?
+    public var artist: String?
+    public var album: String?
+    public var year: String?
+    public var publishDate: String?
+    public var viewCount: String?
+    public var likeCount: String?
+    public var subscriberCount: String?
+    public var provider: String?
+    public var copyright: String?
+    public var credits: [MediaCredit]
+    public var description: String?
+
+    public init(
+        videoId: String,
+        title: String? = nil,
+        artist: String? = nil,
+        album: String? = nil,
+        year: String? = nil,
+        publishDate: String? = nil,
+        viewCount: String? = nil,
+        likeCount: String? = nil,
+        subscriberCount: String? = nil,
+        provider: String? = nil,
+        copyright: String? = nil,
+        credits: [MediaCredit] = [],
+        description: String? = nil
+    ) {
+        self.videoId = videoId
+        self.title = title
+        self.artist = artist
+        self.album = album
+        self.year = year
+        self.publishDate = publishDate
+        self.viewCount = viewCount
+        self.likeCount = likeCount
+        self.subscriberCount = subscriberCount
+        self.provider = provider
+        self.copyright = copyright
+        self.credits = credits
+        self.description = description
     }
 }
 
