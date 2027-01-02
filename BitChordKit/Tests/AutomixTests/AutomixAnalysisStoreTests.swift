@@ -16,6 +16,9 @@ final class AutomixAnalysisStoreTests: XCTestCase {
         analysis.vocalActivityMask = [0.87654321]
         analysis.lowEnergyCurve = [EnergySample(time: 2, energy: 0.5)]
         analysis.pickupTime = nil
+        analysis.headBeats = BeatSide(beats: [0.12345, 0.6], downbeats: [0.12345], bpm: 126.2, confidence: 0.83)
+        analysis.vocalWindows = [CurveWindow(startTime: 180.12345, frameRate: 86.13, values: [0.254, 1.7])]
+        analysis.levelWindows = [CurveWindow(startTime: 0, frameRate: 10, values: [0.5])]
         store.save("abc", analysis)
 
         let loaded = try XCTUnwrap(AutomixAnalysisStore(directory: store.directory).load("abc"))
@@ -31,6 +34,10 @@ final class AutomixAnalysisStoreTests: XCTestCase {
         XCTAssertEqual(loaded.mixInCandidates.map(\.type), analysis.mixInCandidates.map(\.type))
         XCTAssertEqual(loaded.audibleStartTime, analysis.audibleStartTime)
         XCTAssertNil(loaded.pickupTime)
+        XCTAssertEqual(loaded.headBeats, BeatSide(beats: [0.123, 0.6], downbeats: [0.123], bpm: 126.2, confidence: 0.83))
+        XCTAssertNil(loaded.tailBeats)
+        XCTAssertEqual(loaded.vocalWindows, [CurveWindow(startTime: 180.123, frameRate: 86.13, values: [0.25, 1])])
+        XCTAssertEqual(loaded.levelWindows, analysis.levelWindows)
         XCTAssertEqual(loaded.contentEndTime, analysis.contentEndTime)
     }
 
@@ -53,14 +60,14 @@ final class AutomixAnalysisStoreTests: XCTestCase {
     func testAnEntryFromAnotherSchemaIsDroppedNotMigrated() throws {
         let store = try makeStore()
         let file = store.fileURL(for: "old")
-        try Data(#"{"version": 0, "bpm": 120, "beatConfidence": 0.9}"#.utf8).write(to: file)
+        try Data(#"{"version": 1, "bpm": 120, "beatConfidence": 0.9}"#.utf8).write(to: file)
         XCTAssertNil(store.load("old"))
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
     }
 
     func testMissingKeysReadAsDefaultsAndUnknownKeysAreIgnored() throws {
         let store = try makeStore()
-        try Data(#"{"version": 1, "bpm": 128.5, "someFutureField": [1, 2]}"#.utf8).write(to: store.fileURL(for: "sparse"))
+        try Data(#"{"version": 2, "bpm": 128.5, "someFutureField": [1, 2]}"#.utf8).write(to: store.fileURL(for: "sparse"))
         let loaded = try XCTUnwrap(store.load("sparse"))
         XCTAssertEqual(loaded.bpm, 128.5)
         XCTAssertEqual(loaded.beatConfidence, 0)

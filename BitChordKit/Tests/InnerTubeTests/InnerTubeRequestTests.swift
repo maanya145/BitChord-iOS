@@ -138,7 +138,7 @@ final class InnerTubeRequestTests: XCTestCase {
         }
         let body = InnerTubeStub.body(of: request)
         XCTAssertNil(body.o("context").o("user").s("onBehalfOfUser"))
-        XCTAssertEqual(body.o("context").o("client").s("hl"), "en", "anonymous lookups are asked in English, as on Android")
+        XCTAssertEqual(body.o("context").o("client").s("hl"), "de", "anonymous typeahead keeps the configured search language")
         XCTAssertEqual(body.s("query"), "perf")
         XCTAssertTrue(stub.stub.requests(toPath: "/").isEmpty, "an anonymous request has no reason to read the session's shell")
     }

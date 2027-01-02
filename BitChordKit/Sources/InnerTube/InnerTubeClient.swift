@@ -24,7 +24,7 @@ public actor InnerTubeClient {
     public static let musicOrigin = "https://music.youtube.com"
     static let musicBase = "https://music.youtube.com/youtubei/v1"
     static let youtubeOrigin = "https://www.youtube.com"
-    /// `gl`. Android pins it; the catalogue answers are the US ones regardless of the device region.
+    /// Default catalogue for non-search requests.
     public static let region = "US"
 
     /// Fallback WEB_REMIX version, used until the session scope reads the live one out of the
@@ -32,6 +32,8 @@ public actor InnerTubeClient {
     /// the one that matters is the one ``webRemixVersion`` reports.
     static let fallbackClientVersion = "1.20250101.01.00"
     static let webRemixClientId = "67"
+    static let androidMusicClientId = "21"
+    static let androidMusicVersion = "7.21.50"
     /// Plain youtube.com WEB client, for ``webNext(videoId:)`` only (Android: `WEB_CLIENT_VERSION`).
     static let webClientVersion = "2.20260708.00.00"
     static let webClientId = "1"
@@ -436,7 +438,7 @@ public actor InnerTubeClient {
         if request.url?.path.hasSuffix("/next") == true { try await networkBlock.waitForRecovery() }
         var request = request
         if request.timeoutInterval > BitChordHTTP.requestTimeout { request.timeoutInterval = BitChordHTTP.requestTimeout }
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.musicSession().data(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw InnerTubeError.invalidResponse("\(label): not an HTTP response")
         }
@@ -482,13 +484,15 @@ public actor InnerTubeClient {
     func postMusic(
         _ endpoint: String,
         query: [URLQueryItem] = [],
-        body extras: InnerTubeJSONObject = InnerTubeJSONObject()
+        body extras: InnerTubeJSONObject = InnerTubeJSONObject(),
+        language languageOverride: String? = nil,
+        search: InnerTubeLocale.Search? = nil
     ) async throws -> InnerTubeJSON {
         if endpoint == "next" { try await networkBlock.waitForRecovery() }
         if cookie != nil { await ensureSessionScope() }
         let session = scope
         let clientVersion = webRemixVersion
-        let language = languageProvider()
+        let language = search?.language ?? languageOverride ?? languageProvider()
         let response = try await withRetry { () async throws -> InnerTubeJSON in
             var components = URLComponents(string: "\(Self.musicBase)/\(endpoint)")!
             components.queryItems = [URLQueryItem(name: "prettyPrint", value: "false"), URLQueryItem(name: "hl", value: language)] + query
@@ -511,6 +515,7 @@ public actor InnerTubeClient {
             request.httpBody = requestBody(
                 clientVersion: clientVersion,
                 language: language,
+                region: search == nil ? Self.region : search?.region,
                 // Only ever a value read back from a shell that said it was signed in (or a channel
                 // the listener picked): Google answers an `onBehalfOfUser` it cannot tie to the
                 // cookie with 401, so a guess here would take the whole app down.
@@ -527,9 +532,16 @@ public actor InnerTubeClient {
 
     /// Like ``postMusic(_:query:body:)`` but deliberately without the session, so YouTube Music does
     /// not record the call against any account — for typeahead lookups whose intermediate keystrokes
-    /// must stay anonymous.
-    func postMusicAnonymous(_ endpoint: String, body extras: InnerTubeJSONObject) async throws -> InnerTubeJSON {
-        let clientVersion = webRemixVersion
+    /// must stay anonymous, or mobile-client lyric requests.
+    func postMusicAnonymous(
+        _ endpoint: String,
+        clientId: String = webRemixClientId,
+        clientName: String = "WEB_REMIX",
+        clientVersion: String? = nil,
+        body extras: InnerTubeJSONObject,
+        search: InnerTubeLocale.Search? = nil
+    ) async throws -> InnerTubeJSON {
+        let resolvedVersion = clientVersion ?? webRemixVersion
         return try await withRetry { () async throws -> InnerTubeJSON in
             var components = URLComponents(string: "\(Self.musicBase)/\(endpoint)")!
             components.queryItems = [URLQueryItem(name: "prettyPrint", value: "false")]
@@ -540,27 +552,39 @@ public actor InnerTubeClient {
             request.setValue(Self.musicOrigin, forHTTPHeaderField: "X-Origin")
             request.setValue(Self.musicOrigin, forHTTPHeaderField: "Origin")
             request.setValue("\(Self.musicOrigin)/", forHTTPHeaderField: "Referer")
-            request.setValue(Self.webRemixClientId, forHTTPHeaderField: "X-YouTube-Client-Name")
-            request.setValue(clientVersion, forHTTPHeaderField: "X-YouTube-Client-Version")
+            request.setValue(clientId, forHTTPHeaderField: "X-YouTube-Client-Name")
+            request.setValue(resolvedVersion, forHTTPHeaderField: "X-YouTube-Client-Version")
+            if let search {
+                request.setValue(InnerTubeLocale.acceptLanguage(for: search.language), forHTTPHeaderField: "Accept-Language")
+            }
             if let visitorData { request.setValue(visitorData, forHTTPHeaderField: "X-Goog-Visitor-Id") }
             // No Cookie / Authorization headers, and no onBehalfOfUser — no account context.
-            request.httpBody = requestBody(clientVersion: clientVersion, language: "en", onBehalfOfUser: nil, extras: extras).serialized()
+            request.httpBody = requestBody(
+                clientName: clientName,
+                clientVersion: resolvedVersion,
+                language: search?.language ?? "en",
+                region: search == nil ? Self.region : search?.region,
+                onBehalfOfUser: nil,
+                extras: extras
+            ).serialized()
             return try Self.jsonObject(from: try await send(request, label: endpoint).0, label: endpoint)
         }
     }
 
     private func requestBody(
+        clientName: String = "WEB_REMIX",
         clientVersion: String,
         language: String,
+        region: String?,
         onBehalfOfUser: String?,
         extras: InnerTubeJSONObject
     ) -> InnerTubeJSON {
         var client = InnerTubeJSONObject([
-            "clientName": "WEB_REMIX",
+            "clientName": .string(clientName),
             "clientVersion": .string(clientVersion),
             "hl": .string(language),
-            "gl": .string(Self.region),
         ])
+        if let region { client["gl"] = .string(region) }
         if let visitorData { client["visitorData"] = .string(visitorData) }
         var user = InnerTubeJSONObject(["lockedSafetyMode": false])
         if let onBehalfOfUser { user["onBehalfOfUser"] = .string(onBehalfOfUser) }

@@ -183,6 +183,7 @@ final class NowPlayingScreenTests: XCTestCase {
         let labels = PlayerTime.labels(fraction: 0.25, duration: 200)
         XCTAssertEqual(labels.elapsed, "0:50")
         XCTAssertEqual(labels.remaining, "-2:30")
+        XCTAssertEqual(PlayerTime.labels(fraction: 0.25, duration: 200, showTotal: true).remaining, "3:20")
     }
 
     // MARK: Skipping

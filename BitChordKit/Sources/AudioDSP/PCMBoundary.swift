@@ -6,8 +6,8 @@
 /// - 32-bit integer: × 1/2147483648 (-1.0 ... +1.0)
 /// - Float32: passed through, with NaN and ±infinity sanitised
 ///
-/// The scales are powers of two, so an integer sample survives a decode and an
-/// encode unchanged — the property that lets an idle DSP chain be bit-exact.
+/// The scales are powers of two, so a 16- or 24-bit sample survives a decode and an
+/// encode unchanged (32-bit ones keep Float32's 24 significant bits) — the property that lets an idle DSP chain be bit-exact.
 ///
 /// Loops are `while` loops so that even an unoptimised build allocates nothing here.
 public enum PCMBoundary {

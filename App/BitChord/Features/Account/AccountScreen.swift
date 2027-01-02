@@ -15,17 +15,26 @@ struct AccountScreen: View {
     @Environment(AppSettings.self) private var settings
     @Environment(AppRouter.self) private var router
     @State private var alert: AccountAlert?
+    @State private var signingOut: GoogleAccountSession?
 
     var body: some View {
         let identity = AccountIdentity(model.accounts)
         List {
             Section {
-                AccountCard(signedIn: identity.signedIn, account: identity.account,
-                            onSignIn: {
-                                GoogleSignInModel.closeAccountPages(router)
-                                router.present(.googleSignIn)
-                            },
-                            onClick: switchChannel)
+                Group {
+                    if identity.signedIn {
+                        accountMenu(identity) { AccountCard(signedIn: true, account: identity.account) }
+                    } else {
+                        Button {
+                            GoogleSignInModel.closeAccountPages(router)
+                            router.present(.googleSignIn)
+                        } label: {
+                            AccountCard(signedIn: false, account: identity.account)
+                        }
+                        .buttonStyle(SettingsRowButtonStyle())
+                    }
+                }
+                    .accessibilityIdentifier("account.card")
                     .listRowInsets(EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14))
             } header: {
                 // The page's own large title (Android's displayLarge heading above the card).
@@ -39,15 +48,29 @@ struct AccountScreen: View {
             }
 
             if identity.signedIn {
+                @Bindable var settings = settings
                 SettingsGroup(footer: L10n.accountProfilesHelp) {
-                    SettingsRow(symbol: "person.2.circle", title: L10n.listenAs,
-                                subtitle: identity.channelName ?? L10n.defaultYoutubeProfile,
-                                action: switchChannel)
+                    accountMenu(identity) {
+                        SettingsRow(symbol: "person.2.circle", title: L10n.listenAs,
+                                    subtitle: identity.channelName ?? L10n.defaultYoutubeProfile,
+                                    trailing: {
+                                        Image(systemName: "chevron.up.chevron.down")
+                                            .font(.footnote.weight(.semibold))
+                                            .foregroundStyle(.secondary)
+                                            .accessibilityHidden(true)
+                                    })
+                    }
+                }
+                SettingsGroup {
+                    SettingsToggleRow(symbol: "sparkles", title: L10n.youtubePremiumAudio,
+                                      subtitle: L10n.youtubePremiumAudioSubtitle, isOn: $settings.youtubePremiumAudio)
                 }
                 SettingsGroup {
                     SettingsCenteredActionRow(label: L10n.signOut) {
-                        Task { await model.accounts.signOut() }
+                        // The login in use, as `signOut()` picks it; any others stay signed in.
+                        signingOut = identity.accounts.first { $0.accountId == identity.activeAccountId }
                     }
+                    .signOutQuestion($signingOut)
                 }
             }
 
@@ -185,10 +208,11 @@ struct AccountScreen: View {
         }
     }
 
-    /// "Listen as" and the card: the account/profile selector, with the channel list refreshed.
-    private func switchChannel() {
-        Task { await model.accounts.loadChannels() }
-        router.present(.profileSwitcher)
+    /// The card and "Listen as" open the account menu, drawn as rows of this page.
+    private func accountMenu<Row: View>(_ identity: AccountIdentity, @ViewBuilder row: @escaping () -> Row) -> some View {
+        AccountMenu(identity: identity, showsSettings: false, label: row)
+            .menuStyle(.button)
+            .buttonStyle(SettingsRowButtonStyle())
     }
 
     private func present(_ which: AccountAlert) {
@@ -202,12 +226,10 @@ struct AccountScreen: View {
 
 /// The account card at the top of the page (Android `AccountCard` in SettingsSheet.kt): the
 /// account photo, its name and email. Signed out it reads "Not signed in / Tap to sign in with
-/// Google" with a chevron and opens the sign-in.
+/// Google" with a chevron.
 struct AccountCard: View {
     let signedIn: Bool
     let account: Account?
-    let onSignIn: () -> Void
-    var onClick: (() -> Void)?
 
     /// The card's second line: the email, else what the card is for.
     static func subtitle(signedIn: Bool, account: Account?) -> String {
@@ -216,7 +238,7 @@ struct AccountCard: View {
     }
 
     var body: some View {
-        let content = HStack(spacing: 14) {
+        HStack(spacing: 14) {
             AccountAvatar(url: account?.thumbnailUrl, size: 52)
             VStack(alignment: .leading, spacing: 2) {
                 Text(account?.name ?? (signedIn ? L10n.signedIn : L10n.notSignedIn))
@@ -232,20 +254,6 @@ struct AccountCard: View {
             if !signedIn { SettingsChevron() }
         }
         .contentShape(Rectangle())
-
-        if !signedIn {
-            Button(action: onSignIn) { content }
-                .buttonStyle(SettingsRowButtonStyle())
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("account.card")
-        } else if let onClick {
-            Button(action: onClick) { content }
-                .buttonStyle(SettingsRowButtonStyle())
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("account.card")
-        } else {
-            content.accessibilityElement(children: .combine)
-        }
     }
 }
 

@@ -171,6 +171,27 @@ final class DownloadLibraryStorageTests: XCTestCase {
         XCTAssertNotNil(library.savedFileURL(for: "individual"))
     }
 
+    func testALaterClipIsAddedBesideTheOnesAlreadySaved() async throws {
+        let root = try makeTemporaryDirectory()
+        let harness = DownloadHarness(root: root)
+        harness.serveYouTube(Data(repeating: 4, count: 500))
+        harness.manager.download([song("a")])
+        await harness.manager.waitUntilIdle()
+        let library = harness.library
+        let path = try XCTUnwrap(library.records["a"]?.path)
+        func clip(_ name: String) throws -> URL {
+            let url = root.appending(path: "\(name).mp4")
+            try Data(name.utf8).write(to: url)
+            return url
+        }
+        library.saveCanvas(for: "a", audioPath: path, cover: nil, tall: nil, spotify: try clip("spotify"))
+        library.saveCanvas(for: "a", audioPath: path, cover: try clip("cover"), tall: nil, spotify: nil)
+        let files = try XCTUnwrap(library.canvasFiles(for: "a"))
+        XCTAssertNotNil(files.cover)
+        XCTAssertNotNil(files.spotify)
+        XCTAssertNil(files.tall)
+    }
+
     func testAbandonedSingleDownloadsDoNotKeepTracksWhenTheirAlbumIsDeleted() async throws {
         let harness = DownloadHarness(root: try makeTemporaryDirectory())
         // The default resolver fails every track.

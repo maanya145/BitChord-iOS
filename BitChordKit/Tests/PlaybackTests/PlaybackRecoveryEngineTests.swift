@@ -67,6 +67,41 @@ final class PlaybackRecoveryEngineTests: EngineTestCase {
         XCTAssertGreaterThanOrEqual(h.engine.position, 2.9, "a retry sounds like a hiccup, not the song starting over")
     }
 
+    func testASeekMadeWhileTheRetryWaitsIsWhereItResumes() async throws {
+        let good = try ToneFile.tone(10, in: directory, name: "recover-sought")
+        let bad = try garbage("recover-sought-bad")
+        let missing = directory.appendingPathComponent("gone-sought.m4a")
+        for source in [PlayableItem.Source.asset { AVURLAsset(url: bad) }, .file(missing)] {
+            let item = PlayableItem(id: "recover-sought", title: "R", artist: "A", source: source)
+            let h = harness(queue: [item])
+            h.engine.sourceRecovery = { [weak engine = h.engine] _, _ in
+                await engine?.seek(to: 6)
+                return .file(good)
+            }
+            h.engine.load(item, startingAt: 3, playWhenReady: true)
+            await waitUntil("playing") { h.engine.isPlaying }
+            XCTAssertGreaterThanOrEqual(h.engine.position, 5.9, "where the listener asked to be, not where it failed")
+        }
+    }
+
+    /// A song that played and then ran out of retries stays put, and Play starts it again.
+    func testPlayReopensASongThatRanOutOfRetries() async throws {
+        let item = try tone(10, name: "recover-parked")
+        let h = harness(queue: [item])
+        h.engine.load(item, playWhenReady: true)
+        await waitUntil("playing") { h.engine.isPlaying && h.engine.position > 1 }
+        for _ in 1...2 { _ = h.engine.recovery.recordFailure(itemID: item.id, verdict: nil) }
+        let dead = try XCTUnwrap(h.engine.active.current)
+        h.engine.handleFailure(itemID: item.id, error: URLError(.cannotDecodeContentData))
+        XCTAssertEqual(h.delegate.failures.last?.willRetry, false)
+        XCTAssertFalse(h.engine.playWhenReady)
+
+        h.engine.play()
+        await waitUntil("playing again") { h.engine.isPlaying }
+        XCTAssertFalse(h.engine.active.current === dead, "opened afresh")
+        XCTAssertGreaterThan(h.engine.position, 0.9, "from where it stopped")
+    }
+
     func testAnItemThatKeepsFailingIsSkippedAfterTwoRetries() async throws {
         let bad = try garbage("recover-dead")
         let dead = PlayableItem(id: "dead", title: "D", artist: "A", source: .asset { AVURLAsset(url: bad) })
@@ -177,6 +212,13 @@ final class PlaybackStatsEngineTests: EngineTestCase {
         h.engine.load(second, playWhenReady: false)
         XCTAssertNil(h.engine.stats, "never the previous track's numbers under the new title")
         await waitUntil("new stats") { h.engine.stats?.itemID == second.id }
+    }
+
+    func testABitrateThatIsNotARealNumberIsLeftOut() {
+        XCTAssertEqual(PlaybackStatsSampler.kbps(256_400), 256)
+        for unusable in [Double.infinity, .nan, .greatestFiniteMagnitude, 0, -1] {
+            XCTAssertNil(PlaybackStatsSampler.kbps(unusable))
+        }
     }
 
     func testCodecNamesFollowTheContainer() {

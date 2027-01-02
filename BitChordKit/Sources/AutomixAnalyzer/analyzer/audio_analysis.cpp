@@ -243,7 +243,9 @@ double FindMixOutTime(
     while (end < levels.size() && levels[end] < silence_threshold) ++end;
     const double silence_duration = (end - index) * window_seconds;
     const double silence_end = end * window_seconds;
-    if (silence_duration >= 0.3 && silence_end <= duration - 4.0) {
+    // A decode may stop a little short of the stated duration: nothing follows a
+    // silence that runs to its end.
+    if (silence_duration >= 0.3 && end < levels.size() && silence_end <= duration - 4.0) {
       const size_t before_start = index > context_windows ? index - context_windows : 0;
       const size_t after_end = std::min(levels.size(), end + context_windows);
       const double before_peak = *std::max_element(levels.begin() + before_start, levels.begin() + index);

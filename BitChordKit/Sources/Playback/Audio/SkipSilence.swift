@@ -232,14 +232,23 @@ struct SilenceAccumulator {
 /// while skipping. The first sound it meets is recorded (``resumePoint``) and muted too; the engine
 /// then drops back to normal speed and seeks to just before it, so the overshoot is never heard.
 /// Written from the render thread, read by the engine's position tick.
-final class LiveSilenceDetector: @unchecked Sendable {
+final class LiveSilenceDetector: Sendable {
     private let threshold: Float
-    private var lock = os_unfair_lock()
-    private var runStart: TimeInterval?
-    private var runEnd: TimeInterval = 0
-    private var lastSoundEnd: TimeInterval?
-    private var skipping = false
-    private var resumeAt: TimeInterval?
+
+    private struct State: Sendable {
+        var runStart: TimeInterval?
+        var runEnd: TimeInterval = 0
+        var lastSoundEnd: TimeInterval?
+        var skipping = false
+        var skipGeneration: UInt64 = 0
+        var resumeAt: TimeInterval?
+
+        mutating func clearRun() {
+            runStart = nil
+            runEnd = 0
+        }
+    }
+    private let state = OSAllocatedUnfairLock(initialState: State())
 
     init(threshold: Float) {
         self.threshold = threshold
@@ -247,90 +256,76 @@ final class LiveSilenceDetector: @unchecked Sendable {
 
     /// The silent run the tap is currently inside, if any.
     var ongoingRun: SilentSpan? {
-        os_unfair_lock_lock(&lock)
-        defer { os_unfair_lock_unlock(&lock) }
-        guard let start = runStart else { return nil }
-        return SilentSpan(start: start, end: runEnd)
+        state.withLock { state in
+            guard let start = state.runStart else { return nil }
+            return SilentSpan(start: start, end: state.runEnd)
+        }
     }
 
     /// Where the tap last heard sound, if it has.
-    var lastSound: TimeInterval? {
-        os_unfair_lock_lock(&lock)
-        defer { os_unfair_lock_unlock(&lock) }
-        return lastSoundEnd
-    }
+    var lastSound: TimeInterval? { state.withLock { $0.lastSoundEnd } }
 
     func reset() {
-        os_unfair_lock_lock(&lock)
-        runStart = nil
-        runEnd = 0
-        os_unfair_lock_unlock(&lock)
+        state.withLock { $0.clearRun() }
     }
 
-    /// Main actor. The deck is fast-forwarding through the run: mute from here on, and note where
-    /// sound comes back.
+    /// Main actor. Mute through this gap and note where sound comes back.
     func beginSkipping() {
-        os_unfair_lock_lock(&lock)
-        skipping = true
-        resumeAt = nil
-        os_unfair_lock_unlock(&lock)
+        state.withLock { state in
+            state.skipGeneration &+= 1
+            state.skipping = true
+            state.resumeAt = nil
+        }
     }
 
     /// Main actor. Back to normal playback.
     func endSkipping() {
-        os_unfair_lock_lock(&lock)
-        skipping = false
-        resumeAt = nil
-        runStart = nil
-        runEnd = 0
-        os_unfair_lock_unlock(&lock)
+        state.withLock { state in
+            state.skipping = false
+            state.resumeAt = nil
+            state.clearRun()
+        }
     }
 
-    var isSkipping: Bool {
-        os_unfair_lock_lock(&lock)
-        defer { os_unfair_lock_unlock(&lock) }
-        return skipping
-    }
+    var isSkipping: Bool { state.withLock { $0.skipping } }
 
     /// Where sound came back while skipping, in item time; nil until it has.
-    var resumePoint: TimeInterval? {
-        os_unfair_lock_lock(&lock)
-        defer { os_unfair_lock_unlock(&lock) }
-        return resumeAt
-    }
+    var resumePoint: TimeInterval? { state.withLock { $0.resumeAt } }
 
     /// `sourceEnd` defaults to the frames' length at 1×; the tap passes the buffer's real source
     /// span, which differs at other speeds.
     func feed(_ buffers: UnsafeMutableAudioBufferListPointer, frameCount: Int, format: AudioTapFormat, sourceStart: TimeInterval, sourceEnd: TimeInterval? = nil) {
         let peak = Self.peak(buffers, frameCount: frameCount, format: format)
         let end = sourceEnd ?? sourceStart + Double(frameCount) / max(format.sampleRate, 1)
-        os_unfair_lock_lock(&lock)
-        if peak < threshold {
-            // A seek to before the run, or well past it, restarts the run where the new audio
-            // begins. Landing inside what was already heard as silent continues it: that is where
-            // the engine's own jump lands (the time-pitch stage re-renders ~0.2 s of look-back
-            // before the target), and restarting there would make every jump wait out the minimum
-            // gap again.
-            if let start = runStart, sourceStart >= start - 0.05, sourceStart <= runEnd + 0.25 {
-                runEnd = max(runEnd, end)
-            } else {
-                runStart = sourceStart
-                runEnd = end
+        let (mute, scan) = state.withLock { state -> (Bool, UInt64?) in
+            if peak < threshold {
+                // A seek restarts the run unless it lands inside the same gap.
+                // Allow the time-pitch stage to render its look-back after a jump.
+                if let start = state.runStart, sourceStart >= start - 0.05, sourceStart <= state.runEnd + 0.25 {
+                    state.runEnd = max(state.runEnd, end)
+                } else {
+                    state.runStart = sourceStart
+                    state.runEnd = end
+                }
+            } else if !state.skipping {
+                state.runStart = nil
+                state.lastSoundEnd = end
+            } else if state.resumeAt == nil {
+                return (true, state.skipGeneration)
             }
-        } else {
-            if skipping, resumeAt == nil {
-                // At 8× one buffer spans most of a second of the track: place the onset inside it
-                // rather than at its start, or the return lands well before the music.
-                let fraction = Double(Self.firstLoudFrame(buffers, frameCount: frameCount, format: format, threshold: threshold)) / Double(max(frameCount, 1))
-                resumeAt = sourceStart + fraction * (end - sourceStart)
-            }
-            if !skipping {
-                runStart = nil
-                lastSoundEnd = end
+            return (state.skipping, nil)
+        }
+
+        if let scan {
+            // At 8× one buffer can span most of a second. Find the onset without
+            // holding the lock, and never publish it into a newer skip after a seek.
+            let frame = Self.firstLoudFrame(buffers, frameCount: frameCount, format: format, threshold: threshold)
+            let onset = sourceStart + Double(frame) / Double(max(frameCount, 1)) * (end - sourceStart)
+            state.withLock { state in
+                guard state.skipping, state.skipGeneration == scan, state.resumeAt == nil else { return }
+                state.resumeAt = onset
             }
         }
-        let mute = skipping
-        os_unfair_lock_unlock(&lock)
         if mute { Self.silence(buffers, frameCount: frameCount, format: format) }
     }
 

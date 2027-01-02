@@ -152,8 +152,11 @@ public actor ListenBrainzClient {
             let (_, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else { return .retryLater }
             if (200 ... 299).contains(http.statusCode) { return .sent }
-            if (400 ... 404).contains(http.statusCode) { return .rejectedPermanent }
-            return .retryLater
+            switch http.statusCode {
+            case 408, 429: return .retryLater
+            case 400 ... 499: return .rejectedPermanent
+            default: return .retryLater
+            }
         } catch {
             return .retryLater
         }

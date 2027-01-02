@@ -42,8 +42,15 @@ final class AutomixLiveTests: XCTestCase {
             print("LIVE \(song.id): \(Int(Date().timeIntervalSince(started) * 1000))ms bpm=\(analysis.bpm) conf=\(analysis.beatConfidence) key=\(analysis.key) contentEnd=\(analysis.contentEndTime)/\(duration) downbeats=\(analysis.downbeats.count) mixIn=\(analysis.mixInCandidates.map(\.type)) mixOut=\(analysis.mixOutCandidates.map(\.type)) vocalMax=\(analysis.vocalActivityMask.max() ?? -1)")
 
             XCTAssertTrue(analysis.isUsable, song.id)
-            XCTAssertTrue((TransitionPolicy.minBPM...TransitionPolicy.maxBPM).contains(analysis.bpm))
-            XCTAssertGreaterThan(analysis.beatConfidence, TransitionPolicy.minDJConfidence, "a produced track with a kit is a usable grid")
+            // The model's own grids, not the DSP estimate it falls back to: this is what a beat model
+            // that finds nothing (as the int8 export did) fails.
+            for side in [analysis.headBeats, analysis.tailBeats] {
+                let side = try XCTUnwrap(side, "\(song.id): the beat model found no grid")
+                XCTAssertGreaterThan(side.beats.count, 40)
+                XCTAssertGreaterThan(side.confidence, 0.55, "a produced track with a kit is a usable grid")
+            }
+            XCTAssertFalse(analysis.vocalWindows.isEmpty)
+            XCTAssertFalse(analysis.levelWindows.isEmpty)
             XCTAssertEqual(analysis.contentEndTime, duration, accuracy: 15)
             XCTAssertGreaterThan(analysis.downbeats.count, 8)
             XCTAssertEqual(analysis.vocalActivityMask.count, analysis.energyCurve.count)
@@ -57,22 +64,17 @@ final class AutomixLiveTests: XCTestCase {
             }
         }
 
-        let plan = TransitionPlanner.plan(
-            analysis: analyses[0],
-            nextAnalysis: analyses[1],
-            currentTrack: TransitionTrackInfo(id: analyses[0].trackId, durationMs: Int64(analyses[0].duration * 1000)),
-            nextTrack: TransitionTrackInfo(id: analyses[1].trackId, durationMs: Int64(analyses[1].duration * 1000)),
-            currentTime: 30,
-            duration: analyses[0].duration,
-            mode: .smart
-        )
-        print("LIVE plan: \(plan.reason) style=\(plan.transitionStyle) start=\(plan.transitionStart) fade=\(plan.fadeSeconds) cue=\(plan.incomingCueTime) rate=\(plan.incomingPlaybackRate) beats=\(plan.transitionBeats) vocalOverlap=\(plan.vocalOverlap) policy=\(plan.policyReasons)")
-        XCTAssertFalse(plan.blocked)
-        XCTAssertTrue(plan.markerVisible)
-        XCTAssertGreaterThan(plan.fadeSeconds, 0)
-        XCTAssertLessThanOrEqual(plan.fadeSeconds, 16)
-        XCTAssertLessThanOrEqual(plan.transitionEnd, analyses[0].duration)
-        XCTAssertLessThanOrEqual(abs(plan.incomingPlaybackRate - 1), 0.1)
+        let plan = MixPlanner.plan(MixPlanInput(
+            out: analyses[0], into: analyses[1], outID: analyses[0].trackId, inID: analyses[1].trackId,
+            outDuration: analyses[0].duration, inDuration: analyses[1].duration, earliest: 30
+        ))
+        print("LIVE plan: \(plan.summary) out=\(plan.mixOut) in=\(plan.mixIn) length=\(plan.duration) rate=\(plan.rate) \(plan.facts)")
+        XCTAssertTrue(plan.facts.outGrid, "the ending's grid is one the planner mixes on")
+        XCTAssertGreaterThanOrEqual(plan.mixOut, 0.75 * analyses[0].duration)
+        XCTAssertGreaterThan(plan.duration, 0)
+        XCTAssertLessThanOrEqual(plan.duration, 20)
+        XCTAssertLessThanOrEqual(plan.mixOut + plan.duration, analyses[0].duration)
+        XCTAssertTrue(plan.rate == 1 || MixPlanner.stretchAllowed(plan.rate))
         analyzer.release()
     }
 

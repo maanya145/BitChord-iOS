@@ -158,4 +158,12 @@ final class ArtworkPageTintTests: XCTestCase {
             }
         } } }
     }
+
+    /// A black sleeve's bottom band averages to a few units off grey, which HSL reads as a colour.
+    func testABlackEdgeWashesGrey() {
+        let seed = ArtworkSeed(dominant: chromatic.dominant, vibrant: chromatic.vibrant,
+                               edge: ThemeColor(red8: 3, green8: 6, blue8: 5), topBandLuminance: 0.1)
+        XCTAssertEqual(seed.palette(dark: true).wash.hsl.saturation, 0)
+        XCTAssertEqual(seed.palette(dark: false).wash.hsl.saturation, 0)
+    }
 }

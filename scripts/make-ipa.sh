@@ -36,7 +36,7 @@ codesign --force --sign - --timestamp=none --entitlements App/Config/BitChord.en
 
 mkdir -p build
 OUT="build/BitChord-$VERSION-$BUILD.ipa"
-rm -f "$OUT"
-(cd "$STAGE" && zip -qry - Payload) > "$OUT"
+(cd "$STAGE" && zip -qry - Payload) > "$STAGE/BitChord.ipa"
+scripts/verify-ipa.sh "$STAGE/BitChord.ipa"
+mv -f "$STAGE/BitChord.ipa" "$OUT"
 echo "$OUT ($(du -h "$OUT" | cut -f1))"
-scripts/verify-ipa.sh "$OUT"

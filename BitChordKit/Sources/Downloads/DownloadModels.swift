@@ -150,6 +150,11 @@ public struct SavedTrackRecord: Codable, Hashable, Sendable {
     /// Stable creation time, so "Date added" survives a retag.
     public var dateAddedSeconds: Int64?
     public var origin: LocalTrackOrigin
+    /// Display path starting at the picked folder. Playback always uses the sandbox copy in `path`.
+    public var sourceFolder: String?
+    /// Quality rung that produced (or verified) this file, so raising quality to Lossless can
+    /// upgrade older lossy downloads without re-probing tracks that already had no lossless source.
+    public var requestedQuality: DownloadQuality?
 
     public init(
         videoId: String,
@@ -162,7 +167,9 @@ public struct SavedTrackRecord: Codable, Hashable, Sendable {
         path: String,
         downloadFormat: String? = nil,
         dateAddedSeconds: Int64? = nil,
-        origin: LocalTrackOrigin = .download
+        origin: LocalTrackOrigin = .download,
+        sourceFolder: String? = nil,
+        requestedQuality: DownloadQuality? = nil
     ) {
         self.videoId = videoId
         self.title = title
@@ -175,11 +182,13 @@ public struct SavedTrackRecord: Codable, Hashable, Sendable {
         self.downloadFormat = downloadFormat
         self.dateAddedSeconds = dateAddedSeconds
         self.origin = origin
+        self.sourceFolder = sourceFolder
+        self.requestedQuality = requestedQuality
     }
 
     private enum CodingKeys: String, CodingKey {
         case videoId, title, artist, thumbnailUrl, artworkPath, durationText, albumName, path
-        case downloadFormat, dateAddedSeconds, origin
+        case downloadFormat, dateAddedSeconds, origin, sourceFolder, requestedQuality
     }
 
     /// Lenient: fields added after the fact (album, date added, origin) decode as absent, so a
@@ -197,6 +206,8 @@ public struct SavedTrackRecord: Codable, Hashable, Sendable {
         downloadFormat = try c.decodeIfPresent(String.self, forKey: .downloadFormat)
         dateAddedSeconds = try c.decodeIfPresent(Int64.self, forKey: .dateAddedSeconds)
         origin = (try? c.decodeIfPresent(LocalTrackOrigin.self, forKey: .origin)) ?? .download
+        sourceFolder = try c.decodeIfPresent(String.self, forKey: .sourceFolder)
+        requestedQuality = try? c.decodeIfPresent(DownloadQuality.self, forKey: .requestedQuality)
     }
 }
 
@@ -276,9 +287,8 @@ public func resolvedDownloadDates(persistedAddedSeconds: Int64?, fileModifiedMil
 }
 
 /// YouTube does not expose a named quality tier once the resolved file has been saved, so the
-/// concrete codec and bitrate are kept alongside the download. Display metadata only. `webm` stays
-/// in the table for parity with Android's records, although iOS never saves WebM (AVPlayer can't
-/// play it).
+/// concrete codec and bitrate are kept alongside the download. The extension here describes
+/// the original stream, before WebM Opus is repackaged as audio-only MP4.
 public func youtubeDownloadBadge(extension ext: String, kbps: Int) -> String? {
     guard kbps > 0 else { return nil }
     let codec = ext.lowercased() == "m4a" ? "AAC" : "OPUS"

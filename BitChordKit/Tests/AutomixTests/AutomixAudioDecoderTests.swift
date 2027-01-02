@@ -116,6 +116,18 @@ final class AutomixAudioDecoderTests: XCTestCase {
         XCTAssertEqual(full.durationSeconds, 20, accuracy: 0.01)
     }
 
+    /// The kind of file YouTube serves: its length is stated up front and the audio follows in
+    /// fragments. Read short, a song still downloading looked like another cut and was given up on.
+    func testAFragmentedFileStillArrivingReadsAsItsWholeLength() async throws {
+        let whole = try XCTUnwrap(Bundle.module.url(forResource: "Fixtures/fragmented", withExtension: "m4a"))
+        let head = directory.appendingPathComponent("head.m4a")
+        try Data(contentsOf: whole).prefix(8_000).write(to: head)
+        for file in [whole, head] {
+            let duration = await AutomixAudioDecoder.containerDuration(of: file)
+            XCTAssertEqual(duration ?? 0, 8.05, accuracy: 0.05, file.lastPathComponent)
+        }
+    }
+
     func testATruncatedFileRecoversInABoundedNumberOfReaders() async throws {
         // A cached head that promises a minute but holds two fifths, the whole-track shape the
         // analyzer reads. The whole-range pass fails in flight near the cut, so the rest has to be

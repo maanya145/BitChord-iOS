@@ -1,0 +1,76 @@
+# Runs the BitChord test plan (App/BitChord.xctestplan: BitChordTests and every BitChordKit test
+# target) on iPhone 16 simulators, in groups side by side. Each group builds for itself: that takes
+# a few minutes, and one slow or stuck group then neither holds up nor hides the others.
+#
+# "Build and test" is the check the branches require. It passes only when every group did.
+name: Build app
+
+on:
+  push:
+    branches: ["ci/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The Xcode the tests are known to pass with. The xcode-27 image also has 27.1 and 27.2.
+  DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
+  SIM_NAME: iPhone 16
+  # 27.2, not 27.0: simulators on 27.0 can hang on the current image (actions/runner-images#15374).
+  SIM_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-27-2
+  XCB_FLAGS: >-
+    -workspace BitChord.xcworkspace -scheme BitChord
+    -skipPackagePluginValidation -skipMacroValidation
+    COMPILER_INDEX_STORE_ENABLE=NO
+
+jobs:
+  group:
+    name: Build app
+    runs-on: xcode-27
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: automix
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Show tools
+        run: |
+          xcodebuild -version
+          xcbeautify --version
+          sysctl -n hw.ncpu
+
+      - name: Cache Swift package checkouts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .spm
+          key: spm-${{ runner.os }}-${{ hashFiles('BitChordKit/Package.resolved', 'BitChord.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+          restore-keys: spm-${{ runner.os }}-
+
+      - name: Build for testing
+        run: |
+          set -o pipefail
+          # shellcheck disable=SC2086 # XCB_FLAGS is a list of flags
+          xcodebuild build-for-testing $XCB_FLAGS \
+            -destination "generic/platform=iOS Simulator" \
+            -derivedDataPath .derived-ci -clonedSourcePackagesDirPath .spm \
+            -jobs "$(sysctl -n hw.ncpu)" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            | xcbeautify --quiet --is-ci
+
+      - name: Keep the built app
+        if: matrix.group == 'automix'
+        run: ditto -c -k --keepParent .derived-ci/Build/Products/*-iphonesimulator/BitChord.app "$RUNNER_TEMP/BitChord.app.zip"
+      - if: matrix.group == 'automix'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app
+          path: ${{ runner.temp }}/BitChord.app.zip
+          retention-days: 3
